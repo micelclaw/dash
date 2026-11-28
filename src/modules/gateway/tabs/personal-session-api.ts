@@ -52,7 +52,7 @@ export const addSessionSection = (target: SessionTarget, selection: SectionSelec
 export const removeSessionSection = (target: SessionTarget, id: string) =>
   post<MutationReceipt>('/sections/remove', { target, id }, { timeout: 34000 });
 export const readSessionHistory = (target: SessionTarget & { cron?: { jobId: string; runId: string } }, signal: AbortSignal) =>
-  post<{ messages: { role: 'user' | 'assistant'; text: string }[]; hasMore: boolean }>('/history', target, { signal });
+  post<{ messages: { role: 'user' | 'assistant'; text: string; timestamp?: number }[]; hasMore: boolean }>('/history', target, { signal });
 export const readSessionMarkdown = (target: SessionTarget, locale: 'es' | 'en', signal: AbortSignal) =>
   post<{ markdown: string | null }>('/transcript-markdown', { ...target, locale }, { signal, timeout: 90000 });
 export const readSessionModels = (target: SessionTarget, signal: AbortSignal) =>

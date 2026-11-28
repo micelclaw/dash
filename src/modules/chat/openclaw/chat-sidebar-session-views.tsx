@@ -707,7 +707,7 @@ function SubagentPreview({ target, name, duration, back }: {
     {!current ? <p role="status">{connected ? 'Consultando la sesión…' : 'Esperando conexión con Core…'}</p> : current.data ? <div className="chat-subagents__transcript chat-thread chat-thread--direct">
       {current.data.hasMore && <p>Se muestran los mensajes recientes.</p>}
       {current.data.messages.length ? current.data.messages.map((row, index, messages) =>
-        <FramedMessageGroup key={index} group={companionGroup(row.role, row.text, undefined, String(index))}
+        <FramedMessageGroup key={index} group={companionGroup(row.role, row.text, row.timestamp, String(index))}
           duration={row.role === 'assistant' && index === messages.length - 1 ? duration : undefined} companion />) :
         <p>Esta sesión todavía no tiene mensajes.</p>}
     </div> : <p role="status">{current.denied ? 'Esta sesión ya no está disponible para tu cuenta.' : 'No se pudo consultar esta sesión.'}
