@@ -40,6 +40,11 @@ type CloseRequest = { tab: FileTab; resolve: (closed: boolean) => void; saving: 
 const empty: WorkspaceView = { folder: '', tabs: [], activeId: null, treeVisible: true };
 const fileTabName = (tab: FileTab) => 'entry' in tab ? tab.entry.name : tab.artifact.name;
 
+function focusCatalogToolbar(catalog: HTMLElement | null) {
+  const target = catalog?.querySelector<HTMLElement>('.chat-workspace-browser__toolbar :is(input,button)');
+  if (target && !target.closest('[hidden], [inert]')) target.focus({ preventScroll: true });
+}
+
 function openFileTab(tabs: FileTab[], next: FileTab) {
   if (!tabs.some(tab => tab.id === next.id)) return [...tabs, next];
   return tabs.map(tab => {
@@ -97,7 +102,6 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   const [closeTarget, setCloseTarget] = useState<FileTab>();
   const [closingSave, setClosingSave] = useState(false);
   const cancelClose = useRef<HTMLButtonElement>(null);
-  const explorer = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { liveWorkspace.current = workspace; }, [workspace]);
   useLayoutEffect(() => () => {
     const request = pendingClose.current;
@@ -121,7 +125,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   useLayoutEffect(() => {
     if (presented && tree && focusCatalog.current) {
       focusCatalog.current = false;
-      catalog.current?.querySelector<HTMLElement>('.chat-workspace-browser__toolbar :is(input,button)')?.focus({ preventScroll: true });
+      focusCatalogToolbar(catalog.current);
     }
     const path = focusRequestedFile.current;
     if (!presented || !path || workspace.activeId !== path) return;
@@ -174,7 +178,9 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   function openFile(entry: ChatFileEntry) {
     const id = entry.path;
     const tabs = workspace.tabs.some(tab => tab.id === id) ? workspace.tabs : [...workspace.tabs, { id, entry }];
-    update({ ...workspace, tabs, activeId: id, treeVisible: !narrow && workspace.activeId !== null && tree });
+    const treeVisible = !narrow && workspace.activeId !== null && tree;
+    if (!treeVisible) focusRequestedFile.current = id;
+    update({ ...workspace, tabs, activeId: id, treeVisible });
   }
   function openLinkedFile(target: WorkspaceFileTarget) {
     if (!presented || !relativePath(target.path)) return;
@@ -187,7 +193,9 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   function openArtifact(artifact: ChatArtifactReference) {
     const id = `artifact:${artifact.id}`;
     const tabs = workspace.tabs.some(tab => tab.id === id) ? workspace.tabs : [...workspace.tabs, { id, artifact }];
-    update({ ...workspace, tabs, activeId: id, treeVisible: !narrow && workspace.activeId !== null && tree });
+    const treeVisible = !narrow && workspace.activeId !== null && tree;
+    if (!treeVisible) focusRequestedFile.current = id;
+    update({ ...workspace, tabs, activeId: id, treeVisible });
   }
   function revealArtifact(artifactId: string) {
     browse('');
@@ -199,6 +207,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     if (index < 0) return false;
     const tabs = current.tabs.filter(tab => tab.id !== id);
     const activeId = current.activeId === id ? (tabs[index] ?? tabs[index - 1])?.id ?? null : current.activeId;
+    if (activeId === null) focusCatalog.current = true;
     update({ ...current, tabs, activeId, treeVisible: activeId === null || current.treeVisible });
     retainChatFileDraft(chatFileDraftKey(scope, principal, instance, id));
     setDirty(previous => new Set([...previous].filter(path => path !== id)));
@@ -236,7 +245,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
 
   return <div className="chat-session-workspace">
     <div className="chat-session-workspace__tabs" hidden={tree && !workspace.tabs.length}>
-      {(narrow || !workspace.activeId) && <button ref={explorer} type="button" className="btn" aria-pressed={tree} aria-label="Explorador"
+      {(narrow || !workspace.activeId) && <button type="button" className="btn" aria-pressed={tree} aria-label="Explorador"
         onClick={() => update({ ...workspace, treeVisible: !tree })}><PanelLeft size={16} aria-hidden="true" /></button>}
       <PanelTabStrip label="Archivos abiertos" activeId={workspace.activeId}
         onSelect={id => update({ ...workspace, activeId: id, treeVisible: !narrow && tree })}
@@ -294,8 +303,10 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
         onOpenAutoFocus={event => { event.preventDefault(); cancelClose.current?.focus(); }}
         onCloseAutoFocus={event => {
           event.preventDefault();
+          if (!presented) return;
           const target = liveWorkspace.current.tabs.find(tab => tab.id === liveWorkspace.current.activeId);
-          (target ? document.getElementById(`${domId(target)}-tab`) : explorer.current)?.focus();
+          if (target) document.getElementById(`${domId(target)}-tab`)?.focus({ preventScroll: true });
+          else focusCatalogToolbar(catalog.current);
         }}>
         <DialogTitle>Cerrar archivo con cambios</DialogTitle>
         <DialogDescription>«{closeTarget ? fileTabName(closeTarget) : ''}» tiene cambios sin guardar.</DialogDescription>
