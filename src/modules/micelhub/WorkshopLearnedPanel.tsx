@@ -2,25 +2,31 @@
  * api.ts, skill-workshop-page.tsx, view.tsx, view-shared.tsx and detail.tsx.
  * Core preserves the personal actor boundary. The layout follows MicelHub Dividido. */
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ArrowLeft, BookOpen, History, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
+import { SKILL_WORKSHOP_LEARNING_PROMPT } from './workshop-learning-prompt';
+import { useAuthStore } from '@/stores/auth.store';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
-import { workshopService as service, type WorkshopAgent, type WorkshopChange, type WorkshopRead, type WorkshopSnapshot } from './workshop.service';
+import { workshopService as service, type WorkshopAgent, type WorkshopChange, type WorkshopConfig, type WorkshopMode, type WorkshopRead, type WorkshopSnapshot } from './workshop.service';
 
-type Target = { name: string; file: string; version?: string };
-type Collection = 'active' | 'archived' | 'changes';
+type Target = { name: string; file: string; version?: string; draft?: string };
+type Collection = 'active' | 'drafts' | 'archived' | 'changes';
 type Tab = 'Instrucciones' | 'Archivos' | 'Historial';
 
 const control = 'h-9 min-w-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-sm';
 const tabs: Tab[] = ['Instrucciones', 'Archivos', 'Historial'];
-const collections = { active: 'Activas', archived: 'Archivadas', changes: 'Cambios' };
+const collections = { active: 'Activas', drafts: 'Borradores', archived: 'Archivadas', changes: 'Cambios' };
 const text = (error: unknown) => error instanceof Error ? error.message : 'No se pudo leer el Taller.';
 const instructions = (content: string) => content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
 
 export function WorkshopLearnedPanel() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const userId = useAuthStore(state => state.user?.id);
+  const [learningError, setLearningError] = useState('');
   const [agents, setAgents] = useState<WorkshopAgent[]>([]);
   const [agentsError, setAgentsError] = useState('');
   const requested = params.get('agent');
@@ -33,6 +39,7 @@ export function WorkshopLearnedPanel() {
     return () => scope.abort();
   }, []);
   return <section className="@container space-y-3 text-sm" aria-label="Habilidades aprendidas">
+    {learningError && <p role="alert">{learningError}</p>}
     {agentsError && <p role="alert">{agentsError}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <label htmlFor="workshop-agent">Agente</label>
@@ -45,9 +52,72 @@ export function WorkshopLearnedPanel() {
         {!agentId && <option value="">Sin agente disponible</option>}
         {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.display_name || agent.name}</option>)}
       </select>
+      <LearningMode />
+      <Button size="sm" variant="outline" disabled={!agentId} onClick={() => {
+        const agent = agents.find(row => row.id === agentId);
+        if (!agent?.native_agent_id || !userId) {
+          setLearningError('No se pudo resolver el agente en Chat.');
+          return;
+        }
+        const key = chatDraftKey(userId, null, `welcome:${agent.native_agent_id}`);
+        const draft = readChatDraft(key);
+        if ((draft.text && draft.text !== SKILL_WORKSHOP_LEARNING_PROMPT) || draft.files.length || draft.submission) {
+          setLearningError('Este agente ya tiene un borrador en Chat. Guárdalo o descártalo antes de preparar el aprendizaje.');
+          return;
+        }
+        if (!writeChatDraft(key, { ...draft, text: SKILL_WORKSHOP_LEARNING_PROMPT })) {
+          setLearningError('No se pudo preparar el borrador.');
+          return;
+        }
+        setLearningError('');
+        navigate('/chat?new=1&agent='+encodeURIComponent(agent.native_agent_id));
+      }}>Aprender del historial</Button>
     </div>
     {agentId && <AgentWorkshop key={agentId} agentId={agentId} requestedSkill={params.get('skill')} />}
   </section>;
+}
+
+const modes: Record<WorkshopMode, string> = { off: 'Desactivado', propose: 'Proponer', auto: 'Automático' };
+
+function LearningMode() {
+  const role = useAuthStore(state => state.user?.role);
+  const canEdit = role === 'owner' || role === 'admin';
+  const [config, setConfig] = useState<WorkshopConfig>();
+  const [selected, setSelected] = useState<WorkshopMode | ''>('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [readId, setReadId] = useState(0);
+  useEffect(() => {
+    const scope = new AbortController();
+    void service.mode(scope.signal).then(value => {
+      if (scope.signal.aborted) return;
+      setConfig(value);
+      setSelected(value.mode ?? '');
+    }).catch(cause => { if (!scope.signal.aborted) setError(text(cause)); });
+    return () => scope.abort();
+  }, [readId]);
+  async function save() {
+    if (!config || !selected || selected === config.mode || busy) return;
+    setBusy(true);
+    try {
+      const confirmed = await service.setMode(selected, config.revision);
+      setConfig(confirmed);
+      setSelected(confirmed.mode ?? '');
+    } catch (cause) {
+      setConfig(undefined);
+      setError(text(cause));
+    } finally { setBusy(false); }
+  }
+  return <div className="flex flex-wrap items-center gap-2">
+    <label htmlFor="workshop-mode">Aprendizaje global</label>
+    <select id="workshop-mode" className={control} disabled={!config || !canEdit || busy}
+      value={selected} onChange={event => setSelected(event.target.value as WorkshopMode)}>
+      <option value="" disabled>{error || config ? 'Sin confirmar' : 'Consultando…'}</option>
+      {(Object.keys(modes) as WorkshopMode[]).map(mode => <option key={mode} value={mode}>{modes[mode]}</option>)}
+    </select>
+    {canEdit && config && selected !== config.mode && selected && <Button size="sm" disabled={busy} onClick={() => void save()}>Guardar modo global</Button>}
+    {error && <><p role="alert">{error}</p><Button size="sm" variant="outline" onClick={() => { setError(''); setReadId(value => value + 1); }}>Consultar modo</Button></>}
+  </div>;
 }
 
 /** A keyed agent scope retires the list and viewer requests as a unit. */
@@ -94,12 +164,14 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
   });
   const archived = (snapshot?.archived ?? []).filter(row => !row.live && row.versions.length > 0)
     .sort((a, b) => (b.versions[0]?.created_at_ms ?? 0) - (a.versions[0]?.created_at_ms ?? 0));
-  const names = collection === 'active' ? active.map(row => row.name) : collection === 'archived' ?
+  const drafts = snapshot?.drafts ?? [];
+  const label = (key: string) => collection === 'drafts' ? drafts.find(draft => draft.id === key)?.skill_name ?? key : key;
+  const names = collection === 'drafts' ? drafts.map(draft => draft.id) : collection === 'active' ? active.map(row => row.name) : collection === 'archived' ?
     archived.map(row => row.name) : [...new Set(changes.map(row => row.skill_name))];
-  const filtered = names.filter(name => name.toLowerCase().includes(query.trim().toLowerCase()));
-  const first = (name: string): Target => ({ name, file: 'SKILL.md', version: archived.find(row => row.name === name)?.versions[0]?.id });
+  const filtered = names.filter(name => label(name).toLowerCase().includes(query.trim().toLowerCase()));
+  const first = (name: string): Target => ({ name: label(name), draft: collection === 'drafts' ? name : undefined, file: 'SKILL.md', version: collection === 'drafts' ? undefined : archived.find(row => row.name === name)?.versions[0]?.id });
   const chosen = target ?? (requestedSkill && names.includes(requestedSkill) ? first(requestedSkill) : filtered[0] ? first(filtered[0]) : undefined);
-  const selected = chosen && names.includes(chosen.name) ? chosen : undefined;
+  const selected = chosen && names.includes(chosen.draft ?? chosen.name) ? chosen : undefined;
   const open = (name: string) => {
     setTarget(first(name));
     setMobileDetail(true);
@@ -122,9 +194,9 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
         </select>}
         {collection === 'changes' && feedError && <p role="alert">{feedError}</p>}
         <div className="space-y-1">
-          {filtered.map(name => <button type="button" key={name} data-skill-name={name} aria-current={selected?.name === name}
+          {filtered.map(name => <button type="button" key={name} data-skill-name={name} aria-current={(selected?.draft ?? selected?.name) === name}
             className="flex w-full min-w-0 items-center gap-2 rounded-md border border-transparent p-2 text-left hover:bg-[var(--surface-hover)] aria-current:border-[var(--border)] aria-current:bg-[var(--surface-hover)]" onClick={() => open(name)}>
-            <BookOpen size={15} className="shrink-0" /><span className="break-all">{name}</span>
+            <BookOpen size={15} className="shrink-0" /><span className="break-all">{label(name)}</span>
           </button>)}
           {!filtered.length && <p role="status" className="p-2 text-muted-foreground">{snapshot || listError ? 'No hay habilidades en esta colección.' : 'Cargando habilidades…'}</p>}
         </div>
@@ -133,11 +205,11 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
         <Button variant="ghost" size="sm" className="@min-[760px]:hidden" onClick={() => {
           setMobileDetail(false);
           requestAnimationFrame(() => Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[data-skill-name]') ?? [])
-            .find(button => button.dataset.skillName === selected.name)?.focus());
+            .find(button => button.dataset.skillName === (selected.draft ?? selected.name))?.focus());
         }}><ArrowLeft size={15} />Volver a la biblioteca</Button>
         <h3 ref={heading} tabIndex={-1} className="break-all text-lg font-semibold">{selected.name}</h3>
         {active.find(row => row.name === selected.name)?.description && <p className="mt-1 text-muted-foreground">{active.find(row => row.name === selected.name)?.description}</p>}
-        <SkillDetail key={selected.name} agentId={agentId} target={selected} setTarget={setTarget} feedError={feedError}
+        <SkillDetail key={selected.draft ?? selected.name} agentId={agentId} target={selected} setTarget={setTarget} feedError={feedError}
           changes={changes.filter(row => row.skill_name === selected.name)} versions={snapshot?.archived.find(row => row.name === selected.name)?.versions ?? []} />
       </section>}
     </div>
@@ -151,17 +223,17 @@ function SkillDetail({ agentId, target, setTarget, changes, versions, feedError 
   const [tab, setTab] = useState<Tab>('Instrucciones');
   const [read, setRead] = useState<{ target: Target; data?: WorkshopRead; error?: string }>();
   const file = tab === 'Instrucciones' ? 'SKILL.md' : target.file;
-  const { name, version } = target;
+  const { name, version, draft } = target;
   useEffect(() => {
     const scope = new AbortController();
-    const current = { name, file, version };
-    void service.skill(agentId, name, { file_path: file, version_id: version }, scope.signal).then(data => {
+    const current = { name, file, version, draft };
+    void service.skill(agentId, name, { file_path: file, version_id: version, draft_id: draft }, scope.signal).then(data => {
       if (!scope.signal.aborted) setRead({ target: current, data });
     }).catch(error => {
       if (!scope.signal.aborted) setRead({ target: current, error: text(error) });
     });
     return () => scope.abort();
-  }, [agentId, name, file, version]);
+  }, [agentId, name, file, version, draft]);
 
   const current = read?.target.name === name && read.target.file === file && read.target.version === version ? read : undefined;
   const files = read?.target.name === name && read.target.version === version ? read.data?.files.filter(path => path !== 'SKILL.md') ?? [] : [];
@@ -174,6 +246,7 @@ function SkillDetail({ agentId, target, setTarget, changes, versions, feedError 
     <nav className="my-3 flex flex-wrap gap-1 border-b border-[var(--border)] pb-2" aria-label="Contenido de la habilidad">
       {tabs.map(value => <Button key={value} variant={tab === value ? 'secondary' : 'ghost'} size="sm" aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</Button>)}
     </nav>
+    {draft && <p className="mb-2 text-muted-foreground">Borrador pendiente de revisión</p>}
     {version && <p className="mb-2 text-sm text-muted-foreground">Versión guardada <Button variant="link" size="sm" onClick={() => openVersion()}>Ver actual</Button></p>}
     {tab === 'Historial' ? <div className="space-y-2" aria-label="Historial de la habilidad">
       {feedError && <p role="alert">{feedError}</p>}

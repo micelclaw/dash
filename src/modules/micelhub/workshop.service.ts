@@ -14,10 +14,13 @@ export type LibraryAction = 'share' | 'unshare' | 'transfer' | 'remove' | 'enabl
 export interface WorkshopSkill { name: string; description?: string; files?: string[]; size_bytes?: number; updated_at_ms?: number; use_count?: number; last_used_at_ms?: number }
 export interface WorkshopVersion { id: string; created_at_ms?: number }
 export interface WorkshopArchive { name: string; live: boolean; versions: WorkshopVersion[] }
-export interface WorkshopSnapshot { agent_id: string; mode: 'off' | 'propose' | 'auto'; skills: WorkshopSkill[]; archived: WorkshopArchive[] }
+export type WorkshopMode = 'off' | 'propose' | 'auto';
+export interface WorkshopConfig { mode: WorkshopMode | null; revision: string }
+export interface WorkshopDraft { id: string; skill_name: string; summary: string; created_at_ms: number }
+export interface WorkshopSnapshot { agent_id: string; mode: WorkshopMode; drafts?: WorkshopDraft[]; skills: WorkshopSkill[]; archived: WorkshopArchive[] }
 export interface WorkshopChange { id: string; skill_name: string; action: 'create' | 'patch' | 'write_file' | 'remove_file' | 'archive' | 'restore'; actor: string; summary: string; version_id?: string; created_at_ms: number }
 export interface WorkshopRead { name: string; file_path: string; content: string; files: string[] }
-export interface WorkshopAgent { id: string; name: string; display_name: string }
+export interface WorkshopAgent { id: string; native_agent_id?: string; name: string; display_name: string }
 export interface OwnConversation { conversation_id: string; first_message?: string; agent?: string; access: 'owner' | 'participant' | 'viewer' | 'admin' }
 
 const path = (id: string) => `/skill-library/${encodeURIComponent(id)}`;
@@ -56,8 +59,9 @@ export const workshopService = {
   async agents(signal?: AbortSignal) { return (await api.get<{ data: WorkshopAgent[] }>('/managed-agents', undefined, { signal })).data; },
   async learned(agentId: string, signal?: AbortSignal) { return (await api.get<{ data: { workshop: WorkshopSnapshot; projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop`, undefined, { signal })).data; },
   async changes(agentId: string, signal?: AbortSignal) { return (await api.get<{ data: { changes: WorkshopChange[] } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/changes`, { limit: 50 }, { signal })).data.changes; },
-  async skill(agentId: string, name: string, options: { file_path?: string; version_id?: string } = {}, signal?: AbortSignal) { return (await api.get<{ data: WorkshopRead }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}`, options, { signal })).data; },
+  async skill(agentId: string, name: string, options: { file_path?: string; version_id?: string; draft_id?: string } = {}, signal?: AbortSignal) { return (await api.get<{ data: WorkshopRead }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}`, options, { signal })).data; },
   async archive(agentId: string, name: string) { return (await api.post<{ data: { projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}/archive`, {})).data; },
   async restore(agentId: string, name: string, versionId?: string) { return (await api.post<{ data: { projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}/restore`, versionId ? { version_id: versionId } : {})).data; },
-  async setMode(mode: 'off' | 'auto') { return (await api.patch<{ data: { mode: 'off' | 'auto' } }>('/gateway/skill-workshop-config', { mode })).data; },
+  async mode(signal?: AbortSignal) { return (await api.get<{ data: WorkshopConfig }>('/gateway/skill-workshop-config', undefined, { signal })).data; },
+  async setMode(mode: WorkshopMode, revision: string) { return (await api.patch<{ data: WorkshopConfig }>('/gateway/skill-workshop-config', { mode, revision }, { timeout: 180_000 })).data; },
 };
