@@ -169,3 +169,28 @@ export function shouldRenderPresentedTool(tool: Pick<ToolCallRecord, 'tool' | 's
   if (state === 'error' && (tool.presentation?.technical.error != null || tool.metadata?.error_available === true)) return true;
   return showTools && shouldRenderTool(tool.tool, visibility, tool.presentation);
 }
+
+type ToolEmojiIdentity = Pick<NonNullable<ToolCallRecord['presentation']>, 'canonical_name' | 'origin'>
+  & Partial<Pick<NonNullable<ToolCallRecord['presentation']>, 'domain' | 'dispatched_tool'>>;
+
+const DOMAIN_EMOJI: Record<string, string> = {
+  audio: '🎙️', bookmarks: '🔖', books: '📚', browser: '🌐', calendar: '📅', capabilities: '🛡️',
+  channels: '📡', contacts: '👤', databases: '🗄️', diagrams: '🗺️', diary: '📓', digest: '📰',
+  dns: '🌐', docker: '📦', emails: '✉️', feeds: '📰', files: '📁', finance: '💳',
+  graph: '🕸️', hal: '⚙️', heartbeat: '💓', insights: '💡', intelligence: '🧠',
+  inventory: '📦', media: '🖼️', memory: '🧠', music: '🎵', network: '🌐', notes: '📝',
+  office: '📊', photos: '📷', projects: '📋', proxy: '🌐', runtime: '💻', search: '🔍',
+  self: '🛡️', services: '⚙️', sessions: '💬', similar: '🔍', skills: '🧩', video: '🎬',
+  vpn: '🛡️', web: '🌐', workboard: '📋', mcp: '🔌', external_mcp: '🔌',
+};
+
+/** Presentation only. Caller-supplied origin/domain never changes access. */
+export function toolEmoji(name: string, presentation?: ToolEmojiIdentity): string {
+  const identity = presentation?.dispatched_tool ?? presentation;
+  if (identity?.origin === 'external_mcp') return '🔌';
+  if (identity?.origin === 'openclaw_plugin') return '🧩';
+  const def = classify(identity?.canonical_name ?? name);
+  if (def.icon !== '🔧' && def.icon !== '🛠️') return def.icon;
+  const domain = identity?.domain?.trim().toLowerCase();
+  return (domain && Object.hasOwn(DOMAIN_EMOJI, domain) ? DOMAIN_EMOJI[domain] : undefined) ?? def.icon;
+}
