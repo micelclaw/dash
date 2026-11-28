@@ -270,6 +270,8 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     ...(!artifact ? [{ id: 'copy-path' as const, label: 'Copiar ruta', icon: Copy }] : []),
     ...(text !== undefined ? [{ id: 'copy-content' as const, label: 'Copiar contenido', icon: Copy }] : []),
   ] : [];
+  const mobileReadingActions = (['mode', 'edit', 'find'] as const)
+    .map(id => actions.find(action => action.id === id)).filter(action => action !== undefined);
   function run(id: FileAction) {
     switch (id) {
       case 'mode': setReaderMode({ location, request: requestedMode, source: !(source || findOpen), highlight }); closeFind(false); break;
@@ -311,7 +313,8 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
             event.preventDefault();
             requestAnimationFrame(() => findField.current?.focus({ preventScroll: true }));
           }}>
-            {actions.filter(({ id }) => narrow || id !== 'download').map(({ id, label, icon: Icon, pressed, disabled }) => <DropdownMenuItem key={id} disabled={disabled}
+            {(narrow ? actions.filter(action => !mobileReadingActions.includes(action)) : actions.filter(({ id }) => id !== 'download'))
+              .map(({ id, label, icon: Icon, pressed, disabled }) => <DropdownMenuItem key={id} disabled={disabled}
               role={pressed !== undefined ? 'menuitemcheckbox' : 'menuitem'} aria-checked={pressed} onSelect={() => {
                 if (id === 'find' && !findOpen) findFromMenu.current = true;
                 run(id);
@@ -324,7 +327,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     </header>
     {!ready && <p role="status">Cargando archivo…</p>}
     {ready?.error && <p role="alert">{ready.error} <button type="button" className="btn" onClick={() => setReadEpoch(value => value + 1)}>Volver a intentar</button></p>}
-    {file && <div className="chat-workspace-file__actions chat-workspace-file__actions--wide" role="group" aria-label="Acciones del archivo">
+    {file && !narrow && <div className="chat-workspace-file__actions chat-workspace-file__actions--wide" role="group" aria-label="Acciones del archivo">
       {actions.map(({ id, label, icon: Icon, pressed, disabled }) => <button type="button" key={id} aria-pressed={pressed}
         ref={id === 'find' ? findAction : undefined}
         disabled={disabled} onClick={() => run(id)}><Icon size={15} aria-hidden="true" />{label}</button>)}
@@ -396,5 +399,13 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
             ? <img alt={file.name} src={image} />
             : <p>{file.downloadable === false ? 'El adjunto no ofrece una vista previa ni una descarga.' : 'Vista previa no disponible. Puedes descargar el archivo.'}</p>}
     </div>}
+    {narrow && !draft && !findOpen && mobileReadingActions.length > 0 &&
+      <div className="chat-workspace-file__mobile-reading" role="group" aria-label="Controles de lectura">
+        {mobileReadingActions.map(({ id, label, icon: Icon, disabled }) => {
+          const name = id === 'find' ? 'Buscar en el archivo' : label;
+          return <button className="btn btn--ghost btn--icon" key={id} type="button" disabled={disabled} aria-label={name} title={name}
+            ref={id === 'find' ? findAction : undefined} onClick={() => run(id)}><Icon size={16} aria-hidden="true" /></button>;
+        })}
+      </div>}
   </section>;
 }
