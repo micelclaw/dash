@@ -440,7 +440,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
           dictating={dictating} canSend={Boolean(choice && (preview.trim() || files.length) && !dictating && !waiting && !notice &&
             !modelRejected && !accountChoiceUnverified && !unsupportedDraftCommand)}
           hasAttachments={files.length > 0} preparingAttachments={uploading}
-          disabledReason={unsupportedDraftCommand ? (files.length ? 'Quita los adjuntos para ejecutar un comando.'
+          disabledReason={notice ? 'Comprueba la preparación antes de enviar.' : unsupportedDraftCommand ? (files.length ? 'Quita los adjuntos para ejecutar un comando.'
             : readingCommands ? 'Consultando comandos…' : 'Elige un comando disponible.') : undefined}
           placeholder="Escribe un mensaje…" sending={waiting}
           add={<ChatComposerPlusMenu available={!preparationControlsLocked && !dictating} uploading={uploading}
