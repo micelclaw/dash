@@ -137,7 +137,7 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
   const [sort, setSort] = useState('uses');
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<Target>();
-  const [mobileDetail, setMobileDetail] = useState(false);
+  const [mobileDetail, setMobileDetail] = useState(Boolean(requestedSkill));
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLElement>(null);
 

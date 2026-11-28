@@ -1,3 +1,4 @@
+import { readWorkshopReviewNotice, type WorkshopReviewNotice } from './chat-workshop-review-notice.ts';
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · chat-thread-grouping.ts, message-extract.ts and message-visibility.ts.
  */
@@ -17,6 +18,7 @@ export type ThreadMessage = {
   key: string;
   sourceMessageId: string | undefined;
   runId?: string;
+  workshopReview?: WorkshopReviewNotice;
   command?: 'status';
   truncated?: true;
   activitySourceId?: string;
@@ -156,6 +158,7 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
     const sourceMessageId = textValue(projected?.id);
     const activitySourceId = role === 'assistant' && sourceMessageId && activitySources?.has(sourceMessageId) &&
       !attachedActivity.has(sourceMessageId) ? sourceMessageId : undefined;
+    const workshopReview = role === 'assistant' && sourceMessageId ? readWorkshopReviewNotice(row.openclawDeliveryMirror) : undefined;
     const rawText = stripInternalRuntimeContext(readText(row, showCommentary));
     const projectedReply = role === 'assistant' ? splitAssistantReply(rawText) : undefined;
     const text = projectedReply?.text ?? (sourceMessageId ? originalUserText?.get(sourceMessageId) ?? rawText : rawText);
@@ -175,7 +178,7 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
       continue;
     }
     const hasAttachments = role === 'user' && sourceMessageId && attachmentSources?.has(sourceMessageId);
-    if (!text.trim() && !error && !activitySourceId && !thinking && !hasAttachments && !inlineApps.length && !attachments.length) {
+    if (!text.trim() && !error && !activitySourceId && !thinking && !hasAttachments && !inlineApps.length && !attachments.length && !workshopReview) {
       afterActivity ||= role === 'assistant' && Array.isArray(row.content) && row.content.some(block => {
         const type = asRecord(block)?.type;
         return type === 'toolCall' || type === 'tool_use';
@@ -186,7 +189,7 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
     const senderSession = asRecord(row.senderSession);
     const provenance = asRecord(row.provenance);
     const automation = asRecord(row.openclawAutomation);
-    const independent = role === 'assistant' && (Boolean(senderSession) ||
+    const independent = role === 'assistant' && (Boolean(workshopReview) || Boolean(senderSession) ||
       provenance?.kind === 'inter_session' || provenance?.kind === 'internal_system' || automation?.kind === 'cron');
     const rawSenderLabel = textValue(row.senderLabel) ?? textValue(senderSession?.label) ??
       (role === 'user' ? textValue(projected?.senderName) : undefined);
@@ -213,6 +216,7 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
     const completesTurn = role === 'assistant' && !error && !status && !independent && row.stopReason !== 'toolUse' &&
       (attachments.length > 0 || !internalReply && Boolean(text.trim()) && (!showCommentary || readText(row, false).trim() !== ''));
     const message: ThreadMessage = { key, sourceMessageId, text: internalReply ? '' : text, thinking, error, timestamp,
+      ...(workshopReview && { workshopReview }),
       ...(status && { command: 'status' }),
       ...(runId && { runId }), ...(completesTurn && { completesTurn: true }),
       ...(inlineApps.length > 0 && { inlineApps }),

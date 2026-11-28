@@ -325,3 +325,16 @@ test('the retained owner retries a transient startup read once without reopening
   await new Promise(resolve => setTimeout(resolve, 475));
   assert.equal(staleReads, 1);
 });
+
+test('Workshop review is an independent transcript notice and never completes the preceding turn', () => {
+  const notice = { kind: 'skill-workshop-change', agentId: 'fixture', runId: 'skill-workshop-review:example',
+    skills: [{ name: 'example', action: 'created' }] };
+  const rows = groupChatHistory([
+    { role: 'assistant', __openclaw: { id: 'review' }, openclawDeliveryMirror: notice },
+    { role: 'user', content: 'Texto del usuario', __openclaw: { id: 'other' }, openclawDeliveryMirror: notice },
+  ]);
+  assert.equal(rows[0]?.independent, true);
+  assert.equal(rows[0]?.messages[0]?.workshopReview?.runId, notice.runId);
+  assert.equal(rows[0]?.messages[0]?.completesTurn, undefined);
+  assert.equal(rows[1]?.messages[0]?.workshopReview, undefined);
+});

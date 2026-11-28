@@ -12,6 +12,7 @@ import { shouldRenderPresentedTool } from '@/config/tool-rendering';
 import { mergeLedgerToolRecord, normalizeToolCallRecords } from '@/lib/tool-call-record';
 import { correlateChatUserContent } from './chat-ledger-user-content';
 import type { OpenToolOutput } from './chat-tool-card-row';
+import { ChatWorkshopReview } from './chat-workshop-review';
 import { FramedMessageGroup } from './chat-message-group-view';
 import type { MessageActionTarget } from './chat-message-actions';
 import { coalesceChatActivity, groupChatHistory, type ThreadGroup } from './chat-thread-grouping';
@@ -64,6 +65,7 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   const followTail = useRef(true);
   const manualTailJump = useRef(false);
   const snapshot = history.snapshot;
+  const reviewRole = useAuthStore(state => state.user?.role);
   const principal = useAuthStore(state => state.user && `${state.user.id}:${state.sessionGeneration}`);
   const revoked = useChatWorkspaceStore(state => conversationId ? state.byConversation[conversationId]?.revoked : undefined);
   const connected = useWebSocketStore(state => state.status === 'connected');
@@ -332,10 +334,17 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
       {rowsInView.map(row => {
         const entry = entries[row.index];
         const group = entry && 'group' in entry ? entry.group : undefined;
+        const reviewMessage = group?.messages.find(message => message.workshopReview);
+        const notice = reviewMessage?.workshopReview;
+        const reviewAgent = findNativeChatAgent(agents, notice?.agentId);
+        const reviewScope = attachmentScope && !readOnly && !snapshot?.session_archived &&
+          ['owner', 'admin'].includes(reviewRole ?? '') && notice?.agentId === sessionAgentId && reviewMessage?.sourceMessageId
+          ? { ...attachmentScope, messageId: reviewMessage.sourceMessageId } : undefined;
         const pendingItem = entry && 'pending' in entry ? entry.pending : undefined;
         return <div className="chat-virtual-row" key={row.key} data-index={row.index} data-virtual-row-key={row.key} ref={virtualizer.measureElement}
           style={{ top: row.start - scrollMargin }}>
-          {group ? <FramedMessageGroup group={group}
+          {notice ? <ChatWorkshopReview key={JSON.stringify([principal, snapshot?.session_id, notice.runId])}
+            notice={notice} agentId={reviewAgent?.id} scope={reviewScope} /> : group ? <FramedMessageGroup group={group}
             duration={tail === group ? duration : undefined} toolsBySource={toolsBySource} visibility={visibility} showTools={transcript.tools}
             attachmentsBySource={attachmentsBySource} attachmentScope={attachmentScope} openAttachment={openAttachment}
             openFileLink={attachmentScope ? openFileLink : undefined}
