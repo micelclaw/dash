@@ -33,7 +33,8 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
     return () => request.abort();
   }, [agent, disabled, open, revision, view]);
   const { name, initial, icon: Icon } = controls[view];
-  const current = state.options?.find(row => row.kind === (view === 'machines' ? 'gateway' : 'workspace'))?.label ?? initial;
+  const defaultOption = state.options?.find(row => row.kind === (view === 'machines' ? 'gateway' : 'workspace'));
+  const current = defaultOption?.label ?? initial;
   const other = state.options?.filter(row => row.kind !== 'gateway' && row.kind !== 'workspace') ?? [];
   return <Popover open={open && !disabled} onOpenChange={value => {
     setOpen(value);
@@ -45,7 +46,10 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
     </button></PopoverTrigger>
     <PopoverContent aria-label={name} align="start" side="bottom" collisionPadding={12}
       className="chat-session-picker chat-new-session__destination-popover">
-      <div className="chat-new-session__destination-current"><Check size={14} aria-hidden="true" />{current}</div>
+      {defaultOption && <button type="button" className="btn btn--ghost chat-new-session__destination-current"
+        aria-pressed="true" disabled={defaultOption.available === false} onClick={() => setOpen(false)}>
+        <Check size={14} aria-hidden="true" />{current}{defaultOption.available === false && <small>No disponible</small>}
+      </button>}
       {!state.options && !state.failed && <p role="status">Consultando destinos…</p>}
       {state.failed && <p role="alert">No se pudieron consultar los destinos.
         <button type="button" className="btn btn--ghost" onClick={() => { setState({}); setRevision(value => value + 1); }}>Reintentar</button>

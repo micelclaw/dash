@@ -115,7 +115,7 @@
 }
 .chat-new-session__destination > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-new-session__destination-popover { width: min(330px, calc(100vw - 24px)); padding: 8px; }
-.chat-new-session__destination-current { display: flex; align-items: center; gap: 8px; padding: 6px 9px; }
+.chat-new-session__destination-current { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; padding: 6px 9px; }
 .chat-new-session__destination-popover ul { display: grid; gap: 6px; margin: 0; padding: 6px 9px; list-style: none; }
 .chat-new-session__destination-popover li { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
 .chat-new-session__destination-popover small { flex: none; color: var(--text-muted); }
