@@ -11,6 +11,7 @@ import {
   type AgentSecurity as SecurityData, type AgentSecurityRuntime, type AgentSecurityPreview, type AgentSecurityPolicyInput,
   type CommandProfileSummary, type ProtectedSecurityCategory, type SecurityExecMode, type SecurityRuleEffect,
 } from '@/services/security-policy.service';
+import { AgentDataScope } from './AgentDataScope';
 import { AgentSandboxConfig, type SandboxViewState } from './AgentSandboxConfig';
 import { SecurityHelpProvider, SecurityHelp, SecuritySection, SecurityFacts, SecurityButton, StatusDot, StatusText, InlineReview, RadioChoice, focusSecurity, settingClass, inputClass, type AspectStatus } from './security/SecurityUi';
 import { commandStatus, displayTime, effectCopy, fallbackCopy, freshTime, isExecMode, modeCopy, modeRank, safeSecurityText, sourceCopy, verifiedCommands } from './security/security-state';
@@ -19,6 +20,7 @@ interface AgentSecurityProps {
   agentId: string;
   agentName: string;
   showSandbox?: boolean;
+  showDataScope?: boolean;
   onChanged?: () => void;
   embedded?: boolean;
   profileCatalogRevision?: number;
@@ -64,7 +66,7 @@ export function AgentSecurity(props: AgentSecurityProps) {
   const identity = useAuthStore(state => `${state.user?.id ?? 'anonymous'}:${state.user?.role ?? 'user'}`);
   return <SecurityHelpProvider key={`${props.agentId}:${identity}`}><SecurityEditor {...props} /></SecurityHelpProvider>;
 }
-function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, embedded = false, profileCatalogRevision = 0, onManageProfiles }: AgentSecurityProps) {
+function SecurityEditor({ agentId, agentName, showSandbox = true, showDataScope = false, onChanged, embedded = false, profileCatalogRevision = 0, onManageProfiles }: AgentSecurityProps) {
   const actor = useAuthStore(state => state.user);
   const prefix = useId().replaceAll(':', '');
   const id = (name: string) => `${prefix}-${name}`;
@@ -265,6 +267,7 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
       <div className="flex flex-wrap items-center justify-between gap-2"><p className="m-0 text-xs text-[var(--text-muted)]">{checking ? 'Comprobando…' : `Última comprobación: ${displayTime(security?.effective.observed_at)}`}{receivedAt && !fresh ? ' · histórica o sin verificar' : ''}</p><SecurityButton variant="outline" onClick={checkNow} disabled={busy || checking || sandbox.busy}><RefreshCw size={12} />Comprobar ahora</SecurityButton></div>
     </header>
     {error && <p role="alert" className="m-0 text-xs text-[var(--error)]">{error}. {security ? 'El borrador se conserva; la observación no está verificada.' : 'No se muestran valores de una visita anterior.'}</p>}
+    {showDataScope && <AgentDataScope key={agentId} agentId={agentId} onChanged={onChanged} />}
     {runtimeError && <p role="alert" className="m-0 text-xs text-[var(--amber)]">No se pudo comprobar el runtime. {runtimeError}.</p>}
     {loading && !security && <p role="status" className="text-xs text-[var(--text-muted)]">Cargando seguridad y permisos…</p>}
     {security && <>

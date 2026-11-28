@@ -523,6 +523,7 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrows
           agentId={agent.id}
           agentName={agent.display_name || agent.name}
           showSandbox
+          showDataScope
           onChanged={onAgentChanged}
         />
       )}
