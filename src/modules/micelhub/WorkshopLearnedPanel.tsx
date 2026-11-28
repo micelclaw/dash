@@ -1,7 +1,7 @@
 /** React port of OpenClaw e31bbf0 Workshop (MIT), ui/src/pages/skill-workshop.
  * api.ts, skill-workshop-page.tsx, view.tsx, view-shared.tsx and detail.tsx.
  * Core preserves the personal actor boundary. The layout follows MicelHub Dividido. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ArrowLeft, BookOpen, History, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
 import { SKILL_WORKSHOP_LEARNING_PROMPT } from './workshop-learning-prompt';
 import { useAuthStore } from '@/stores/auth.store';
+import { visitTextDiff } from '@/modules/chat/openclaw/review-diff/tool-call-diff';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
 import { workshopService as service, type WorkshopAgent, type WorkshopChange, type WorkshopConfig, type WorkshopMode, type WorkshopRead, type WorkshopSnapshot } from './workshop.service';
 
@@ -178,6 +179,9 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
   const first = (name: string): Target => ({ name: label(name), draft: collection === 'drafts' ? name : undefined, file: 'SKILL.md', version: collection === 'drafts' ? undefined : archived.find(row => row.name === name)?.versions[0]?.id });
   const chosen = target ?? (requestedSkill && names.includes(requestedSkill) ? first(requestedSkill) : filtered[0] ? first(filtered[0]) : undefined);
   const selected = chosen && names.includes(chosen.draft ?? chosen.name) ? chosen : undefined;
+  const liveSkill = active.find(row => row.name === selected?.name);
+  const selectedDraft = drafts.find(row => row.id === selected?.draft);
+  const counts = { active: active.length, archived: archived.length, drafts: drafts.length, changes: changes.length };
   const open = (name: string) => {
     setTarget(first(name));
     setMobileDetail(true);
@@ -216,9 +220,10 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
     <div className="grid min-w-0 gap-3 @min-[760px]:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
       <aside ref={list} aria-label="Biblioteca del taller" className={`min-w-0 space-y-3 rounded-lg border border-[var(--border)] p-3 ${mobileDetail && selected ? 'hidden @min-[760px]:block' : ''}`}>
         <div className="flex flex-wrap gap-1" aria-label="Colección">
-          {(Object.keys(collections) as Collection[]).map(value =>
+          {(Object.keys(collections) as Collection[]).filter(value =>
+            value !== 'drafts' || counts.drafts > 0 || snapshot?.mode === 'propose' || collection === 'drafts').map(value =>
             <Button key={value} size="sm" variant={collection === value ? 'secondary' : 'ghost'} aria-pressed={collection === value}
-              onClick={() => { setTarget(undefined); setCollection(value); }}>{collections[value]}</Button>)}
+              onClick={() => { setTarget(undefined); setCollection(value); }}>{collections[value]} <span aria-hidden="true" className="text-xs opacity-70">{counts[value]}</span></Button>)}
           <Button size="icon" variant="ghost" aria-label="Actualizar taller" onClick={() => setRevision(value => value + 1)}><RefreshCw size={15} /></Button>
         </div>
         <Input aria-label="Buscar habilidad" value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar habilidad…" />
@@ -227,7 +232,17 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
         </select>}
         {collection === 'changes' && feedError && <p role="alert">{feedError}</p>}
         <div className="space-y-1">
-          {filtered.map(name => <button type="button" key={name} data-skill-name={name} aria-current={(selected?.draft ?? selected?.name) === name}
+          {collection === 'changes' ? changes.filter(change => filtered.includes(change.skill_name)).map((change, index) =>
+            <button type="button" key={change.id ?? index} data-skill-name={change.skill_name} aria-current={selected?.name === change.skill_name}
+              className="flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-[var(--surface-hover)]"
+              onClick={() => open(change.skill_name)}>
+              <History size={15} className="mt-1 shrink-0" />
+              <span className="min-w-0 break-words"><strong>{change.skill_name}</strong>
+                <span className="block text-xs text-muted-foreground">{change.summary || change.action}</span>
+                <time className="block text-xs text-muted-foreground">{new Date(change.created_at_ms).toLocaleString()}</time>
+              </span>
+            </button>
+          ) : filtered.map(name => <button type="button" key={name} data-skill-name={name} aria-current={(selected?.draft ?? selected?.name) === name}
             className="flex w-full min-w-0 items-center gap-2 rounded-md border border-transparent p-2 text-left hover:bg-[var(--surface-hover)] aria-current:border-[var(--border)] aria-current:bg-[var(--surface-hover)]" onClick={() => open(name)}>
             <BookOpen size={15} className="shrink-0" /><span className="break-all">{label(name)}</span>
           </button>)}
@@ -241,7 +256,10 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
             .find(button => button.dataset.skillName === (selected.draft ?? selected.name))?.focus());
         }}><ArrowLeft size={15} />Volver a la biblioteca</Button>
         <h3 ref={heading} tabIndex={-1} className="break-all text-lg font-semibold">{selected.name}</h3>
-        {active.find(row => row.name === selected.name)?.description && <p className="mt-1 text-muted-foreground">{active.find(row => row.name === selected.name)?.description}</p>}
+        {(selectedDraft?.summary || liveSkill?.description) && <p className="mt-1 text-muted-foreground">{selectedDraft?.summary || liveSkill?.description}</p>}
+        <p className="mt-1 text-xs text-muted-foreground">{selectedDraft
+          ? (liveSkill ? 'Propuesta de actualización' : 'Propuesta de nueva habilidad')
+          : (liveSkill ? `Activa · ${liveSkill.use_count ?? 0} usos` : 'Archivada')}</p>
         {canEdit && <div className="mt-2 flex flex-wrap gap-2">
           {selected.draft ? <>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => setPending({ name: selected.name, kind: 'apply', draft: selected.draft })}>Aplicar borrador</Button>
@@ -250,17 +268,18 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
             name: selected.name, kind: selected.version ? 'restore' : 'archive', version: selected.version,
           })}>{selected.version ? 'Restaurar versión' : 'Archivar'}</Button>}
         </div>}
-        <SkillDetail key={(selected.draft ?? selected.name)+':'+revision} agentId={agentId} target={selected} setTarget={setTarget} feedError={feedError}
+        <SkillDetail key={(selected.draft ?? selected.name)+':'+revision} agentId={agentId} target={selected} setTarget={setTarget} feedError={feedError} hasLive={Boolean(liveSkill)}
           onMutation={canEdit && !busy ? setPending : undefined} changes={changes.filter(row => row.skill_name === selected.name)} versions={snapshot?.archived.find(row => row.name === selected.name)?.versions ?? []} />
       </section>}
     </div>
   </>;
 }
 
-function SkillDetail({ agentId, target, setTarget, changes, versions, feedError, onMutation }: {
-  agentId: string; target: Target; setTarget(target: Target): void;
+function SkillDetail({ agentId, target, setTarget, changes, versions, feedError, onMutation, hasLive }: {
+  hasLive: boolean; agentId: string; target: Target; setTarget(target: Target): void;
   changes: WorkshopChange[]; versions: WorkshopSnapshot['archived'][number]['versions']; feedError: string; onMutation?(mutation: Mutation): void;
 }) {
+  const [compare, setCompare] = useState(true);
   const [tab, setTab] = useState<Tab>('Instrucciones');
   const [read, setRead] = useState<{ target: Target; data?: WorkshopRead; error?: string }>();
   const file = tab === 'Instrucciones' ? 'SKILL.md' : target.file;
@@ -276,6 +295,7 @@ function SkillDetail({ agentId, target, setTarget, changes, versions, feedError,
     return () => scope.abort();
   }, [agentId, name, file, version, draft]);
 
+  const showComparison = hasLive && Boolean(version || draft) && tab === 'Instrucciones' && compare;
   const current = read?.target.name === name && read.target.file === file && read.target.version === version ? read : undefined;
   const files = read?.target.name === name && read.target.version === version ? read.data?.files.filter(path => path !== 'SKILL.md') ?? [] : [];
   const retained = new Set(changes.map(row => row.version_id));
@@ -294,7 +314,10 @@ function SkillDetail({ agentId, target, setTarget, changes, versions, feedError,
       {tabs.map(value => <Button key={value} variant={tab === value ? 'secondary' : 'ghost'} size="sm" aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</Button>)}
     </nav>
     {draft && <p className="mb-2 text-muted-foreground">Borrador pendiente de revisión</p>}
-    {version && <p className="mb-2 text-sm text-muted-foreground">Versión guardada <Button variant="link" size="sm" onClick={() => openVersion()}>Ver actual</Button></p>}
+    {version && <p className="mb-2 text-sm text-muted-foreground">Versión guardada {hasLive && <Button variant="link" size="sm" onClick={() => openVersion()}>Ver actual</Button>}</p>}
+    {hasLive && (draft || version) && tab === 'Instrucciones' && <Button size="sm" variant="outline" aria-pressed={compare} onClick={() => setCompare(value => !value)}>
+      {compare ? 'Leer instrucciones completas' : 'Comparar con la versión actual'}
+    </Button>}
     {tab === 'Historial' ? <div className="space-y-2" aria-label="Historial de la habilidad">
       {feedError && <p role="alert">{feedError}</p>}
       {!changes.length && !versions.length && !feedError && <p>No hay cambios registrados.</p>}
@@ -313,8 +336,44 @@ function SkillDetail({ agentId, target, setTarget, changes, versions, feedError,
         {current?.data && !files.length && <p>No hay archivos de apoyo.</p>}
       </div>}
       {current?.error ? <p role="alert">{current.error}</p> : !current?.data ? <p role="status">Cargando contenido…</p>
-        : tab === 'Instrucciones' ? <div className="break-words"><MarkdownRenderer highlight={false} content={instructions(current.data.content)} /></div>
+        : tab === 'Instrucciones' ? showComparison
+          ? <WorkshopComparison key={JSON.stringify([agentId, name, version, draft])} agentId={agentId} name={name} candidate={current.data.content} draft={Boolean(draft)} />
+          : <div className="break-words"><MarkdownRenderer highlight={false} content={instructions(current.data.content)} /></div>
         : file !== 'SKILL.md' && <pre className="overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{current.data.content}</pre>}
     </>}
   </>;
+}
+
+/** Port of the 11.7 viewer's parallel live read and bounded line comparison. */
+function WorkshopComparison({ agentId, name, candidate, draft }: { agentId: string; name: string; candidate: string; draft: boolean }) {
+  const [live, setLive] = useState<string>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const scope = new AbortController();
+    void service.skill(agentId, name, { file_path: 'SKILL.md' }, scope.signal).then(result => {
+      if (!scope.signal.aborted) setLive(result.content);
+    }).catch(cause => { if (!scope.signal.aborted) setError(text(cause)); });
+    return () => scope.abort();
+  }, [agentId, name]);
+  const lines = useMemo(() => {
+    if (live === undefined) return undefined;
+    const before = (draft ? live : candidate).split(/\r?\n/);
+    const after = (draft ? candidate : live).split(/\r?\n/);
+    if (before.length + after.length > 2500) return null;
+    const rows: Array<{ kind: 'ctx' | 'del' | 'add'; text: string }> = [];
+    visitTextDiff(before, after, (kind, text) => rows.push({ kind, text }));
+    return rows;
+  }, [live, candidate, draft]);
+  if (error || lines === null || lines?.every(row => row.kind === 'ctx')) return <>
+    <p role={error ? 'alert' : 'status'}>{error || (lines === null ? 'La comparación supera el tamaño disponible.' : 'Las instrucciones coinciden.')}</p>
+    <MarkdownRenderer highlight={false} content={instructions(candidate)} />
+  </>;
+  if (!lines) return <p role="status">Cargando comparación…</p>;
+  return <section className="mt-3 space-y-2" aria-label="Comparación de instrucciones">
+    <p className="text-xs text-muted-foreground">− {draft ? 'Versión actual' : 'Versión guardada'} · + {draft ? 'Propuesta' : 'Versión actual'}</p>
+    <div className="max-h-[60vh] overflow-auto rounded border border-[var(--border)] font-mono text-xs">
+      {lines.map((row, index) => <div key={index} className={`whitespace-pre-wrap break-all px-2 py-0.5 ${row.kind === 'del' ? 'bg-red-500/15' : row.kind === 'add' ? 'bg-green-500/15' : ''}`}
+        data-diff-kind={row.kind}>{row.kind === 'del' ? '− ' : row.kind === 'add' ? '+ ' : '  '}{row.text}</div>)}
+    </div>
+  </section>;
 }

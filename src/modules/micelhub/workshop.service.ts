@@ -17,7 +17,7 @@ export interface WorkshopArchive { name: string; live: boolean; versions: Worksh
 export type WorkshopMode = 'off' | 'propose' | 'auto';
 export interface WorkshopConfig { mode: WorkshopMode | null; revision: string }
 export interface WorkshopDraft { id: string; skill_name: string; summary: string; created_at_ms: number }
-export interface WorkshopSnapshot { agent_id: string; mode: WorkshopMode; drafts?: WorkshopDraft[]; skills: WorkshopSkill[]; archived: WorkshopArchive[] }
+export interface WorkshopSnapshot { agent_id: string; mode: WorkshopMode | null; drafts?: WorkshopDraft[]; skills: WorkshopSkill[]; archived: WorkshopArchive[] }
 export interface WorkshopChange { id: string; skill_name: string; action: 'create' | 'patch' | 'write_file' | 'remove_file' | 'archive' | 'restore'; actor: string; summary: string; version_id?: string; created_at_ms: number }
 export interface WorkshopRead { name: string; file_path: string; content: string; files: string[] }
 export interface WorkshopAgent { id: string; native_agent_id?: string; name: string; display_name: string }
