@@ -5,13 +5,18 @@ import { Check, ChevronDown, Cpu, Search } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { PROVIDER_LABELS } from '@/modules/gateway/tabs/models/constants';
-import type { ChatModelChoice } from '@/services/openclaw-react-chat.service';
+import { nativeManagementHref } from '@/services/native-shell-contract';
+import { useAuthStore } from '@/stores/auth.store';
+import type { ChatModelAccount, ChatModelChoice } from '@/services/openclaw-react-chat.service';
 import { ModelProviderIcon } from './chat-composer-session-controls';
+import { ChatModelAccounts } from './chat-model-accounts';
 import { draftModelRef, type useChatDraftModelCatalog } from './use-chat-draft-model-catalog';
 
-export function ChatDraftModelPicker({ catalog, failed, retry, model, disabled, onChoose }: ReturnType<typeof useChatDraftModelCatalog> & {
-  model?: string; disabled: boolean; onChoose: (value: string | undefined) => void;
+export function ChatDraftModelPicker({ catalog, failed, retry, agent, account, model, disabled, onChoose, onAccount }: ReturnType<typeof useChatDraftModelCatalog> & {
+  agent: string; account?: ChatModelAccount; model?: string; disabled: boolean;
+  onChoose: (value: string | undefined) => void; onAccount: (value?: ChatModelAccount) => void;
 }) {
+  const canManageProviders = useAuthStore(state => state.user?.role === 'admin' || state.user?.role === 'owner');
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
@@ -67,12 +72,12 @@ export function ChatDraftModelPicker({ catalog, failed, retry, model, disabled, 
       {failed && <p role="alert">Disponibilidad de modelos sin comprobar.
         <button className="btn" type="button" onClick={() => { retry(); field.current?.focus(); }}>Volver a consultar</button>
       </p>}
-      {catalog && <div className="chat-session-picker__models">
-        {!query && <button type="button" data-picker-choice="default" className="chat-session-picker__option" aria-pressed={!model}
+      {(catalog || account) && <div className="chat-session-picker__models">
+        {!query && catalog && <button type="button" data-picker-choice="default" className="chat-session-picker__option" aria-pressed={!model}
           onClick={() => select(undefined)}><span>{initial === catalog.agentDefaultModel ? 'Predeterminado del agente' : 'Usar el modelo inicial'}</span>
           {initialLabel && <small>{initialLabel}</small>}
           {!model && <Check size={14} aria-hidden="true" />}</button>}
-        {!failed && model && !catalog.models.some(row => draftModelRef(row) === model) &&
+        {!failed && model && catalog && !catalog.models.some(row => draftModelRef(row) === model) &&
           <p className="chat-session-picker__current-model" role="status">Modelo actual · ya no seleccionable <small>{label}</small></p>}
         {[...modelGroups].map(([providerId, rows]) => {
           const providerLabel = PROVIDER_LABELS[providerId] ?? providerId;
@@ -97,7 +102,14 @@ export function ChatDraftModelPicker({ catalog, failed, retry, model, disabled, 
             })}
           </section>;
         })}
-        {!failed && !modelGroups.size && <p>{query ? 'No hay modelos que coincidan.' : 'No hay modelos seleccionables.'}</p>}
+        {!failed && catalog && !modelGroups.size && <p>{query ? 'No hay modelos que coincidan.' : 'No hay modelos seleccionables.'}</p>}
+        {provider && <ChatModelAccounts key={JSON.stringify([agent, provider])} draft={{ agent, provider }}
+          selection={account ? { kind: 'personal', label: account.label, authProfileId: account.authProfileId }
+            : { kind: 'automatic', label: 'Selección automática' }}
+          search="" disabled={disabled} onSelect={onAccount} onAutomatic={() => onAccount()}
+          onInvalidated={retry} manage={canManageProviders ? {
+            url: nativeManagementHref({ kind: 'models', section: 'advanced', provider }),
+          } : undefined} />}
       </div>}
     </PopoverContent>
   </Popover>;

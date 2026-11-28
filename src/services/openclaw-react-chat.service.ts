@@ -245,6 +245,16 @@ export async function readChatModelAccounts(target: ChatModelTarget & { modelRev
   return data;
 }
 
+export async function readDraftModelAccounts(agent: string, provider: string, cursor: string | undefined, signal: AbortSignal) {
+  const { data } = await api.post<{ data?: { agent: string; provider: string; accounts: ChatModelAccount[]; nextCursor?: string } }>(
+    '/conversations/native-chat/draft-model-accounts', { agent, provider, cursor }, { signal });
+  signal.throwIfAborted();
+  if (data?.agent !== agent || data?.provider !== provider || !Array.isArray(data.accounts)) {
+    throw new ApiError('BAD_RESPONSE', 'No se pudo comprobar el catálogo de cuentas del borrador.');
+  }
+  return data;
+}
+
 type BoardSettingsPatch = { boardFace: 'dashboard'; boardPresentation: 'split' | 'expanded' } |
   { boardFace: 'chat'; boardPresentation: null };
 
@@ -343,10 +353,11 @@ export async function readNewChatDestinations(agent: string, view: DraftDestinat
 export type NewChatThinking = { model: string; level: string };
 
 export async function prepareOpenClawChat(conversationId: string, agent: string, signal: AbortSignal, intent?: 'observe', model?: string,
-  thinking?: NewChatThinking) {
+  thinking?: NewChatThinking, authProfileId?: string) {
   const { data } = await api.post<{ data: Pick<NativeChatStartup, 'session_id' | 'session_key'> }>(
     `/conversations/threads/${encodeURIComponent(conversationId)}/native-chat/prepare`,
-    { agent, ...(intent && { intent }), ...(model && { model }), ...(thinking && { thinking }) }, { signal });
+    { agent, ...(intent && { intent }), ...(model && { model }), ...(thinking && { thinking }),
+      ...(authProfileId && { auth_profile_id: authProfileId }) }, { signal });
   signal.throwIfAborted();
   if (typeof data?.session_id !== 'string' || !data.session_id || typeof data?.session_key !== 'string' ||
     webchatConversationId(data.session_key) !== conversationId) throw new ApiError('NATIVE_CHAT_TARGET_MISMATCH', 'Core no confirmó la sesión preparada.');

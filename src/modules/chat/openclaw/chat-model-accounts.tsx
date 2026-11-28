@@ -5,15 +5,21 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Users } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError } from '@/services/api';
-import { readChatModelAccounts, type ChatModelAccount, type ChatModelAccountSelection } from '@/services/openclaw-react-chat.service';
+import { readChatModelAccounts, readDraftModelAccounts, type ChatModelAccount, type ChatModelAccountSelection } from '@/services/openclaw-react-chat.service';
 
-export function ChatModelAccounts({ target, selection, search, disabled, manage, onSelect, onInvalidated }: {
-  target: { key: string; sessionId: string; agentId?: string; modelRevision?: string };
+type AccountContext = {
+  target: { key: string; sessionId: string; agentId?: string; modelRevision?: string }; draft?: never;
+} | {
+  target?: never; draft: { agent: string; provider: string };
+};
+
+export function ChatModelAccounts({ target, draft, selection, search, disabled, manage, onSelect, onAutomatic, onInvalidated }: AccountContext & {
   selection: ChatModelAccountSelection;
   search: string;
   disabled: boolean;
-  manage?: { url: string; conversationId: string };
+  manage?: { url: string; conversationId?: string };
   onSelect: (account: ChatModelAccount) => void;
+  onAutomatic?: () => void;
   onInvalidated: (reason: 'denied' | 'conflict') => void;
 }) {
   const listId = useId();
@@ -25,13 +31,14 @@ export function ChatModelAccounts({ target, selection, search, disabled, manage,
   const running = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => running.current?.abort(), []);
   const load = async (cursor?: string) => {
-    if (running.current || !target.modelRevision) return;
+    if (running.current || (!draft && !target?.modelRevision)) return;
     const request = new AbortController();
     running.current = request;
     setLoading(true);
     setFailed(false);
     try {
-      const page = await readChatModelAccounts({ ...target, modelRevision: target.modelRevision, cursor }, request.signal);
+      const page = draft ? await readDraftModelAccounts(draft.agent, draft.provider, cursor, request.signal)
+        : await readChatModelAccounts({ ...target, modelRevision: target.modelRevision!, cursor }, request.signal);
       if (request.signal.aborted) return;
       setAccounts(previous => {
         const known = new Map((cursor ? previous ?? [] : []).map(account => [account.authProfileId, account]));
@@ -45,7 +52,8 @@ export function ChatModelAccounts({ target, selection, search, disabled, manage,
         setAccounts(undefined);
         setNext(undefined);
         onInvalidated(error.status === 409 ? 'conflict' : 'denied');
-      } else setFailed(true);
+      }
+      setFailed(true);
     } finally {
       if (running.current === request) {
         running.current = undefined;
@@ -58,7 +66,7 @@ export function ChatModelAccounts({ target, selection, search, disabled, manage,
   const options = (accounts ?? []).filter(account => account.authProfileId !== current && account.label.toLowerCase().includes(search));
   return <section className="chat-session-picker__accounts" aria-label="Cuenta del modelo">
     <div className="chat-session-picker__provider">
-      <button type="button" aria-expanded={open} aria-controls={listId} disabled={disabled || !target.modelRevision}
+      <button type="button" aria-expanded={open} aria-controls={listId} disabled={disabled || (!draft && !target?.modelRevision)}
         onClick={() => {
           if (!open && !accounts) void load();
           if (open && running.current) {
@@ -76,6 +84,8 @@ export function ChatModelAccounts({ target, selection, search, disabled, manage,
     <div id={listId} hidden={!open}>
       <div className="chat-session-picker__option chat-session-picker__account-current"><Users size={14} aria-hidden="true" />
         <span>{label}</span><Check size={14} aria-hidden="true" /><span className="sr-only">Cuenta actual</span></div>
+      {onAutomatic && current && <button type="button" className="chat-session-picker__option" disabled={disabled}
+        onClick={onAutomatic}>Selección automática</button>}
       {options.map(account => <button key={account.authProfileId} type="button" className="chat-session-picker__option"
         data-picker-choice="model-account" disabled={disabled} onClick={() => onSelect(account)}>
         <Users size={14} aria-hidden="true" /><span>{account.label}</span>

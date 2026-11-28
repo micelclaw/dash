@@ -13,7 +13,7 @@ import { ApiError } from '@/services/api';
 import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
 import { placeComposerDictation } from '@/lib/openclaw-chat/composer-dictation';
 import { prepareOpenClawChat, readNewChatCommands, readPreparedChatConfiguration,
-  type NativeChatCommand, type NativeChatConfiguration, type NewChatThinking } from '@/services/openclaw-react-chat.service';
+  type ChatModelAccount, type NativeChatCommand, type NativeChatConfiguration, type NewChatThinking } from '@/services/openclaw-react-chat.service';
 import { webchatConversationId } from '@/services/native-shell-contract';
 import { ChatPaneComposer } from './chat-pane-composer';
 import { ChatComposerView } from './chat-composer-view';
@@ -41,10 +41,17 @@ const isDraftCommand = (command: NativeChatCommand) => command.name === 'status'
 const validModel = (value: unknown): value is string => typeof value === 'string' && value.length <= 512 && /^[\w.-]+\/[\w.:/-]+$/u.test(value);
 type PreparationRecord = {
   principal: string; conversationId: string; initialAgent: string; control?: StartControl;
-  sessionKey?: string; sessionId?: string; model?: string; thinking?: NewChatThinking; plusSection?: ChatPlusSection;
+  sessionKey?: string; sessionId?: string; model?: string; account?: ChatModelAccount; thinking?: NewChatThinking; plusSection?: ChatPlusSection;
 };
-type DraftModel = { agent: string; id: string };
+type DraftModel = { agent: string; id: string; account?: ChatModelAccount; implicit?: true };
 type DraftThinking = NewChatThinking & { agent: string };
+
+function readDraftAccount(value?: ChatModelAccount): ChatModelAccount | undefined {
+  if (typeof value?.authProfileId === 'string' && /^[^\x00-\x20\x7f@/]{1,256}$/u.test(value.authProfileId) &&
+      typeof value.label === 'string' && typeof value.provider === 'string') {
+    return { authProfileId: value.authProfileId, label: value.label, provider: value.provider };
+  }
+}
 
 function validThinking(value: unknown): value is NewChatThinking {
   return typeof value === 'object' && value !== null && 'model' in value && validModel(value.model) &&
@@ -61,7 +68,10 @@ function readDraftThinking(storageKey: string): DraftThinking | undefined {
 function readDraftModel(storageKey: string): DraftModel | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
-    if (typeof value?.agent === 'string' && validModel(value.id)) return { agent: value.agent, id: value.id };
+    if (typeof value?.agent === 'string' && validModel(value.id)) {
+      return { agent: value.agent, id: value.id, account: readDraftAccount(value.account),
+        implicit: value.implicit === true ? true : undefined };
+    }
   } catch { /* Unavailable storage leaves the model at its initial value. */ }
 }
 function readPreparation(storageKey: string, principal: string): PreparationRecord | undefined {
@@ -77,6 +87,7 @@ function readPreparation(storageKey: string, principal: string): PreparationReco
     const { control, plusSection } = value;
     return { principal, conversationId: value.conversationId, initialAgent: value.initialAgent,
       sessionId: value.sessionId, sessionKey: value.sessionKey, model: validModel(value.model) ? value.model : undefined,
+      account: readDraftAccount(value.account),
       thinking: validThinking(value.thinking) ? value.thinking : undefined,
       plusSection: plusSection === 'skills' || plusSection === 'connectors' || plusSection === 'web' ? plusSection : undefined,
       control: control === 'add' || control === 'permissions' || control === 'model' ? control : undefined };
@@ -163,10 +174,13 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const choice = agent ? visibleRoster.find(item => item.name === agent)?.name ?? ''
     : nativeAgent ? directedAgent?.name ?? ''
       : visibleRoster.some(item => item.name === selectedAgent) ? selectedAgent : visibleRoster[0]?.name ?? '';
-  const stagedModel = draftModel?.agent === choice ? draftModel.id : undefined;
-  const modelCatalog = useChatDraftModelCatalog(!scope ? choice : '');
+  const selection = draftModel?.agent === choice ? draftModel : undefined;
+  const stagedModel = selection?.id;
+  const stagedAccount = selection?.account;
+  const modelCatalog = useChatDraftModelCatalog(!scope ? choice : '', stagedAccount?.authProfileId);
   const effectiveDraftModel = stagedModel ?? modelCatalog.catalog?.initialModel;
   const effortOptions = modelCatalog.catalog?.models.find(row => draftModelRef(row) === effectiveDraftModel);
+  const accountChoiceUnverified = Boolean(stagedAccount && (!effortOptions || modelCatalog.failed));
   const effortLevels = effortOptions?.thinkingLevels;
   const stagedThinking = draftThinking?.agent === choice ? { model: draftThinking.model, level: draftThinking.level } : undefined;
   const dictating = voice?.agent === choice && voice.phase !== 'idle';
@@ -306,7 +320,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
 
   const prepare = async (control: StartControl, intent?: 'observe', reviewThinking = false, plusSection?: ChatPlusSection) => {
     if (dictating || attachmentUpload.current || control === 'send' && unsupportedDraftCommand) return;
-    if (modelRejected) return;
+    if (modelRejected || accountChoiceUnverified) return;
     if (saved?.sessionId && !scope && !preparation.current) {
       focusEditor.current = control === 'editor';
       setInitialControl(composerControl(control));
@@ -317,7 +331,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     }
     const existing = attemptRef.current;
     const target: PreparationRecord = existing ? { ...existing, control, thinking: reviewThinking ? undefined : existing.thinking }
-      : { principal, conversationId: crypto.randomUUID(), initialAgent: choice, control, model: stagedModel, thinking: stagedThinking, plusSection };
+      : { principal, conversationId: crypto.randomUUID(), initialAgent: choice, control,
+        model: stagedModel, account: stagedAccount, thinking: stagedThinking, plusSection };
     if (!target.initialAgent || !visibleRoster.some(row => row.name === target.initialAgent) || preparation.current || scope || !userId) return;
     const prompt = control === 'send' ? previewText.current.trim() : undefined;
     const context = control === 'send' ? getWorkContext() : undefined;
@@ -336,7 +351,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     setPreparationAbsent(false);
     setThinkingUnconfirmed(false);
     try {
-      const next = await prepareOpenClawChat(target.conversationId, target.initialAgent, abort.signal, intent, target.model, target.thinking);
+      const next = await prepareOpenClawChat(target.conversationId, target.initialAgent, abort.signal, intent,
+        target.model, target.thinking, target.account?.authProfileId);
       const actor = useAuthStore.getState();
       if (abort.signal.aborted || `${actor.user?.id}:${actor.sessionGeneration}` !== principal) return;
       const prepared = { principal, conversationId: target.conversationId, sessionId: next.session_id,
@@ -421,7 +437,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         <ChatComposerView scopeKey="new-chat-welcome" editorRef={editor} mobile={narrow} keepMobileToolbar draft={preview} setDraft={slash.onDraftChange}
           menu={slash.menu} onEditorKeyDown={slash.onKeyDown} onEditorSelect={slash.onEditorSelect}
           send={() => void prepare('send')} canCompose={Boolean(choice)}
-          dictating={dictating} canSend={Boolean(choice && (preview.trim() || files.length) && !dictating && !waiting && !notice && !modelRejected && !unsupportedDraftCommand)}
+          dictating={dictating} canSend={Boolean(choice && (preview.trim() || files.length) && !dictating && !waiting && !notice &&
+            !modelRejected && !accountChoiceUnverified && !unsupportedDraftCommand)}
           hasAttachments={files.length > 0} preparingAttachments={uploading}
           disabledReason={unsupportedDraftCommand ? (files.length ? 'Quita los adjuntos para ejecutar un comando.'
             : readingCommands ? 'Consultando comandos…' : 'Elige un comando disponible.') : undefined}
@@ -443,8 +460,15 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
           }} />}
           permissions={<button type="button" className="btn btn--ghost btn--icon" aria-label="Permisos"
             disabled={preparationControlsLocked || modelRejected || dictating} onClick={() => void prepare('permissions')}><ShieldCheck size={16} aria-hidden="true" /></button>}
-          model={<ChatDraftModelPicker key={choice} {...modelCatalog} model={stagedModel} disabled={preparationControlsLocked}
-            onChoose={id => chooseDraftModel(id ? { agent: choice, id } : undefined)} />}
+          model={<ChatDraftModelPicker key={choice} {...modelCatalog} agent={choice} model={stagedModel}
+            account={stagedAccount} disabled={preparationControlsLocked}
+            onChoose={id => chooseDraftModel(id ? { agent: choice, id,
+              account: id.split('/')[0] === effectiveDraftModel?.split('/')[0] ? stagedAccount : undefined } : undefined)}
+            onAccount={account => {
+              if (effectiveDraftModel) chooseDraftModel(!account && selection?.implicit ? undefined : {
+                agent: choice, id: effectiveDraftModel, account, implicit: !selection || selection.implicit ? true : undefined,
+              });
+            }} />}
           reasoning={effectiveDraftModel && effortLevels && effortLevels.length > 0 && <ChatDraftEffortPicker key={effectiveDraftModel}
             levels={effortLevels} initial={effortOptions?.thinkingDefault}
             value={stagedThinking?.model === effectiveDraftModel ? stagedThinking?.level : undefined} disabled={preparationControlsLocked}
