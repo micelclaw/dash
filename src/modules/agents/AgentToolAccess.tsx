@@ -19,6 +19,9 @@ type ToolProfile = 'inherit' | 'minimal' | 'coding' | 'messaging' | 'full' | 'cu
 
 interface ToolAccessResponse {
   data: {
+    revision: string | null;
+    global_revision: string;
+    core_revision: string;
     global: { profile: string | null; allow: string[] | null; alsoAllow?: string[] | null; deny: string[] | null };
     agent: { profile: string | null; allow: string[] | null; alsoAllow?: string[] | null; deny: string[] | null };
     // Dominios de fachada ACTIVOS = los que conceden las apps/skills asignadas del
@@ -88,6 +91,7 @@ export function AgentToolAccess({ agentId }: AgentToolAccessProps) {
   // ALL_TOOLS/PRESET_TOOLS hardcodeados, compartido con ToolAccessDefaultsSection.
   const catalog = useToolCatalog(agentId);
 
+  const [revision, setRevision] = useState<{ agentId: string; agent: string; global: string; core: string } | null>(null);
   const [globalProfile, setGlobalProfile] = useState<string | null>(null);
   const [activeProfile, setActiveProfile] = useState<ToolProfile>('inherit');
   const [customAllow, setCustomAllow] = useState<Set<string>>(new Set());
@@ -120,6 +124,7 @@ export function AgentToolAccess({ agentId }: AgentToolAccessProps) {
     setLoading(true);
     try {
       const res = await api.get<ToolAccessResponse>(`/managed-agents/${agentId}/tool-access`);
+      setRevision(res.data.revision ? { agentId, agent: res.data.revision, global: res.data.global_revision, core: res.data.core_revision } : null);
       setGlobalProfile(res.data.global.profile);
       const profile = getActiveProfile(res.data.agent);
       setActiveProfile(profile);
@@ -225,6 +230,13 @@ export function AgentToolAccess({ agentId }: AgentToolAccessProps) {
   };
 
   const handleSave = async () => {
+    if (!revision || revision.agentId !== agentId) {
+      toast.error('Reload the tool policy before saving.');
+      return;
+    }
+    const expectation = {
+      expected_revision: revision.agent, expected_global_revision: revision.global, expected_core_revision: revision.core,
+    };
     setSaving(true);
     try {
       // §B3: MCP per-server denies ride along in `deny` as <server>__* globs,
@@ -237,13 +249,13 @@ export function AgentToolAccess({ agentId }: AgentToolAccessProps) {
       if (activeProfile === 'inherit') {
         // Remove per-agent override (native) but keep any MCP server denies.
         await api.patch(`/managed-agents/${agentId}/tool-access`, {
-          scope: 'agent', profile: null, allow: null,
+          scope: 'agent', ...expectation, profile: null, allow: null,
           deny: serverGlobs.length ? serverGlobs : null,
           ...(workboardPatch !== undefined ? { workboard: workboardPatch } : {}),
         });
       } else if (activeProfile === 'custom') {
         await api.patch(`/managed-agents/${agentId}/tool-access`, {
-          scope: 'agent',
+          scope: 'agent', ...expectation,
           profile: null,
           allow: [...customAllow],
           deny: [...customDeny, ...serverGlobs],
@@ -252,11 +264,12 @@ export function AgentToolAccess({ agentId }: AgentToolAccessProps) {
       } else {
         // Standard profile (minimal, coding, messaging, full)
         await api.patch(`/managed-agents/${agentId}/tool-access`, {
-          scope: 'agent', profile: activeProfile, allow: null,
+          scope: 'agent', ...expectation, profile: activeProfile, allow: null,
           deny: serverGlobs.length ? serverGlobs : null,
           ...(workboardPatch !== undefined ? { workboard: workboardPatch } : {}),
         });
       }
+      await fetchConfig();
       toast.success('Tool access updated');
       setDirty(false);
       setJustSaved(true);
