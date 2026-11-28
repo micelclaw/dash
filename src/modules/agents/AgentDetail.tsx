@@ -93,16 +93,29 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrows
   const colorPickerRef = useRef<HTMLDivElement>(null);
 
   const handleInlineEdit = useCallback(async (field: 'display_name' | 'role' | 'color' | 'avatar', value: string) => {
-    if (!agent) return;
+    if (!agent || agent.id !== agentId) return;
+    const updatesIdentity = field === 'display_name' || field === 'avatar';
+    if (updatesIdentity && !agent.revision) {
+      toast.error('Reload the agent before saving its identity.');
+      return;
+    }
     try {
-      await api.patch(`/managed-agents/${agent.id}`, { [field]: value });
+      const result = await api.patch<{ data: { pending_effects?: string[] } }>(
+        `/managed-agents/${agent.id}`,
+        { [field]: value, ...(updatesIdentity ? { revision: agent.revision } : {}) },
+        updatesIdentity ? { timeout: 240_000 } : undefined,
+      );
+      if (result.data.pending_effects?.length) {
+        toast.warning('Identity saved. The workspace or Gateway still needs to sync.');
+      }
       refetch();
       onAgentChanged?.();
-      // G9: refresh the chat store's agents list so the AgentSelector pill,
-      // ChatMessage avatars and ConversationsSidebar reflect the change.
       void useChatStore.getState().refreshAgents();
-    } catch { /* ignore */ }
-  }, [agent, refetch, onAgentChanged]);
+    } catch (error) {
+      if (updatesIdentity) refetch();
+      toast.error(error instanceof Error ? error.message : 'Could not save the agent.');
+    }
+  }, [agent, agentId, refetch, onAgentChanged]);
 
   const commitEdit = useCallback(() => {
     if (!editingField || !agent) return;

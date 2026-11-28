@@ -14,6 +14,7 @@ export interface ManagedAgent {
   id: string;
   name: string;
   display_name: string;
+  revision?: string;
   role: string;
   avatar: string | null;
   model: string;
