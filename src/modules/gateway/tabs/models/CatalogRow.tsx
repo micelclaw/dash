@@ -221,7 +221,7 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
         <Slot w={isMobile ? undefined : 30}>{!removalPending && <AaLinkButton slug={model.aa_slug} />}</Slot>
         {/* Test de salud — solo con credencial (sin ella no hay nada que testear) */}
         <Slot w={isMobile ? undefined : 66}>
-          {onTest && providerHasCredential && !removalPending ? (
+          {onTest && !removalPending ? (
             <TestButton
               onClick={() => onTest(model.key)}
               loading={!!isTesting}

@@ -17,10 +17,12 @@ import { toast } from 'sonner';
 import { useIsMobile } from '@/hooks/use-media-query';
 import { useWebSocket } from '@/hooks/use-websocket';
 import { useGatewayStore } from '@/stores/gateway.store';
+import { useAuthStore } from '@/stores/auth.store';
 import * as gwService from '@/services/gateway.service';
 import { listManagedAgents } from '@/services/agents-admin.service';
 import type { ManagedAgent } from '@/modules/agents/types';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { ModelSetupWizard, providerTypeForId, type ProviderType } from '../components/ModelSetupWizard';
@@ -115,6 +117,24 @@ export function ModelsTab() {
   // Join client-side con GET /managed-agents (precedente: HeartbeatTab). Es
   // enriquecimiento: si falla, la pestaña funciona igual sin avatares.
   const [agents, setAgents] = useState<ManagedAgent[]>([]);
+  const testActorId = useAuthStore(state => state.user?.id);
+  const testStorageKey = testActorId ? `micelclaw.gateway.model-test-agent:${testActorId}` : undefined;
+  const [testTarget, setTestTarget] = useState<string>();
+  const runTest = (model: string, agentId: string) => {
+    setTestTarget(undefined);
+    if (testStorageKey) sessionStorage.setItem(testStorageKey, agentId);
+    void hydrateModelTests(agentId);
+    void runModelTest(model, agentId);
+  };
+  const chooseTest = (model: string) => {
+    if (!agents.length) { toast.error('No hay agentes disponibles para probar este modelo.'); return; }
+    if (agents.length === 1) { runTest(model, agents[0]!.id); return; }
+    setTestTarget(model);
+  };
+  useEffect(() => {
+    const agent = testStorageKey ? sessionStorage.getItem(testStorageKey) : null;
+    if (agent && agents.some(row => row.id === agent)) void hydrateModelTests(agent);
+  }, [agents, testStorageKey, hydrateModelTests]);
   const refetchAgents = useCallback(async () => {
     try {
       setAgents(await listManagedAgents() as unknown as ManagedAgent[]);
@@ -149,7 +169,6 @@ export function ModelsTab() {
   // resultados de tests de salud (viven en Core hasta reinicio) tras un F5.
   useEffect(() => {
     fetchProvidersOverview();
-    hydrateModelTests();
     // Solo al montar — las mutaciones encadenan su propio refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -639,7 +658,7 @@ export function ModelsTab() {
                   aaSlug={cat?.aa_slug ?? null}
                   testResult={modelTests[testKey] ?? null}
                   isTesting={testingModels.includes(testKey)}
-                  onTest={(key) => { void runModelTest(key); }}
+                  onTest={chooseTest}
                 />
                 );
               })}
@@ -714,10 +733,20 @@ export function ModelsTab() {
             onOpenAddOllama={() => setAddModelOpen(true)}
             modelTests={modelTests}
             testingModels={testingModels}
-            onTestModel={(key) => { void runModelTest(key); }}
+            onTestModel={chooseTest}
           />
         )}
       </div>
+      <Dialog open={testTarget !== undefined} onOpenChange={open => { if (!open) setTestTarget(undefined); }}>
+        <DialogContent>
+          <DialogTitle>Probar con…</DialogTitle>
+          <DialogDescription>{testTarget}</DialogDescription>
+          <div className="mt-3 flex max-h-72 flex-col gap-2 overflow-auto">
+            {agents.map(agent => <button className="btn btn--secondary" type="button" key={agent.id}
+              onClick={() => { if (testTarget) runTest(testTarget, agent.id); }}>{agent.display_name || agent.name}</button>)}
+          </div>
+        </DialogContent>
+      </Dialog>
       {wizardModel && (
         <ModelSetupWizard
           model={wizardModel}

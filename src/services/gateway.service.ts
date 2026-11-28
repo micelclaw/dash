@@ -595,19 +595,19 @@ export async function getModelsStatus(probe = false): Promise<ModelsStatus> {
 // Errores HTTP: 409 PROVIDER_NOT_AUTHENTICATED (sin credencial),
 // 400 NO_BASE_URL_TO_TEST.
 
-export async function testModel(model: string): Promise<ModelTestResult> {
+export async function testModel(model: string, agentId: string): Promise<ModelTestResult> {
   const res = await api.post<{ data: { model: string; result: ModelTestResult } }>(
     '/gateway/models/test',
-    { model },
-    { timeout: 35_000 },
+    { model, agent_id: agentId },
+    { timeout: 50_000 },
   );
   return res.data.result;
 }
 
 /** Resultados de tests previos (viven en Core hasta reinicio) — para
  *  rehidratar los pills tras un F5. Key = 'provider/modelId'. */
-export async function getModelTests(): Promise<Record<string, ModelTestResult>> {
-  const res = await api.get<{ data: { tests: Record<string, ModelTestResult> } }>('/gateway/models/tests');
+export async function getModelTests(agentId: string): Promise<Record<string, ModelTestResult>> {
+  const res = await api.get<{ data: { tests: Record<string, ModelTestResult> } }>('/gateway/models/tests', { agent_id: agentId });
   return res.data?.tests ?? {};
 }
 

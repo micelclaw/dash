@@ -264,31 +264,25 @@ const formatLatency = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s`
 // Umbral espejo del core (AGENT_TURN_TOKENS_ESTIMATE): un turno real de agente
 // ronda 40-70k tokens. Si el provider declara un cap/min por debajo, el modelo
 // responde al test pero un turno de chat NO cabe → pill ámbar "Limited".
-const AGENT_TURN_TOKENS_ESTIMATE = 40_000;
-const formatTokenCap = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
-
 /** Pill del resultado del test (o azul "Testing…" mientras corre). Tooltip
  *  con upstream_status, message y tested_at. */
 export function TestResultPill({ result, testing }: { result?: ModelTestResult | null; testing?: boolean }) {
   if (testing) return <StatusPill status="loading" label="Testing…" />;
   if (!result) return null;
-  const limited = result.tag === 'available'
-    && result.limit_tokens_per_minute != null
-    && result.limit_tokens_per_minute < AGENT_TURN_TOKENS_ESTIMATE;
   const base = TEST_TAG_LABEL[result.tag] ?? result.tag;
-  const label = limited
-    ? `Limited · ${formatTokenCap(result.limit_tokens_per_minute as number)}/min`
-    : result.tag === 'available' && result.latency_ms != null
-      ? `${base} · ${formatLatency(result.latency_ms)}`
-      : base;
+  const measure = result.latency_ms == null ? '' : ` · ${formatLatency(result.latency_ms)}`;
+  const label = result.stale ? `Prueba anterior${measure}` : `${base}${measure}`;
   const title = [
     result.upstream_status != null ? `HTTP ${result.upstream_status}` : null,
     result.message || null,
+    result.requested_model_ref || null,
+    result.resolved_model_ref && result.resolved_model_ref !== result.requested_model_ref
+      ? `Resuelto · ${result.resolved_model_ref}` : null,
     result.tested_at ? `Tested ${new Date(result.tested_at).toLocaleString()}` : null,
   ].filter(Boolean).join(' — ');
   return (
     <StatusPill
-      status={limited ? 'warn' : (TEST_TAG_STATUS[result.tag] ?? 'error')}
+      status={result.stale ? 'warn' : (TEST_TAG_STATUS[result.tag] ?? 'error')}
       label={label}
       title={title || undefined}
     />

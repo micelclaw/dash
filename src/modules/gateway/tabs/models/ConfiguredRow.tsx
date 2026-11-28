@@ -61,7 +61,7 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   const ProviderIcon = getProviderIcon(model.provider);
   // Sin credencial (no_auth) o provider inexistente (orphan) no hay nada que
   // testear: se conservan esos warnings y se oculta el TestButton.
-  const testable = !model.orphan && (model.selectable ?? model.status !== 'no_auth');
+  const testable = Boolean(model.provider && model.id.includes('/'));
   const modelKey = model.id || `${model.provider}/${model.model}`;
   const removal = useGatewayStore(state => state.removalOperation);
   const checkRemoval = useGatewayStore(state => state.checkRemovalOperation);

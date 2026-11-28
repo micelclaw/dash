@@ -247,6 +247,12 @@ export interface ModelTestResult {
   upstream_status?: number;
   message?: string;
   latency_ms?: number;
+  latency_kind?: 'total';
+  requested_model_ref?: string;
+  resolved_model_ref?: string;
+  agent_id?: string;
+  checked_at?: string;
+  stale?: boolean;
   /** Solo en not_found: tamaño y muestra del catálogo real del provider. */
   available_count?: number;
   available_sample?: string[];

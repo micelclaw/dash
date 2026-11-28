@@ -98,6 +98,7 @@ interface GatewayStore {
   // Los resultados viven en Core hasta reinicio → hydrateModelTests() los
   // rehidrata tras un F5.
   modelTests: Record<string, ModelTestResult>;
+  modelTestAgentId: string | null;
   testingModels: string[];
 
   // Cola de borrado de modelos (batch). Vive en el store (no useState local):
@@ -121,8 +122,8 @@ interface GatewayStore {
   fetchCronJobs: () => Promise<void>;
   fetchCatalog: (refresh?: boolean) => Promise<void>;
   fetchProvidersOverview: () => Promise<void>;
-  runModelTest: (key: string) => Promise<void>;
-  hydrateModelTests: () => Promise<void>;
+  runModelTest: (key: string, agentId: string) => Promise<void>;
+  hydrateModelTests: (agentId: string) => Promise<void>;
   addModel: (model: string) => Promise<void>;
   confirmModelAdd: (model: string) => void;
   removeModel: (model: string) => Promise<void>;
@@ -348,6 +349,8 @@ function gatewayAuthKey(): string {
   const { user, sessionGeneration } = useAuthStore.getState();
   return `${sessionGeneration}:${user?.id ?? ''}:${user?.role ?? ''}`;
 }
+
+let modelTestEpoch = 0;
 type LifecycleMarker = { requestId: string; action: GatewayOperation['action']; observingOther?: true };
 function lifecycleStorageKey(): string | null {
   const { user, isAuthenticated } = useAuthStore.getState();
@@ -635,6 +638,7 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
   catalogWarm: false,
 
   modelTests: {},
+  modelTestAgentId: null,
   testingModels: [],
 
   queuedRemovals: [],
@@ -763,29 +767,45 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
     }
   },
 
-  runModelTest: async (key: string) => {
+  runModelTest: async (key: string, agentId: string) => {
+    const auth = gatewayAuthKey();
+    if (useGatewayStore.getState().modelTestAgentId !== agentId) {
+      modelTestEpoch++;
+      set({ modelTestAgentId: agentId, testingModels: [], modelTests: {} });
+    }
     if (useGatewayStore.getState().testingModels.includes(key)) return;
+    const epoch = modelTestEpoch;
+    const current = () => auth === gatewayAuthKey() && epoch === modelTestEpoch;
     set((s) => ({ testingModels: [...s.testingModels, key] }));
     try {
-      const result = await gw.testModel(key);
+      const result = await gw.testModel(key, agentId);
+      if (!current() || result.agent_id !== agentId) return;
       set((s) => ({ modelTests: { ...s.modelTests, [key]: result } }));
     } catch (err) {
       // 409 PROVIDER_NOT_AUTHENTICATED / 400 NO_BASE_URL_TO_TEST / red: mismo
       // patrón de credential-errors que las mutaciones → toast legible con el
       // mensaje del backend. El pill previo (si lo había) se conserva.
-      toast.error(describeCredentialError(err, `Failed to test ${key}`));
+      if (current()) toast.error(describeCredentialError(err, `No se pudo comprobar ${key}`));
     } finally {
-      set((s) => ({ testingModels: s.testingModels.filter((k) => k !== key) }));
+      if (current()) set((s) => ({ testingModels: s.testingModels.filter((k) => k !== key) }));
     }
   },
 
-  hydrateModelTests: async () => {
+  hydrateModelTests: async (agentId: string) => {
+    const auth = gatewayAuthKey();
+    if (useGatewayStore.getState().modelTestAgentId !== agentId) {
+      modelTestEpoch++;
+      set({ modelTestAgentId: agentId, testingModels: [], modelTests: {} });
+    }
+    const epoch = modelTestEpoch;
     // Silencioso-tolerante: sin rehidratación los pills simplemente no salen
     // hasta el próximo test manual. Los resultados frescos de esta sesión
     // (modelTests actuales) ganan sobre los persistidos en Core.
     try {
-      const tests = await gw.getModelTests();
-      set((s) => ({ modelTests: { ...tests, ...s.modelTests } }));
+      const tests = await gw.getModelTests(agentId);
+      if (auth !== gatewayAuthKey() || epoch !== modelTestEpoch) return;
+      set((s) => ({ modelTests: { ...s.modelTests, ...Object.fromEntries(Object.entries(tests).filter(([key, result]) =>
+        !s.modelTests[key] || result.tested_at >= s.modelTests[key].tested_at)) } }));
     } catch { /* no crítico */ }
   },
 
@@ -885,6 +905,7 @@ configureModelAddHooks({
 useAuthStore.subscribe((state, previous) => {
   if (state.sessionGeneration === previous.sessionGeneration && state.isAuthenticated === previous.isAuthenticated && state.user?.id === previous.user?.id && state.user?.role === previous.user?.role) return;
   invalidateAvailability();
+  modelTestEpoch++;
   operationEpoch += 1;
   operationFlight = null;
   const preparingRemoval = useGatewayStore.getState().removalOperation;
@@ -899,6 +920,7 @@ useAuthStore.subscribe((state, previous) => {
     statusLoading: false, statusError: null,
     gatewayOperation: null, pendingGatewayRequestId: null, operationUncertain: false, operationError: null, operationPermissionDenied: false,
     channels: [], channelsRuntime: null, models: [], usage: null, providersOverview: null,
+    modelTests: {}, testingModels: [], modelTestAgentId: null,
     usageLoading: false, usageError: false,
     catalog: [], catalogProviders: [], installableProviders: [], catalogLoading: false, catalogError: null,
     providersOverviewLoading: false, providersOverviewError: null, queuedRemovals: [], inflightRemovals: [],
