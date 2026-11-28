@@ -19,7 +19,7 @@ export function ChatDraftModelPicker({ catalog, failed, retry, model, disabled, 
   const initial = catalog?.initialModel;
   const initialLabel = catalog?.initialModelName ?? initial;
   const current = model ?? initial;
-  const label = model ? catalog?.models.find(row => draftModelRef(row) === model)?.name ?? model : initialLabel;
+  const label = model ? catalog?.catalog?.find(row => draftModelRef(row) === model)?.name ?? model : initialLabel;
   const provider = current?.split('/')[0];
   const query = search.trim().toLowerCase();
   const modelGroups = new Map<string, ChatModelChoice[]>();
@@ -64,13 +64,16 @@ export function ChatDraftModelPicker({ catalog, failed, retry, model, disabled, 
         <input ref={field} type="search" aria-label="Buscar modelos" placeholder="Buscar modelos" value={search}
           onChange={event => { setSearch(event.currentTarget.value); setExpandedProviders({}); }} /></label>
       {!catalog && !failed && <p role="status">Consultando los modelos…</p>}
-      {failed && <p role="alert">No se pudieron consultar los modelos del agente.
+      {failed && <p role="alert">Disponibilidad de modelos sin comprobar.
         <button className="btn" type="button" onClick={() => { retry(); field.current?.focus(); }}>Volver a consultar</button>
       </p>}
       {catalog && <div className="chat-session-picker__models">
         {!query && <button type="button" data-picker-choice="default" className="chat-session-picker__option" aria-pressed={!model}
-          onClick={() => select(undefined)}><span>Usar el modelo inicial</span>{initialLabel && <small>{initialLabel}</small>}
+          onClick={() => select(undefined)}><span>{initial === catalog.agentDefaultModel ? 'Predeterminado del agente' : 'Usar el modelo inicial'}</span>
+          {initialLabel && <small>{initialLabel}</small>}
           {!model && <Check size={14} aria-hidden="true" />}</button>}
+        {!failed && model && !catalog.models.some(row => draftModelRef(row) === model) &&
+          <p className="chat-session-picker__current-model" role="status">Modelo actual · ya no seleccionable <small>{label}</small></p>}
         {[...modelGroups].map(([providerId, rows]) => {
           const providerLabel = PROVIDER_LABELS[providerId] ?? providerId;
           const expanded = expandedProviders[providerId] ?? Boolean(query);
@@ -85,14 +88,16 @@ export function ChatDraftModelPicker({ catalog, failed, retry, model, disabled, 
             {expanded && rows.map(row => {
               const id = draftModelRef(row);
               return <button type="button" key={id} data-picker-choice={id} className="chat-session-picker__option chat-session-picker__model"
-                aria-pressed={id === model} onClick={() => select(id)}>
-                <span className="chat-session-picker__model-title" title={row.name}>{row.name}</span>
+                aria-pressed={id === model} disabled={failed} onClick={() => select(id)}>
+                <span className="chat-session-picker__model-title" title={row.name}>
+                  <ModelProviderIcon provider={row.provider} size={14} />{row.name}
+                </span>
                 {id === model && <Check size={14} aria-hidden="true" />}
               </button>;
             })}
           </section>;
         })}
-        {!modelGroups.size && <p>No hay modelos que coincidan.</p>}
+        {!failed && !modelGroups.size && <p>{query ? 'No hay modelos que coincidan.' : 'No hay modelos seleccionables.'}</p>}
       </div>}
     </PopoverContent>
   </Popover>;

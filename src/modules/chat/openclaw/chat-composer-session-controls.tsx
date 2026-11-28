@@ -11,8 +11,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ApiError } from '@/services/api';
 import { useAuthStore } from '@/stores/auth.store';
 import {
-  commitChatSessionSettings, readChatModelCatalog, readNativeChatConfiguration, readPreparedChatConfiguration,
-  type ChatModelAccount, type ChatModelAccountSelection, type ChatModelChoice, type ChatSettingsPatch, type NativeChatConfiguration,
+  chatModelRef, commitChatSessionSettings, readChatModelCatalog, readNativeChatConfiguration, readPreparedChatConfiguration,
+  type ChatModelAccount, type ChatModelCatalog, type ChatModelChoice, type ChatSettingsPatch, type NativeChatConfiguration,
 } from '@/services/openclaw-react-chat.service';
 import type { ChatSendScope } from './chat-send-contract';
 import { resolveChatModelSpeed, type SpeedOption } from './chat-model-speed';
@@ -23,8 +23,7 @@ type Kind = 'model' | 'thinking' | 'permission';
 type Current = {
   config: NativeChatConfiguration;
   choices?: ChatModelChoice[];
-  accountSelection?: ChatModelAccountSelection;
-  agentDefaultModel?: string;
+  modelCatalog?: ChatModelCatalog;
   speedCatalogFailed?: boolean;
 };
 type State = 'reading' | 'saving' | 'denied' | 'failed' | 'conflict' | 'uncertain';
@@ -43,9 +42,8 @@ const lookup: Record<Kind, { title: string; icon: typeof Cpu }> = {
 };
 
 function modelIdentifier(choice: ChatModelChoice) {
-  return qualifiedModel(choice.id, choice.provider);
+  return chatModelRef(choice.id, choice.provider);
 }
-const qualifiedModel = (model: string, provider: string) => model.toLowerCase().startsWith(`${provider.toLowerCase()}/`) ? model : `${provider}/${model}`;
 
 function modelContextLabel(choice: ChatModelChoice) {
   const windows = choice.contextWindows ?? [];
@@ -75,7 +73,7 @@ export type CompanionPickerControls = {
 
 function observesPatch(config: NativeChatConfiguration, patch: PickerPatch) {
   if ('model' in patch) return patch.model === null ? config.modelOverrideSource !== 'user'
-    : config.modelOverrideSource === 'user' && config.modelProvider && config.model && qualifiedModel(config.model, config.modelProvider) === patch.model;
+    : config.modelOverrideSource === 'user' && config.modelProvider && config.model && chatModelRef(config.model, config.modelProvider) === patch.model;
   if ('thinkingLevel' in patch) return (config.thinkingLevel ?? null) === patch.thinkingLevel;
   if ('fastMode' in patch) return (config.fastMode ?? null) === patch.fastMode;
   return (config.permissionMode ?? null) === patch.permissionMode && !config.permissionModePending;
@@ -121,14 +119,14 @@ function errorState(error: unknown, write: boolean): State {
 }
 
 export function ChatSessionPicker(props: { kind: Kind; scope: ChatSendScope; readOnly?: boolean; observedLabel?: string;
-  observedProvider?: string; initiallyOpen?: boolean; initiallySpeedOnly?: boolean;
+  observedProvider?: string; observedModelRevision?: string; initiallyOpen?: boolean; initiallySpeedOnly?: boolean;
   onSettingsObserved?: (configuration: NativeChatConfiguration) => void;
   companion?: CompanionPickerControls }) {
   const { scope } = props;
   return <Picker key={JSON.stringify([scope.principal, scope.sessionKey, scope.sessionId, props.kind])} {...props} />;
 }
 
-function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider, initiallyOpen = false, initiallySpeedOnly = false,
+function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider, observedModelRevision, initiallyOpen = false, initiallySpeedOnly = false,
   onSettingsObserved, companion }: Parameters<typeof ChatSessionPicker>[0]) {
   const role = useAuthStore(state => state.user?.role);
   const canManageProviders = role === 'admin' || role === 'owner';
@@ -147,7 +145,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
   const modelSearch = useRef<HTMLInputElement>(null);
   const effortDrag = useRef(false);
   useEffect(() => {
-    if (!open || usesCompanion) return;
+    if ((!open && kind !== 'model') || usesCompanion) return;
     const controller = new AbortController();
     const expected = { session_key: sessionKey, session_id: sessionId };
     const observe = initialAgent ? readPreparedChatConfiguration({ sessionKey, sessionId }, controller.signal)
@@ -157,15 +155,24 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
       const catalog = (kind === 'model' || kind === 'thinking') && config.agentId && !config.runtimeSelectionLocked
         ? await readChatModelCatalog({ key: sessionKey, sessionId, agentId: config.agentId }, controller.signal)
           .catch(error => {
-            if (kind === 'model') throw error;
+            if (kind === 'model' && error instanceof ApiError && (error.status === 403 || error.status === 409)) throw error;
             speedCatalogFailed = true;
             return undefined;
           })
         : undefined;
       if (!controller.signal.aborted) {
-        setCurrent({ config, choices: catalog?.models, accountSelection: catalog?.accountSelection,
-          agentDefaultModel: catalog?.agentDefaultModel, speedCatalogFailed });
-        setState(undefined);
+        if (catalog?.sessionModelRevision && catalog.sessionModelRevision !== config.sessionModelRevision) {
+          setState('conflict');
+          return;
+        }
+        const verified = catalog?.catalogStatus === 'confirmed';
+        setCurrent(previous => ({
+          config, choices: verified ? catalog.models : previous?.config.sessionModelRevision === config.sessionModelRevision ? previous?.choices : undefined,
+          modelCatalog: catalog && { ...catalog, accountSelection: catalog.accountSelection ??
+            (previous?.config.sessionModelRevision === config.sessionModelRevision ? previous?.modelCatalog?.accountSelection : undefined) },
+          speedCatalogFailed: speedCatalogFailed || !verified,
+        }));
+        setState(kind === 'model' && speedCatalogFailed ? 'failed' : undefined);
       }
     }).catch(error => {
       if (!controller.signal.aborted) {
@@ -174,7 +181,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
       }
     });
     return () => controller.abort();
-  }, [conversationId, initialAgent, kind, open, request, sessionId, sessionKey, usesCompanion]);
+  }, [conversationId, initialAgent, kind, open, observedModelRevision, request, sessionId, sessionKey, usesCompanion]);
   useEffect(() => () => write.current?.abort(), []);
 
   const commit = async (patch: PickerPatch, account?: ChatModelAccount) => {
@@ -201,12 +208,11 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
       confirmed = true;
       const config = scope.initialAgent ? await readPreparedChatConfiguration(scope, controller.signal)
         : await readNativeChatConfiguration(conversationId, { session_key: sessionKey, session_id: sessionId }, controller.signal);
-      const catalog = account ? await readChatModelCatalog({ key: sessionKey, sessionId, agentId: config.agentId }, controller.signal) : undefined;
+      const catalog = 'model' in patch ? await readChatModelCatalog({ key: sessionKey, sessionId, agentId: config.agentId }, controller.signal) : undefined;
       if (controller.signal.aborted) return;
-      setCurrent({ ...current, config, ...(catalog && { choices: catalog.models, accountSelection: catalog.accountSelection,
-        agentDefaultModel: catalog.agentDefaultModel }) });
+      setCurrent({ ...current, config, ...(catalog && { choices: catalog.models, modelCatalog: catalog }) });
       const selectedAccount = catalog?.accountSelection;
-      const selectedModel = config.model && config.modelProvider && qualifiedModel(config.model, config.modelProvider);
+      const selectedModel = config.model && config.modelProvider && chatModelRef(config.model, config.modelProvider);
       const observed = account ? 'model' in patch && patch.model === `${selectedModel}@${account.authProfileId}` &&
         selectedAccount?.kind === 'personal' && selectedAccount.authProfileId === account.authProfileId : observesPatch(config, patch);
       setState(observed ? undefined : 'uncertain');
@@ -221,13 +227,16 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
 
   const config = current?.config;
   const inheritedModel = companion ? companion.usesUtility : config?.modelOverrideSource !== 'user';
-  const selectedModel = config?.model && config.modelProvider ? qualifiedModel(config.model, config.modelProvider) : undefined;
-  const effectiveModel = config?.activeModel ?? config?.model;
-  const effectiveProvider = config?.activeModelProvider ?? config?.modelProvider ?? observedProvider;
-  const defaultModel = current?.agentDefaultModel ?? (inheritedModel ? selectedModel : undefined);
-  const defaultModelName = current?.choices?.find(choice => modelIdentifier(choice) === defaultModel)?.name ?? defaultModel;
-  const missingCurrent = Boolean(!inheritedModel && selectedModel && current?.choices &&
-    !current.choices.some(choice => modelIdentifier(choice) === selectedModel && choice.available !== false && choice.manualSelectionAllowed !== false));
+  const modelCatalog = current?.modelCatalog;
+  const selectedModel = modelCatalog?.currentModel ??
+    (config?.model && config.modelProvider ? chatModelRef(config.model, config.modelProvider) : undefined);
+  const effectiveProvider = selectedModel?.split('/')[0] ?? observedProvider;
+  const defaultModel = modelCatalog?.agentDefaultModel ?? (inheritedModel ? selectedModel : undefined);
+  const modelName = (ref: string | undefined) => (modelCatalog?.catalog ?? current?.choices)?.find(choice =>
+    modelIdentifier(choice) === ref)?.name ?? ref;
+  const defaultModelName = modelName(defaultModel);
+  const missingCurrent = modelCatalog?.currentModelStatus === 'not_selectable';
+  const catalogUnavailable = modelCatalog?.catalogStatus === 'unavailable';
   const controls = lookup[kind];
   const modelSpeed = kind === 'thinking' && config ? resolveChatModelSpeed(config, current?.choices ?? []) : undefined;
   const speedOnly = config ? Boolean(modelSpeed?.visible && !config.thinkingLevels?.length) : initiallySpeedOnly;
@@ -236,7 +245,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
     ? (permissionOptions.find(option => option.id === (config?.permissionMode ?? null))?.icon ?? controls.icon)
     : speedOnly ? Zap : controls.icon;
   const thinking = config?.thinkingLevel ?? config?.thinkingDefault;
-  const triggerLabel = (kind === 'model' ? effectiveModel
+  const triggerLabel = (kind === 'model' ? modelName(selectedModel)
     : kind === 'thinking' ? speedOnly ? 'Velocidad' : config?.thinkingLevels?.find(level => level.id === thinking)?.label
       : undefined) ?? observedLabel;
   const triggerTitle = [triggerLabel, modelSpeed?.active || speedOnly ? modelSpeed?.label : undefined, modelSpeed?.hint].filter(Boolean).join(' · ');
@@ -361,7 +370,8 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
           {expanded && ordered.map(choice => {
             const id = modelIdentifier(choice);
             const selected = id === selectedModel;
-            const selectable = choice.available !== false && choice.manualSelectionAllowed !== false;
+            const selectable = companion ? choice.available !== false && choice.manualSelectionAllowed !== false
+              : !catalogUnavailable && choice.available === true && choice.manualSelectionAllowed === true;
             return <button key={id} data-picker-choice={id} type="button" className="chat-session-picker__option chat-session-picker__model"
               aria-pressed={selected && !inheritedModel} disabled={disabled || !selectable} onClick={() => void commit({ model: id })}>
               <span className="chat-session-picker__model-title" title={choice.name}>
@@ -373,11 +383,13 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
             </button>;
           })}</section>;
         })}
-        {!modelGroups.size && state !== 'reading' && <p>No hay modelos que coincidan.</p>}
-        {selectedModel && current?.accountSelection && <ChatModelAccounts
+        {catalogUnavailable && <p role="status">Disponibilidad de modelos sin comprobar.
+          <button type="button" className="btn" onClick={refresh}>Volver a consultar</button></p>}
+        {!catalogUnavailable && !modelGroups.size && !state && <p>{choiceFilter ? 'No hay modelos que coincidan.' : 'No hay modelos seleccionables.'}</p>}
+        {selectedModel && modelCatalog?.accountSelection && <ChatModelAccounts
           key={`${selectedModel}:${config.sessionModelRevision ?? ''}`}
           target={{ key: sessionKey, sessionId, agentId: config.agentId, modelRevision: config.sessionModelRevision }}
-          selection={current.accountSelection} search={choiceFilter} disabled={disabled || Boolean(config.hasActiveRun)}
+          selection={modelCatalog.accountSelection} search={choiceFilter} disabled={disabled || Boolean(config.hasActiveRun)}
           manage={canManageProviders && config.modelProvider ? { url: nativeManagementHref({ kind: 'models', section: 'advanced', provider: config.modelProvider }), conversationId } : undefined}
           onInvalidated={setState}
           onSelect={account => { void commit({ model: `${selectedModel}@${account.authProfileId}` }, account); }} />}

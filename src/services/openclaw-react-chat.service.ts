@@ -191,6 +191,7 @@ export type ChatModelChoice = ChatModelRuntimeChoice & {
   provider: string;
   name: string;
   manualSelectionAllowed?: boolean;
+  unavailableReason?: string;
   thinkingLevels?: { id: string; label: string }[];
   thinkingDefault?: string;
   contextWindows?: { id: string; label: string; contextWindow?: number }[];
@@ -203,16 +204,37 @@ export type ChatModelAccountSelection = { kind: 'automatic' | 'shared'; label: s
   | { kind: 'personal'; label: string; authProfileId?: string };
 export type ChatModelAccount = { authProfileId: string; provider: string; label: string; cursor?: string };
 
+export type ChatModelCatalog = {
+  context: { agentId: string; sessionKey?: string; authProfileId?: string };
+  catalogStatus: 'confirmed' | 'unavailable';
+  catalog?: ChatModelChoice[];
+  models: ChatModelChoice[];
+  agentDefaultModel?: string;
+  currentModel?: string;
+  currentModelStatus?: 'selectable' | 'not_selectable' | 'availability_unknown';
+  sessionModelRevision?: string;
+  accountSelection?: ChatModelAccountSelection;
+};
+
+export function chatModelRef(id: string, provider: string) {
+  return id.startsWith(`${provider}/`) ? id : `${provider}/${id}`;
+}
+
 export async function readChatModelCatalog(target: ChatModelTarget, signal: AbortSignal) {
-  const { data } = await api.post<{ data?: { models: ChatModelChoice[]; accountSelection?: ChatModelAccountSelection; agentDefaultModel?: string } }>(
+  const { data } = await api.post<{ data?: ChatModelCatalog }>(
     '/conversations/native-sessions/models', target, { signal, timeout: 30_000 });
   signal.throwIfAborted();
-  if (!Array.isArray(data?.models)) throw new ApiError('BAD_RESPONSE', 'No se pudo comprobar el catálogo de modelos.');
+  if (!Array.isArray(data?.models) || data.context?.sessionKey !== target.key ||
+      (target.agentId && data.context.agentId !== target.agentId)) {
+    throw new ApiError('BAD_RESPONSE', 'No se pudo comprobar el catálogo de modelos de esta sesión.');
+  }
   return data;
 }
 
 export async function readChatModelChoices(target: ChatModelTarget, signal: AbortSignal) {
-  return (await readChatModelCatalog(target, signal)).models;
+  const catalog = await readChatModelCatalog(target, signal);
+  if (catalog.catalogStatus !== 'confirmed') throw new ApiError('MODEL_CATALOG_UNAVAILABLE', 'Disponibilidad de modelos sin comprobar.');
+  return catalog.models;
 }
 
 export async function readChatModelAccounts(target: ChatModelTarget & { modelRevision: string; cursor?: string }, signal: AbortSignal) {
@@ -295,11 +317,11 @@ export async function readNewChatCommands(agent: string, signal: AbortSignal) {
   return data.commands;
 }
 
-export async function readNewChatModels(agent: string, signal: AbortSignal) {
-  const { data } = await api.get<{ data: { agent: string; models: ChatModelChoice[]; initialModel?: string; initialModelName?: string } }>(
-    '/conversations/native-chat/draft-models', { agent }, { signal, timeout: 20_000 });
+export async function readNewChatModels(agent: string, signal: AbortSignal, authProfileId?: string) {
+  const { data } = await api.get<{ data: ChatModelCatalog & { agent: string; initialModel?: string; initialModelName?: string } }>(
+    '/conversations/native-chat/draft-models', { agent, auth_profile_id: authProfileId }, { signal, timeout: 20_000 });
   signal.throwIfAborted();
-  if (data?.agent !== agent || !Array.isArray(data.models)) {
+  if (data?.agent !== agent || !Array.isArray(data.models) || data.context?.authProfileId !== authProfileId) {
     throw new ApiError('NATIVE_CHAT_TARGET_MISMATCH', 'Cambió el agente mientras se leían sus modelos.');
   }
   return data;

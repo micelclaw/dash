@@ -2,14 +2,14 @@
  * e31bbf0 · executeHelp, executeAgents, executeUsage and local session directives.
  */
 import { api } from '@/services/api';
-import { commitChatSessionSettings, readChatModelChoices, readNativeChatConfiguration, readPreparedChatConfiguration,
-  type ChatSettingsPatch, type NativeChatCommand } from '@/services/openclaw-react-chat.service';
+import { chatModelRef, commitChatSessionSettings, readChatModelCatalog, readNativeChatConfiguration, readPreparedChatConfiguration,
+  type ChatSettingsPatch, type NativeChatCommand, type NativeChatConfiguration } from '@/services/openclaw-react-chat.service';
 import type { ChatSendScope } from './chat-send-contract';
 import { hidePresentedChatHistory } from './chat-history-registry';
 import { formatChatFastModeStatus } from './chat-model-speed';
 import { reportChatSubagents, type ChatSubagentObservation } from './chat-subagent-observation';
 
-const localCommands = ['help', 'commands', 'agents', 'subagents', 'usage', 'clear', 'model', 'think', 'fast', 'verbose'] as const;
+const localCommands = ['help', 'commands', 'agents', 'subagents', 'usage', 'clear', 'model', 'models', 'think', 'fast', 'verbose'] as const;
 type LocalCommand = typeof localCommands[number];
 const isNative = (command: NativeChatCommand) => command.source !== 'skill' && command.source !== 'plugin';
 export const canSelectChatCommand = (command: NativeChatCommand) =>
@@ -46,13 +46,16 @@ export function readLocalChatCommand(text: string, commands: readonly NativeChat
     command.textAliases?.some(alias => alias.replace(/^\//u, '').toLowerCase() === typed);
   const builtin = commands?.find(command => isNative(command) && matches(command));
   const name = localCommands.find(command => command === (builtin?.name ?? typed));
-  if (!builtin && name !== 'help' && name !== 'commands' && name !== 'agents' && name !== 'usage' && name !== 'clear') return;
+  if (!builtin && name !== 'help' && name !== 'commands' && name !== 'agents' && name !== 'usage' && name !== 'clear' &&
+      name !== 'model' && name !== 'models') return;
   if (!builtin && commands?.some(matches)) return;
   return name && { name, args: match?.[2]?.trim() ?? '' };
 }
 
 export async function executeLocalChatCommand(input: NonNullable<ReturnType<typeof readLocalChatCommand>>, scope: ChatSendScope,
-  commands: readonly NativeChatCommand[], signal: AbortSignal) {
+  commands: readonly NativeChatCommand[], signal: AbortSignal): Promise<{
+    title: string; lines: string[]; warning?: string; configuration?: NativeChatConfiguration;
+  }> {
   const { name, args } = input;
   if (name === 'help' || name === 'commands') {
     return { title: 'Comandos disponibles', lines: commands.length ? commands.map(command =>
@@ -108,12 +111,23 @@ export async function executeLocalChatCommand(input: NonNullable<ReturnType<type
   const agentId = before.agentId ?? scope.sessionKey.split(':')[1];
   const inherited = ['inherit', 'default', 'heredar'].includes(args.toLowerCase());
   let patch: ChatSettingsPatch | undefined;
-  if (name === 'model') {
-    const choices = await readChatModelChoices({ key: scope.sessionKey, sessionId: scope.sessionId, agentId }, signal);
-    const options = choices.map(model => model.id.startsWith(`${model.provider}/`) ? model.id : `${model.provider}/${model.id}`);
+  if (name === 'model' || name === 'models') {
+    const catalog = await readChatModelCatalog({ key: scope.sessionKey, sessionId: scope.sessionId, agentId }, signal);
+    const title = 'Modelos de esta sesión';
+    if (catalog.sessionModelRevision !== before.sessionModelRevision) {
+      return { title, lines: [], warning: 'La sesión cambió. Vuelve a consultar su modelo.' };
+    }
+    if (catalog.catalogStatus !== 'confirmed' && !(name === 'model' && inherited)) {
+      return { title, lines: [], warning: 'Disponibilidad de modelos sin comprobar.' };
+    }
+    const options = catalog.models.map(model => chatModelRef(model.id, model.provider));
+    const facts = [
+      ...(catalog.agentDefaultModel ? [`Predeterminado del agente · ${catalog.agentDefaultModel}`] : []),
+      ...(catalog.currentModelStatus === 'not_selectable' ? [`Modelo actual · ya no seleccionable · ${catalog.currentModel}`] : []),
+    ];
     const chosen = options.find(model => model === args);
-    if (!inherited && !chosen) return { title: 'Modelos de esta sesión', lines: options,
-      ...(args && { warning: 'Escribe el identificador completo de uno de estos modelos o elige Heredar.' }) };
+    if (name === 'models' || !inherited && !chosen) return { title, lines: [...facts, ...options],
+      ...(name === 'model' && args && { warning: 'Escribe el identificador completo de uno de estos modelos o elige Heredar.' }) };
     patch = { model: inherited ? null : chosen! };
   } else if (name === 'think') {
     const options = before.thinkingLevels?.map(level => level.id) ?? [];
@@ -136,14 +150,14 @@ export async function executeLocalChatCommand(input: NonNullable<ReturnType<type
   }
   await commitChatSessionSettings(before, patch, signal);
   const after = await read();
-  const value = 'model' in patch ? after.modelOverrideSource === 'user' && after.model
-    ? `${after.modelProvider}/${after.model}` : null
+  const value = 'model' in patch ? after.modelOverrideSource === 'user' && after.model && after.modelProvider
+    ? chatModelRef(after.model, after.modelProvider) : null
     : 'thinkingLevel' in patch ? after.thinkingLevel ?? null
       : 'fastMode' in patch ? after.fastMode ?? null
         : after.verboseLevel ?? null;
   const expected = Object.values(patch)[0];
   if (value !== expected) return { title: 'Cambio sin confirmar por lectura', lines: [],
     warning: 'Comprueba la configuración de la sesión antes de volver a enviar la orden.' };
-  return { title: 'Configuración de sesión actualizada', lines: ['fastMode' in patch ? formatChatFastModeStatus(after)
+  return { title: 'Configuración de sesión actualizada', configuration: after, lines: ['fastMode' in patch ? formatChatFastModeStatus(after)
     : value === null ? 'Hereda el valor predeterminado.' : String(value)] };
 }

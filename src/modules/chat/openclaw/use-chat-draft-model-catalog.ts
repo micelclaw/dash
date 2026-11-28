@@ -1,27 +1,30 @@
 import { useEffect, useState } from 'react';
-import { readNewChatModels, type ChatModelChoice } from '@/services/openclaw-react-chat.service';
+import { chatModelRef, readNewChatModels, type ChatModelChoice } from '@/services/openclaw-react-chat.service';
 
 export function draftModelRef(choice: ChatModelChoice) {
-  return choice.id.startsWith(`${choice.provider}/`) ? choice.id : `${choice.provider}/${choice.id}`;
+  return chatModelRef(choice.id, choice.provider);
 }
 
-export function useChatDraftModelCatalog(agent: string) {
+export function useChatDraftModelCatalog(agent: string, authProfileId?: string) {
+  const context = JSON.stringify([agent, authProfileId]);
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ agent: string; revision: number;
+  const [result, setResult] = useState<{ context: string; revision: number;
     catalog?: Awaited<ReturnType<typeof readNewChatModels>>; failed?: true }>();
   useEffect(() => {
     if (!agent) return;
     const request = new AbortController();
     void Promise.resolve().then(() => {
       request.signal.throwIfAborted();
-      return readNewChatModels(agent, request.signal);
+      return readNewChatModels(agent, request.signal, authProfileId);
     }).then(catalog => {
-      if (!request.signal.aborted) setResult({ agent, revision, catalog });
+      if (!request.signal.aborted) setResult({ context, revision, catalog, failed: catalog.catalogStatus !== 'confirmed' || undefined });
     }).catch(() => {
-      if (!request.signal.aborted) setResult({ agent, revision, failed: true });
+      if (!request.signal.aborted) setResult(previous => ({
+        context, revision, failed: true, catalog: previous?.context === context ? previous.catalog : undefined,
+      }));
     });
     return () => request.abort();
-  }, [agent, revision]);
-  const current = result?.agent === agent && result.revision === revision ? result : undefined;
+  }, [agent, authProfileId, context, revision]);
+  const current = result?.context === context ? result : undefined;
   return { catalog: current?.catalog, failed: current?.failed, retry: () => setRevision(value => value + 1) };
 }

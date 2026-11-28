@@ -239,6 +239,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     void executeLocalChatCommand(local, scope, commands ?? [], request.signal).then(result => {
       if (!isCurrent()) return;
       setCommand({ key: commandKey, ...result });
+      if (result.configuration) observeSettings(result.configuration);
       if (!result.warning && readChatDraft(draftKey).text === previousText) onSuccess();
     }).catch(() => {
       if (isCurrent()) setCommand({ key: commandKey, warning: 'No se pudo confirmar el comando. Revisa el estado de la sesión antes de repetirlo.' });
@@ -356,8 +357,9 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     agent={props.agent ?? (allowed && scope && <ChatAgentMenu scope={scope} onChooseAgent={props.readOnly ? undefined : onChooseAgent} />)}
     model={props.model ?? (allowed && scope && <ChatSessionPicker kind="model" scope={scope} readOnly={props.readOnly}
       initiallyOpen={initialControl === 'model'} onSettingsObserved={observeSettings}
-      observedLabel={configuration?.activeModel ?? configuration?.model ?? composerSettings?.model}
-      observedProvider={configuration?.activeModelProvider ?? configuration?.modelProvider ?? composerSettings?.modelProvider} />)}
+      observedLabel={configuration?.model ?? composerSettings?.model}
+      observedProvider={configuration?.modelProvider ?? composerSettings?.modelProvider}
+      observedModelRevision={configuration?.sessionModelRevision} />)}
     reasoning={props.reasoning ?? (allowed && scope && (Boolean(effortLevels?.length) || speedCandidate) &&
       <ChatSessionPicker kind="thinking" scope={scope} readOnly={props.readOnly}
         initiallySpeedOnly={!effortLevels?.length && speedCandidate}
