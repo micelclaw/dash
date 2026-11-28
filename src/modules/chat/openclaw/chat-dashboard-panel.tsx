@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 import { useAuthStore } from '@/stores/auth.store';
+import { useWebSocketStore } from '@/stores/websocket.store';
 import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
 import { useMcpAppComposer } from '@/hooks/use-mcp-app-composer';
 import { mcpAppsService, type McpAppView } from '@/services/mcp-apps.service';
@@ -69,6 +70,7 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
   const { conversationId, principal } = scope;
   const navigate = useNavigate();
   const workspace = useChatWorkspaceStore(state => state.byConversation[conversationId]);
+  const connected = useWebSocketStore(state => state.status === 'connected');
   const [savedDefault, setSavedDefault] = useState<'split' | 'expanded'>();
   const [saveStatus, setSaveStatus] = useState<{ pending?: boolean; message: string }>();
   const saveInFlight = useRef(false);
@@ -124,7 +126,8 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
       return `${user?.id ?? ''}:${sessionGeneration}` === principal &&
         !useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked;
     };
-    if (!canSaveBoardDefault || readOnly || saveInFlight.current || !stillAuthorized()) return;
+    const connectionReady = () => useWebSocketStore.getState().status === 'connected';
+    if (!canSaveBoardDefault || readOnly || saveInFlight.current || !stillAuthorized() || !connectionReady()) return;
     saveInFlight.current = true;
     setSaveStatus({ pending: true, message: 'Guardando la vista predeterminada…' });
     const read = () => readNativeChatConfiguration(conversationId, {
@@ -133,6 +136,10 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
     try {
       const current = await read();
       if (!stillAuthorized()) return;
+      if (!connectionReady()) {
+        setSaveStatus({ message: 'Se perdió la conexión antes de guardar.' });
+        return;
+      }
       if (current.sharingRole !== 'owner' || current.archived) {
         setSaveStatus({ message: 'Esta sesión no permite editar la vista predeterminada.' });
         toast.error('Esta sesión no permite editar la vista predeterminada.');
@@ -163,7 +170,8 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
 
   function options() {
     const isDefault = (savedDefault ?? boardDefault) === presentation;
-    const showsDefault = mode === 'board' && (isDefault || (canSaveBoardDefault && !readOnly));
+    // e31bbf0 · dashboardDefaultMenuAction requires a connected session.
+    const showsDefault = connected && mode === 'board' && (isDefault || (canSaveBoardDefault && !readOnly));
     const defaultLabel = isDefault ? 'Esta vista es la predeterminada'
       : saveStatus?.pending ? 'Guardando vista predeterminada…' : 'Usar la vista actual como predeterminada';
     if (!onSwap && !onExpand && !showsDefault) return null;
