@@ -1,5 +1,6 @@
 import { ApiError, api } from './api';
 import { isChatArtifactId } from '@/lib/openclaw-chat-artifact';
+import { useAuthStore } from '@/stores/auth.store';
 
 export type ChatFileScope = { conversationId: string; sessionId: string };
 export type ChatFileEntry = { path: string; name: string; kind: 'file' | 'directory'; size?: number };
@@ -36,9 +37,33 @@ function confirmed<T>(expected: ChatFileScope, response: { data?: { session_id: 
   return response.data.result;
 }
 
+async function readWithTransientRetry<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  const generation = useAuthStore.getState().sessionGeneration;
+  signal.throwIfAborted();
+  try {
+    return await read();
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!(error instanceof ApiError) || error.status === undefined || ![502, 503, 504].includes(error.status)) throw error;
+  }
+  await new Promise<void>(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, 450);
+    signal.addEventListener('abort', done, { once: true });
+    if (signal.aborted) done();
+  });
+  signal.throwIfAborted();
+  if (useAuthStore.getState().sessionGeneration !== generation) throw new ApiError('SESSION_CHANGED', 'La sesión cambió mientras se consultaba el archivo.');
+  return read();
+}
+
 export async function listChatFiles(scope: ChatFileScope, path: string, search: string, signal: AbortSignal) {
-  const response = await api.get<{ data: { session_id: string; result: ChatFileList } }>(fileRoute(scope),
-    { view: 'list', path, search, session_id: scope.sessionId }, { signal });
+  const response = await readWithTransientRetry(() => api.get<{ data: { session_id: string; result: ChatFileList } }>(fileRoute(scope),
+    { view: 'list', path, search, session_id: scope.sessionId }, { signal }), signal);
   signal.throwIfAborted();
   const list = confirmed(scope, response);
   if (list.path !== path || !Array.isArray(list.entries)) {
@@ -48,8 +73,8 @@ export async function listChatFiles(scope: ChatFileScope, path: string, search: 
 }
 
 export async function readChatFile(scope: ChatFileScope, path: string, signal: AbortSignal) {
-  const response = await api.get<{ data: { session_id: string; result: ChatFilePreview } }>(fileRoute(scope),
-    { view: 'file', path, session_id: scope.sessionId }, { signal });
+  const response = await readWithTransientRetry(() => api.get<{ data: { session_id: string; result: ChatFilePreview } }>(fileRoute(scope),
+    { view: 'file', path, session_id: scope.sessionId }, { signal }), signal);
   signal.throwIfAborted();
   const file = confirmed(scope, response);
   if (file.path !== path) throw new ApiError('NATIVE_FILE_TARGET_CHANGED', 'El resultado pertenece a otro archivo.');
@@ -75,8 +100,8 @@ export async function downloadChatFile(scope: ChatFileScope, path: string, signa
 }
 
 export async function listChatArtifacts(scope: ChatFileScope, signal: AbortSignal, messageRole?: 'assistant') {
-  const response = await api.get<{ data: { session_id: string; result: ChatSessionArtifacts } }>(`${fileRoute(scope)}/artifacts`,
-    { session_id: scope.sessionId, ...(messageRole && { message_role: messageRole }) }, { signal });
+  const response = await readWithTransientRetry(() => api.get<{ data: { session_id: string; result: ChatSessionArtifacts } }>(`${fileRoute(scope)}/artifacts`,
+    { session_id: scope.sessionId, ...(messageRole && { message_role: messageRole }) }, { signal }), signal);
   signal.throwIfAborted();
   const result = confirmed(scope, response);
   if (!Array.isArray(result.artifacts)) throw new ApiError('NATIVE_ARTIFACT_LIST_CHANGED', 'No se pudo comprobar el catálogo de adjuntos.');
