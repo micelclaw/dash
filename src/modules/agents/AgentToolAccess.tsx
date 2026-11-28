@@ -90,6 +90,7 @@ export function AgentToolAccess({ agentId }: { agentId: string; agentName: strin
 
 function AgentToolAccessView({agentId}: {agentId:string}) {
   const [saved, setSaved] = useState<Readback | null>(null);
+  const [catalogStale, setCatalogStale] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [templateError, setTemplateError] = useState(false);
@@ -110,6 +111,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
       const values = await readAgentTools(agentId, controller.signal);
       if (!controller.signal.aborted) {
         setSaved(values);
+        setCatalogStale(false);
         const attempted = pending.current;
         const current = values.policy.selection;
         if (attempted && current && values.policy.selection_revision !== attempted.revision &&
@@ -204,17 +206,37 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
         }
         interrupted = cause;
       }
-      const fresh = await readAgentTools(agentId, controller.signal);
-      if (!fresh.policy.selection || !selectionEqual(fresh.policy.selection, value) ||
-          interrupted && fresh.policy.selection_revision === pinned.selection_revision) {
+      // The persisted selection is the receipt. Inspect it even if the
+      // runtime catalog is temporarily unavailable after a config change.
+      let freshPolicy: AgentPolicy | undefined;
+      for (let attempt = 0; attempt < 3 && !freshPolicy; attempt += 1) {
+        try {
+          freshPolicy = await get<AgentPolicy>(`/managed-agents/${agentId}/tool-access`,controller.signal);
+        } catch (cause) {
+          if (controller.signal.aborted || attempt === 2 || cause instanceof ApiError && cause.status && cause.status < 500) throw cause;
+          await new Promise(resolve => setTimeout(resolve,800));
+        }
+      }
+      if (!freshPolicy?.selection || !selectionEqual(freshPolicy.selection, value) ||
+          interrupted && freshPolicy.selection_revision === pinned.selection_revision) {
         throw interrupted ?? new Error('No se pudo confirmar la selección guardada.');
       }
       if (controller.signal.aborted) return;
       pending.current = null;
-      setSaved(fresh);
+      setSaved({policy:freshPolicy,catalog:saved.catalog});
+      setCatalogStale(true);
       setDraft(null);
       setRuntime(null);
       setNotice('Selección guardada');
+      try {
+        const catalog = await get<Catalog>(`/managed-agents/tool-catalog?agent_id=${encodeURIComponent(agentId)}`,controller.signal);
+        if (!controller.signal.aborted) {
+          setSaved({policy:freshPolicy,catalog});
+          setCatalogStale(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setError('Selección guardada. El catálogo está pendiente de comprobar.');
+      }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'El cambio no se pudo confirmar.');
     } finally {
@@ -244,7 +266,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
   const q = query.trim().toLowerCase();
   const match = (...values: Array<string | undefined>) => !q || values.join(' ').toLowerCase().includes(q);
   const selected = (tool: Tool): boolean | null => {
-    if (tool.origin === 'openclaw_native' && saved?.catalog.native_catalog_source === 'fallback') return null;
+    if (catalogStale) return null;
     return draft && desired ? selectionHasTool(tool, desired) : groupStates.get(idKey(tool))?.configured ?? null;
   };
   const appRows = (rows: AppGroup[], prefix: string) => rows.filter(app =>
@@ -254,7 +276,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
       <button type="button" aria-expanded={expanded.has(key) || !!q} onClick={() => toggle(key)} className="flex w-full items-center gap-2 px-2 py-1.5 text-xs">
         <ChevronDown size={13} aria-hidden className={expanded.has(key) || q ? '' : '-rotate-90'} />
         <span>{caption(app.domain)}</span>{app.mode && <span className="text-[var(--text-muted)]">{app.mode === 'core' ? 'Núcleo' : 'Completo'}</span>}
-        <Count on={app.tools.filter(tool => tool.granted).length} total={app.tools.length} />
+        <Count on={catalogStale ? null : app.tools.filter(tool => tool.granted).length} total={app.tools.length} />
       </button>
       {(expanded.has(key) || q) && <ul className="m-0 list-none border-t border-[var(--border)] p-1 text-xs">
         {app.tools.filter(tool => match(app.domain,tool.name,tool.description)).map(tool => <li key={tool.name} className="flex items-center gap-2 px-1 py-1" title={tool.description}>
@@ -298,6 +320,8 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
         <h3 className="text-sm font-semibold">{origin === 'openclaw_native' ? 'OpenClaw Native Tools' : 'Micelclaw System Tools'}</h3>
         {origin === 'micelclaw_system' && <button type="button" className={`${control} inline-flex items-center gap-1`} onClick={() => void inspectRuntime()}><Stethoscope size={13} />Diagnóstico</button>}
       </div>
+      {origin === 'openclaw_native' && catalog.native_catalog_source === 'fallback' &&
+        <p className="text-xs text-[var(--text-muted)]">Inventario de compatibilidad. Recuento completo sin comprobar.</p>}
       {origin === 'micelclaw_system' && catalog.effective.access_mode === 'restricted' &&
         <p className="text-xs text-[var(--text-muted)]">Alcance Restricted bloquea Intelligence System, incluida la búsqueda.</p>}
       {origin === 'micelclaw_system' && (runtime || runtimeError) && <div role="status" className="text-xs text-[var(--text-muted)]">
@@ -311,7 +335,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
         return <div key={group.id} className={`rounded border border-[var(--border)] ${open ? 'col-span-full' : ''}`}>
           <button type="button" aria-expanded={open} onClick={() => toggle(group.id)} className="flex w-full items-center gap-2 px-2 py-1.5 text-xs">
             <ChevronDown aria-hidden size={13} className={open ? '' : '-rotate-90'} /><span>{group.label}</span>
-            <Count on={states.includes(null) ? null : states.filter(Boolean).length} total={states.length} />
+            <Count on={states.includes(null) || origin === 'openclaw_native' && catalog.native_catalog_source === 'fallback' ? null : states.filter(Boolean).length} total={states.length} />
           </button>
           {open && <ul className="m-0 list-none border-t border-[var(--border)] p-1 text-xs">
             {group.tools.filter(tool => match(group.label,tool.name,tool.description,tool.desc)).map(tool => {
@@ -341,7 +365,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
       </details>
     </section>
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2 text-xs">
-      <span>Conexiones MCP directas · {catalog.mcp_connection_count}</span>
+      <span>Conexiones MCP directas · {catalogStale ? 'Desconocido' : catalog.mcp_connection_count}</span>
       <Link className="inline-flex items-center gap-1 text-[var(--amber)]" to={`/settings/mcp-connections?agent=${encodeURIComponent(agentId)}`}>Gestionar <ExternalLink size={12} /></Link>
     </div>
   </section>;
