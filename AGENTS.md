@@ -4,6 +4,11 @@ This is the portable, versioned Codex contract for Dash.
 
 - Dash is the React/Vite frontend for Micelclaw Core. Preserve the documented
   Core contract and do not guess backend fields or add raw API fallbacks.
+- Integra las funciones de OpenClaw en Dash mediante Core y las interfaces
+  soportadas de la versión objetivo. Resuelve en Micelclaw la presentación,
+  la confirmación y la coordinación de operaciones. Un cambio en el código del
+  Gateway requiere demostrar que es imprescindible y acordar la excepción con
+  Víctor según las reglas de [Micelclaw OS](../micelclaw-os/AGENTS.md#core-rules).
 - Al añadir, modificar o retirar ajustes configurables, seguir el
   [contrato de extensión de configuración](../micelclaw-os/docs/reference/configuration-extension-contract.md)
   y actualizar sus controles/contratos de cobertura junto al cambio de Core.
@@ -32,6 +37,13 @@ This is the portable, versioned Codex contract for Dash.
 - Do not change unrelated worktree files, generated `dist/` content or secrets.
 - Verify claims and state the validation actually run. Require approval for push,
   publishing and external side effects.
+
+## Hitos de desarrollo y GitHub
+
+Cada sesión registra su hito comprobado en un commit y hace push a la rama
+de integración aprobada en cuanto lo verifica. Incluye sólo sus cambios y
+comprueba que el SHA llegó a GitHub. Registra por separado lo que aún falte
+para el cierre de producto.
 
 ## Planificación de implementaciones
 
