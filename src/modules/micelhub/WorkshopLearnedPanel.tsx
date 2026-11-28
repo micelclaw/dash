@@ -14,6 +14,7 @@ import { workshopService as service, type WorkshopAgent, type WorkshopChange, ty
 
 type Target = { name: string; file: string; version?: string; draft?: string };
 type Collection = 'active' | 'drafts' | 'archived' | 'changes';
+type Mutation = { name: string; kind: 'archive' | 'restore' | 'apply' | 'discard'; version?: string; draft?: string };
 type Tab = 'Instrucciones' | 'Archivos' | 'Historial';
 
 const control = 'h-9 min-w-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-sm';
@@ -122,6 +123,11 @@ function LearningMode() {
 
 /** A keyed agent scope retires the list and viewer requests as a unit. */
 function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requestedSkill: string | null }) {
+  const role = useAuthStore(state => state.user?.role);
+  const canEdit = role === 'owner' || role === 'admin';
+  const [pending, setPending] = useState<Mutation>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   const [snapshot, setSnapshot] = useState<WorkshopSnapshot>();
   const [changes, setChanges] = useState<WorkshopChange[]>([]);
   const [feedError, setFeedError] = useState('');
@@ -178,7 +184,34 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
     requestAnimationFrame(() => heading.current?.focus());
   };
 
+  async function mutate() {
+    if (!pending || busy) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = pending.draft && (pending.kind === 'apply' || pending.kind === 'discard')
+        ? await service.reviewDraft(agentId, pending.name, pending.draft, pending.kind)
+        : pending.kind === 'archive'
+          ? await service.archive(agentId, pending.name)
+          : await service.restore(agentId, pending.name, pending.version);
+      setNotice(result.projection_synced ? 'Cambio confirmado.' : 'Cambio guardado. La visibilidad para el agente sigue pendiente.');
+    } catch (error) {
+      setNotice(text(error));
+    } finally {
+      setPending(undefined);
+      setBusy(false);
+      setTarget(undefined);
+      setRevision(value => value + 1);
+    }
+  }
+
   return <>
+    {notice && <p role="status">{notice}</p>}
+    {pending && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] p-3">
+      <p>¿Confirmas el cambio en {pending.name}?</p>
+      <Button size="sm" disabled={busy} onClick={() => void mutate()}>Confirmar cambio</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => setPending(undefined)}>Cancelar</Button>
+    </div>}
     {listError && <p role="alert">{listError}</p>}
     <div className="grid min-w-0 gap-3 @min-[760px]:grid-cols-[minmax(15rem,0.8fr)_minmax(0,2fr)]">
       <aside ref={list} aria-label="Biblioteca del taller" className={`min-w-0 space-y-3 rounded-lg border border-[var(--border)] p-3 ${mobileDetail && selected ? 'hidden @min-[760px]:block' : ''}`}>
@@ -209,16 +242,24 @@ function AgentWorkshop({ agentId, requestedSkill }: { agentId: string; requested
         }}><ArrowLeft size={15} />Volver a la biblioteca</Button>
         <h3 ref={heading} tabIndex={-1} className="break-all text-lg font-semibold">{selected.name}</h3>
         {active.find(row => row.name === selected.name)?.description && <p className="mt-1 text-muted-foreground">{active.find(row => row.name === selected.name)?.description}</p>}
-        <SkillDetail key={selected.draft ?? selected.name} agentId={agentId} target={selected} setTarget={setTarget} feedError={feedError}
-          changes={changes.filter(row => row.skill_name === selected.name)} versions={snapshot?.archived.find(row => row.name === selected.name)?.versions ?? []} />
+        {canEdit && <div className="mt-2 flex flex-wrap gap-2">
+          {selected.draft ? <>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setPending({ name: selected.name, kind: 'apply', draft: selected.draft })}>Aplicar borrador</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setPending({ name: selected.name, kind: 'discard', draft: selected.draft })}>Descartar borrador</Button>
+          </> : <Button size="sm" variant="outline" disabled={busy} onClick={() => setPending({
+            name: selected.name, kind: selected.version ? 'restore' : 'archive', version: selected.version,
+          })}>{selected.version ? 'Restaurar versión' : 'Archivar'}</Button>}
+        </div>}
+        <SkillDetail key={(selected.draft ?? selected.name)+':'+revision} agentId={agentId} target={selected} setTarget={setTarget} feedError={feedError}
+          onMutation={canEdit && !busy ? setPending : undefined} changes={changes.filter(row => row.skill_name === selected.name)} versions={snapshot?.archived.find(row => row.name === selected.name)?.versions ?? []} />
       </section>}
     </div>
   </>;
 }
 
-function SkillDetail({ agentId, target, setTarget, changes, versions, feedError }: {
+function SkillDetail({ agentId, target, setTarget, changes, versions, feedError, onMutation }: {
   agentId: string; target: Target; setTarget(target: Target): void;
-  changes: WorkshopChange[]; versions: WorkshopSnapshot['archived'][number]['versions']; feedError: string;
+  changes: WorkshopChange[]; versions: WorkshopSnapshot['archived'][number]['versions']; feedError: string; onMutation?(mutation: Mutation): void;
 }) {
   const [tab, setTab] = useState<Tab>('Instrucciones');
   const [read, setRead] = useState<{ target: Target; data?: WorkshopRead; error?: string }>();
@@ -238,6 +279,12 @@ function SkillDetail({ agentId, target, setTarget, changes, versions, feedError 
   const current = read?.target.name === name && read.target.file === file && read.target.version === version ? read : undefined;
   const files = read?.target.name === name && read.target.version === version ? read.data?.files.filter(path => path !== 'SKILL.md') ?? [] : [];
   const retained = new Set(changes.map(row => row.version_id));
+  function undo(change: WorkshopChange): Mutation | undefined {
+    if (!change.version_id) {
+      return ['create', 'restore'].includes(change.action) ? { name, kind: 'archive' } : undefined;
+    }
+    if (versions.some(item => item.id === change.version_id)) return { name, kind: 'restore', version: change.version_id };
+  }
   const openVersion = (version?: string) => {
     setTarget({ name, file: 'SKILL.md', version });
     setTab('Instrucciones');
@@ -253,6 +300,10 @@ function SkillDetail({ agentId, target, setTarget, changes, versions, feedError 
       {!changes.length && !versions.length && !feedError && <p>No hay cambios registrados.</p>}
       {changes.map((row, index) => <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2" key={row.id ?? index}>
         <History size={14} /><div className="min-w-0 flex-1"><p>{row.summary || row.action}</p><p className="text-xs text-muted-foreground">{new Date(row.created_at_ms).toLocaleString()}</p></div>
+        {onMutation && undo(row) && <Button size="sm" variant="ghost" onClick={() => {
+          const mutation = undo(row);
+          if (mutation) onMutation(mutation);
+        }}>Deshacer cambio</Button>}
         {row.version_id && versions.some(item => item.id === row.version_id) && <Button size="sm" variant="outline" onClick={() => openVersion(row.version_id)}>Ver versión</Button>}
       </div>)}
       {versions.filter(row => !retained.has(row.id)).map(row => <Button key={row.id} size="sm" variant="outline" onClick={() => openVersion(row.id)}>Ver versión {row.created_at_ms ? new Date(row.created_at_ms).toLocaleDateString() : row.id}</Button>)}

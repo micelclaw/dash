@@ -57,11 +57,15 @@ export const workshopService = {
     return (await api.post<{ data: unknown }>(`/conversations/${encodeURIComponent(conversationId)}/skill-selections`, { action, skill_id: skillId, ...(revision ? { revision } : {}) })).data;
   },
   async agents(signal?: AbortSignal) { return (await api.get<{ data: WorkshopAgent[] }>('/managed-agents', undefined, { signal })).data; },
-  async learned(agentId: string, signal?: AbortSignal) { return (await api.get<{ data: { workshop: WorkshopSnapshot; projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop`, undefined, { signal })).data; },
+  async learned(agentId: string, signal?: AbortSignal) { return (await api.get<{ data: { workshop: WorkshopSnapshot; projection_synced?: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop`, { view_only: '1' }, { signal })).data; },
   async changes(agentId: string, signal?: AbortSignal) { return (await api.get<{ data: { changes: WorkshopChange[] } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/changes`, { limit: 50 }, { signal })).data.changes; },
   async skill(agentId: string, name: string, options: { file_path?: string; version_id?: string; draft_id?: string } = {}, signal?: AbortSignal) { return (await api.get<{ data: WorkshopRead }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}`, options, { signal })).data; },
-  async archive(agentId: string, name: string) { return (await api.post<{ data: { projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}/archive`, {})).data; },
-  async restore(agentId: string, name: string, versionId?: string) { return (await api.post<{ data: { projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}/restore`, versionId ? { version_id: versionId } : {})).data; },
+  async reviewDraft(agentId: string, name: string, draftId: string, action: 'apply' | 'discard') {
+    const path = `/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}/drafts/${encodeURIComponent(draftId)}/${action}`;
+    return (await api.post<{ data: { projection_synced: boolean } }>(path, {}, { timeout: 120_000 })).data;
+  },
+  async archive(agentId: string, name: string) { return (await api.post<{ data: { projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}/archive`, {}, { timeout: 120_000 })).data; },
+  async restore(agentId: string, name: string, versionId?: string) { return (await api.post<{ data: { projection_synced: boolean } }>(`/managed-agents/${encodeURIComponent(agentId)}/workshop/skills/${encodeURIComponent(name)}/restore`, versionId ? { version_id: versionId } : {}, { timeout: 120_000 })).data; },
   async mode(signal?: AbortSignal) { return (await api.get<{ data: WorkshopConfig }>('/gateway/skill-workshop-config', undefined, { signal })).data; },
   async setMode(mode: WorkshopMode, revision: string) { return (await api.patch<{ data: WorkshopConfig }>('/gateway/skill-workshop-config', { mode, revision }, { timeout: 180_000 })).data; },
 };
