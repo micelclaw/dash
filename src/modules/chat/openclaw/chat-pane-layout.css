@@ -166,7 +166,7 @@
   }
 
   .sidebar-region.sidebar-region--mobile-host[data-mobile-open="dock"] {
-    --mobile-dock-size: max(152px, min(var(--mobile-dock-height, 52%), calc(100% - 200px)));
+    --mobile-dock-size: max(152px, min(var(--mobile-live-reserved, var(--mobile-dock-height, 52%)), calc(100% - 200px)));
     grid-template: auto minmax(0, 1fr) var(--mobile-dock-size) / minmax(0, 1fr);
     grid-template-areas: "main-header" "main" "mobile";
   }
@@ -191,7 +191,8 @@
   .sidebar-region--mobile-host [data-mode="expanded"].chat-mobile-host:not([hidden]) {
     position: absolute;
     inset: auto 0 0;
-    height: min(85%, calc(100% - max(24px, env(safe-area-inset-top))));
+    height: var(--mobile-live-height, var(--mobile-expanded-height, min(85%, calc(100% - max(24px, env(safe-area-inset-top))))));
+    max-height: calc(100% - max(24px, env(safe-area-inset-top)));
     border-radius: 26px 26px 0 0;
   }
   .sidebar-region--mobile-host .chat-mobile-host:not([hidden]) {
@@ -203,6 +204,11 @@
     min-height: 0;
     background: var(--card);
     overflow: hidden;
+  }
+  .sidebar-region--mobile-host[data-mobile-open="dock"] > .chat-mobile-host:not([hidden]) {
+    min-height: var(--mobile-live-height, 0px);
+    align-self: end;
+    height: var(--mobile-live-height, 100%);
   }
 
   .sidebar-region--mobile-host .chat-mobile-host__panels:not([hidden]) { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
@@ -534,12 +540,13 @@
 }
 .chat-side-panel-host > header:has(.tabstrip-tab) { border-bottom: 1px solid var(--border); }
 .chat-side-panel-host > header[hidden] { display: none; }
-.chat-mobile-host__grabber.chat-resizable-divider {
-  position: relative; width: 100%; height: 10px; flex: 0 0 10px; touch-action: none;
+.chat-mobile-host__grabber {
+  display: grid; place-items: center; position: relative; width: 100%;
+  flex: 0 0 10px; padding: 0; border: 0; background: transparent; touch-action: none; cursor: ns-resize;
 }
-.chat-mobile-host__grabber.chat-resizable-divider::after {
-  width: 36px; height: 4px; top: 4px; left: calc(50% - 18px);
-  border-radius: 5px; background: var(--border); transform: none;
+.chat-mobile-host__grabber span {
+  width: 36px; height: 4px; transform: translateY(4px);
+  border-radius: 2px; background: var(--text-muted); opacity: .4;
 }
 .chat-mobile-host__chrome {
   display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px;

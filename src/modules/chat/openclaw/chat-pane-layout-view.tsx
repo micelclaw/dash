@@ -50,7 +50,7 @@ function SidebarRegion({ dock, presented, conversationVisible, open, expanded, e
   const mobileExpanded = mobile?.visible && mobile.mode === 'expanded';
   const sideStyle = {
     '--side-panel-width': `${sideWidth}px`, '--side-panel-height': `${sideHeight}px`,
-    ...(mobile?.height && { '--mobile-dock-height': `${mobile.height}px` }),
+    ...(mobile?.height && { [mobile.mode === 'expanded' ? '--mobile-expanded-height' : '--mobile-dock-height']: `${mobile.height}px` }),
   } as CSSProperties;
   const [mounted, setMounted] = useState(presented && conversationVisible);
   // Keep transcript and editor elements alive through subsequent tool-only layouts.

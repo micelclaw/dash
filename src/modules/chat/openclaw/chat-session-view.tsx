@@ -14,7 +14,7 @@ import { ChatPane } from './chat-pane';
 import { ChatPaneComposer } from './chat-pane-composer';
 import { ChatPaneHeader } from './chat-pane-header';
 import { PaneLayout } from './chat-pane-layout-view';
-import { ResizableDivider } from './resizable-divider';
+import { ChatMobilePanelGrabber } from './chat-mobile-panel-grabber';
 import { ChatPaneTranscript } from './chat-pane-transcript';
 import { ChatReaderLinks } from './chat-link-reader-link';
 import { ChatView } from './chat-view';
@@ -255,6 +255,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
     setMobileInspector(undefined);
     setMobileDetails(undefined);
     setMobileMode('dock');
+    if (mobileMode === 'expanded') setMobileHeight(undefined);
     if (companionKey && panelRequest?.companionLaunchId) retireCompanionLaunch(companionKey, panelRequest.companionLaunchId);
     setPanelRequest(undefined);
     if (approvalOwner && workspaceState?.panelOpen) useChatWorkspaceStore.getState().setPanel(conversationId, false);
@@ -426,6 +427,10 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
     ? (trigger: HTMLButtonElement) => openMobileDetailsAt(trigger, 'progress') : undefined;
   const connection = history.phase === 'pending-connection'
     ? { kind: 'offline' as const, message: 'Esperando conexión con Core' } : undefined;
+  const toggleMobileSize = () => {
+    setMobileHeight(undefined);
+    setMobileMode(mode => mode === 'dock' ? 'expanded' : 'dock');
+  };
   return <PaneLayout layout={{
     dock: narrow ? 'right' : frame.dock, presented, open: frame.open && hasSide, conversationVisible: !expanded, narrow,
     expanded, expandedSide: expanded, resourceMain,
@@ -434,11 +439,8 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
       close: detailsRoute ? backToDetails : closeSide,
       height: mobileHeight,
       chrome: <>
-      {mobileMode === 'dock' && <ResizableDivider orientation="horizontal" className="chat-mobile-host__grabber"
-        splitRatio={1 - Math.max(152, Math.min(mobileHeight ?? dimensions.height * .52, dimensions.height - 200)) / dimensions.height}
-        measureSize={() => dimensions.height}
-        onResize={ratio => setMobileHeight(Math.round(Math.max(152, Math.min(dimensions.height - 200, (1 - ratio) * dimensions.height))))}
-        onResizeEnd={() => {}} />}
+      {mobileVisible && <ChatMobilePanelGrabber mode={mobileMode} onToggle={toggleMobileSize}
+        onResize={(height, mode) => { setMobileHeight(height); setMobileMode(mode); }} />}
       <div className="chat-mobile-host__chrome" data-details-route={detailsRoute?.page}>
         <button type="button" ref={mobileClose} className="chat-mobile-host__action"
           aria-label={detailsRoute ? 'Atrás' : 'Volver a la conversación'} onClick={detailsRoute ? backToDetails : closeSide}>
@@ -453,7 +455,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
           }}>Paneles</button>
         </div>}
         <button type="button" className="chat-mobile-host__action" aria-label={mobileMode === 'dock' ? 'Ampliar panel' : 'Restaurar división'}
-          onClick={() => setMobileMode(mode => mode === 'dock' ? 'expanded' : 'dock')}>
+          onClick={toggleMobileSize}>
           {mobileMode === 'dock' ? <Maximize2 size={16} aria-hidden="true" /> : <Minimize2 size={16} aria-hidden="true" />}
         </button>
         {detailsRoute && <button type="button" className="chat-mobile-host__action" aria-label="Cerrar" onClick={closeSide}>
