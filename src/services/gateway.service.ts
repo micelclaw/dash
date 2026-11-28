@@ -417,6 +417,7 @@ function observeModelClock(time: number | undefined) {
 
 export async function newModelRequestId(read: () => Promise<{ server_time_ms: number }>) {
   if (!modelClock || performance.now() - modelClock.sampledAt >= 30_000) {
+    modelClock = undefined;
     const clock = await read();
     observeModelClock(clock.server_time_ms);
   }
@@ -611,12 +612,8 @@ export async function getModelsStatus(probe = false): Promise<ModelsStatus> {
 }
 
 // ─── Model health test ──────────────────────────────────────────────
-// Test REAL por modelo: completion de 1 token (cloud) o presencia en disco
-// (Ollama). NO escribe config. El backend puede tardar hasta ~23s (timeouts
-// internos 8s catálogo + 15s completion) → 35s de techo en el cliente para
-// recibir el tag real (auth/not_serving/…) en vez de un abort genérico.
-// Errores HTTP: 409 PROVIDER_NOT_AUTHENTICATED (sin credencial),
-// 400 NO_BASE_URL_TO_TEST.
+// Prueba nativa del modelo y agente elegidos. El plazo cubre la preparación
+// y la inferencia; la latencia se atribuye al intento que respondió.
 
 export async function testModel(model: string, agentId: string): Promise<ModelTestResult> {
   const res = await api.post<{ data: { model: string; result: ModelTestResult } }>(

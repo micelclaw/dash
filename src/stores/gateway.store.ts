@@ -93,10 +93,8 @@ interface GatewayStore {
   providersOverviewError: string | null;
   catalogWarm: boolean;
 
-  // Tests de salud por modelo (key = 'provider/modelId'). "Available" en una
-  // fila = respondió a un test REAL (1-token completion), no "hay credencial".
-  // Los resultados viven en Core hasta reinicio → hydrateModelTests() los
-  // rehidrata tras un F5.
+  // Pruebas por referencia completa y agente. Core conserva la observación
+  // y la latencia para la relectura después de una recarga del Dash.
   modelTests: Record<string, ModelTestResult>;
   modelTestAgentId: string | null;
   testingModels: string[];
@@ -104,9 +102,7 @@ interface GatewayStore {
   // Cola de borrado de modelos (batch). Vive en el store (no useState local):
   // el estado async deriva del backend/store y sobrevive a desmontar el tab —
   // el flush completa aunque el usuario navegue fuera.
-  //   queuedRemovals  → tarjetas atenuadas con botón "Deshacer" (ventana de
-  //                     gracia = debounce de 1.2s desde el último click).
-  //   inflightRemovals → ocultas del render mientras el POST batch está en vuelo.
+  // Deshacer se ofrece mientras el intento sigue en cola y antes del POST.
   queuedRemovals: string[];
   inflightRemovals: string[];
   removalOperation: ModelRemovalOperation | null;
@@ -822,8 +818,7 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
 
   addModel: (model: string) => useGatewayModelAddStore.getState().startModelAdd(model),
 
-  // Borrado inmediato de UN modelo (sin cola/debounce) — lo usa el flujo de
-  // borrado-de-disco de Ollama, donde el catálogo SÍ cambia y toca refetch.
+  // Retirada explícita de configuración por un consumidor del store.
   removeModel: async (model: string) => {
     const addition = findModelAddEntry(useGatewayModelAddStore.getState().modelAddOperations, model);
     if (addition?.state === 'running' || addition?.state === 'uncertain') throw new Error('Comprueba el resultado del alta antes de retirar este modelo.');

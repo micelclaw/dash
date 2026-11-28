@@ -48,9 +48,7 @@ export function useAgentDetail(agentId: string | null) {
     return () => { cancelled = true; };
   }, [agentId, load]);
 
-  // Cross-tab invalidation: when another dash tab changes this agent's
-  // model via set-model, the backend broadcasts agent.model_changed via
-  // WebSocket. Refetch so this tab reflects the change without a reload.
+  // The model event updates the affected field for this mounted agent.
   const modelChangedEvent = useWebSocket('agent.model_changed');
   useEffect(() => {
     if (!modelChangedEvent || !agentId) return;

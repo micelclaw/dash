@@ -24,7 +24,7 @@ import { useAuthStore } from '@/stores/auth.store';
 // el estado de progreso asociado. La UI del tab solo consume handlers y flags.
 export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomProviders, onNeedsCredential, onAgentModelChanged }: {
   addModel: (key: string) => Promise<void>;
-  /** Encola el borrado (batch con debounce + Deshacer) — gateway.store. */
+  /** Encola la retirada con recibo en gateway.store. */
   queueRemoveModel: (key: string) => void;
   fetchCatalog: () => void;
   fetchCustomProviders: () => void;
@@ -92,9 +92,7 @@ export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomP
     }
   };
 
-  // Remove = encolar (síncrono, sin toast aquí): la tarjeta se atenúa al
-  // instante con "Deshacer"; el flush del store agrupa los clicks seguidos en
-  // UNA llamada batch y emite el toast único.
+  // El store presenta el estado pendiente al encolar y despacha la retirada.
   const handleRemoveModel = (key: string) => {
     queueRemoveModel(key);
   };

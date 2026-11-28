@@ -85,6 +85,8 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   return (
     <div
       data-model-ref={modelIdentity ?? modelKey}
+      data-model-operation={removalPending ? 'removing' : modelIdentity && Object.values(assigning).includes(modelIdentity) ? 'assigning' : undefined}
+      aria-busy={removalPending || Boolean(modelIdentity && Object.values(assigning).includes(modelIdentity)) || undefined}
       onMouseEnter={() => onHover(model.id)}
       onMouseLeave={() => onHover(null)}
       style={{

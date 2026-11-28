@@ -103,6 +103,8 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
   return (
     <div
       data-model-ref={modelIdentity ?? model.key}
+      data-model-operation={removalPending ? 'removing' : addOperation?.state === 'running' ? 'adding' : undefined}
+      aria-busy={removalPending || addOperation?.state === 'running' || undefined}
       onMouseEnter={() => onHover(model.key)}
       onMouseLeave={() => onHover(null)}
       style={{
