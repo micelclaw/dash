@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import { useAuthStore } from './auth.store';
-import { readModelAddOperation, startModelAddOperation, type ModelAddReceipt } from '@/services/gateway.service';
+import { newModelRequestId, readModelAddOperation, startModelAddOperation, type ModelAddReceipt } from '@/services/gateway.service';
 import { ApiError } from '@/services/api';
 
 type AddState = 'running' | 'uncertain' | 'succeeded' | 'failed';
 type AddKind = 'add' | 'add-with-config';
-export type ModelAddEntry = { model: string; requestId: string; canonicalId?: string; needsCurrentReadback?: boolean; canReconcile?: boolean; credentialAcknowledged?: boolean; kind: AddKind; state: AddState; message?: string; errorCode?: string };
+export type ModelAddEntry = { model: string; requestId: string; canonicalId?: string; needsCurrentReadback?: boolean; canReconcile?: boolean; credentialAcknowledged?: boolean; kind: AddKind; state: AddState; message?: string; errorCode?: string;
+  row?: ModelAddReceipt['model_row']; applicationPending?: boolean };
 type Identity = { userId: string; generation: number; role: string };
 type AddCustom = { provider_id: string; model_id: string; name: string };
 interface ModelAddStore {
@@ -32,7 +33,7 @@ export function findModelAddEntry(operations: Record<string, ModelAddEntry>, mod
   if (!id) return undefined;
   return Object.values(operations).find(entry => canonicalModelAddKey(entry.model) === id);
 }
-type AddHooks = { beforeStart(model: string): 'start' | 'handled'; onSuccess(model: string): void };
+type AddHooks = { beforeStart(model: string): 'start' | 'handled'; onSuccess(model: string, row?: ModelAddReceipt['model_row'], pending?: boolean): void };
 let hooks: AddHooks = { beforeStart: () => 'start', onSuccess: () => {} };
 export function configureModelAddHooks(next: AddHooks) { hooks = next; }
 const identity = (): Identity | null => {
@@ -81,7 +82,9 @@ function asReceipt(entry: ModelAddEntry, receipt: ModelAddReceipt | null, curren
     // Un recibo anterior a la recarga sólo acredita que entonces se guardó.
     // Después pudo retirarse desde otra pestaña o por otro usuario.
     if (current !== 'present') return { ...entry, state: 'uncertain', message: 'El alta terminó anteriormente; falta confirmar el estado actual del modelo.', needsCurrentReadback: true };
-    return { ...entry, state: 'succeeded', message: undefined, errorCode: undefined, needsCurrentReadback: undefined };
+    return { ...entry, state: 'succeeded', message: undefined, errorCode: undefined, needsCurrentReadback: undefined,
+      row: receipt.model_row && canonicalModelAddKey(receipt.model_row.id) === canonicalModelAddKey(entry.model) ? receipt.model_row : undefined,
+      applicationPending: receipt.write_receipt?.pending };
   }
   if (receipt.state === 'failed') return { ...entry, state: 'failed', message: messages[receipt.code ?? 'FAILED'] ?? messages.FAILED, errorCode: receipt.code };
   if (receipt.state === 'uncertain') return { ...entry, state: 'uncertain', errorCode: receipt.code,
@@ -94,7 +97,7 @@ function asReceipt(entry: ModelAddEntry, receipt: ModelAddReceipt | null, curren
 function success(entry: ModelAddEntry) {
   const k = `${owner?.userId ?? ''}\0${entry.requestId}`;
   if (notified.has(k)) return;
-  notified.add(k); hooks.onSuccess(entry.model);
+  notified.add(k); hooks.onSuccess(entry.model, entry.row, entry.applicationPending);
 }
 async function poll(model: string, expected: Identity, serial: number) {
   if (activeReads.get(model) === serial) return;
@@ -166,10 +169,9 @@ export const useGatewayModelAddStore = create<ModelAddStore>()(() => ({
     useGatewayModelAddStore.setState({ modelAddOperations: { ...entries } });
     let entry = initial;
     try {
-      const clock = await readModelAddOperation();
+      const requestId = await newModelRequestId(() => readModelAddOperation());
       if (!live(expected, serial) || entries[model] !== initial) return;
-      if (!Number.isSafeInteger(clock?.server_time_ms) || String(clock.server_time_ms).length !== 13) throw new Error('MODEL_ADD_CLOCK_INVALID');
-      entry = { ...initial, requestId: `${clock.server_time_ms}.${crypto.randomUUID()}` };
+      entry = { ...initial, requestId };
       merge(model, entry, true);
     } catch (error) {
       if (live(expected, serial) && entries[model] === initial) {
@@ -183,7 +185,7 @@ export const useGatewayModelAddStore = create<ModelAddStore>()(() => ({
     try {
       const receipt = await startModelAddOperation(model, entry.requestId, custom);
       if (!live(expected, serial) || entries[model]?.requestId !== entry.requestId) return;
-      const next = asReceipt(entry, receipt); merge(model, next);
+      const next = asReceipt(entry, receipt, receipt?.current); merge(model, next);
       if (next.state === 'succeeded') success(next);
       else if (next.state === 'running' || receipt?.state === 'succeeded') void poll(model, expected, serial);
     } catch (error) {

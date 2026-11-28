@@ -125,7 +125,7 @@ interface GatewayStore {
   runModelTest: (key: string, agentId: string) => Promise<void>;
   hydrateModelTests: (agentId: string) => Promise<void>;
   addModel: (model: string) => Promise<void>;
-  confirmModelAdd: (model: string) => void;
+  confirmModelAdd: (model: string, row?: GatewayModel, pending?: boolean) => void;
   removeModel: (model: string) => Promise<void>;
   queueRemoveModel: (key: string) => void;
   undoRemoveModel: (key: string) => void;
@@ -138,15 +138,8 @@ interface GatewayStore {
 }
 
 // ─── Cola de borrado batch (module-level: el timer no depende del render) ───
-const REMOVAL_DEBOUNCE_MS = 1_200;
-let removalFlushTimer: ReturnType<typeof setTimeout> | null = null;
-
 function scheduleRemovalFlush(): void {
-  if (removalFlushTimer) clearTimeout(removalFlushTimer);
-  removalFlushTimer = setTimeout(() => {
-    removalFlushTimer = null;
-    void flushRemovals();
-  }, REMOVAL_DEBOUNCE_MS);
+  queueMicrotask(() => { void flushRemovals(); });
 }
 
 // Los IDs y nombres de la operación no contienen credenciales. La escritura
@@ -191,7 +184,7 @@ function failedRemovalMessage(code?: string): string {
   return 'No se pudo retirar el modelo. Comprueba la configuración antes de volver a intentarlo.';
 }
 async function acceptRemoval(owner: RemovalIdentity, serial: number, operation: ModelRemovalOperation,
-  result: gw.ModelRemoveOperationRead): Promise<boolean> {
+  result: Pick<gw.ModelRemoveOperationRead, 'operation' | 'current'>): Promise<boolean> {
   if (!liveRemoval(owner, serial) || useGatewayStore.getState().removalOperation?.requestId !== operation.requestId) return true;
   const receipt = result.operation;
   if (!validRemovalReceipt(operation, receipt)) {
@@ -218,9 +211,9 @@ async function acceptRemoval(owner: RemovalIdentity, serial: number, operation: 
       models: state.models.filter(model => !ids.has(canonicalModelAddKey(model.id || `${model.provider}/${model.model}`))),
       catalog: state.catalog.map(model => ids.has(canonicalModelAddKey(model.key)) ? { ...model, configured: false } : model),
     }));
-    toast.success(operation.models.length === 1 ? `Retirado ${operation.models[0]}` : `Retirados ${operation.models.length} modelos`);
+    if (receipt!.write_receipt?.pending) toast.info('Retirada guardada. Aplicación pendiente en Gateway.');
+    else toast.success(operation.models.length === 1 ? `Retirado ${operation.models[0]}` : `Retirados ${operation.models.length} modelos`);
     const store = useGatewayStore.getState();
-    void Promise.all([store.fetchModels(), store.fetchProvidersOverview()]);
     if (store.queuedRemovals.length) void flushRemovals();
     return true;
   }
@@ -299,11 +292,10 @@ async function flushRemovals(): Promise<void> {
   useGatewayStore.setState({ queuedRemovals: [], inflightRemovals: models, removalOperation: initial });
   let operation = initial;
   try {
-    const clock = await gw.readModelRemoveOperation();
+    const requestId = await gw.newModelRequestId(() => gw.readModelRemoveOperation());
     const current = useGatewayStore.getState().removalOperation;
     if (!liveRemoval(owner, serial) || current?.state !== 'preparing' || current.preparationId !== initial.preparationId || !current.models.length) return;
-    if (!Number.isSafeInteger(clock?.server_time_ms) || String(clock.server_time_ms).length !== 13) throw new Error('MODEL_REMOVE_CLOCK_INVALID');
-    operation = { ...current, state: 'running', requestId: `${clock.server_time_ms}.${crypto.randomUUID()}` };
+    operation = { ...current, state: 'running', requestId };
     publishRemoval(owner, operation, true);
   } catch (error) {
     const current = useGatewayStore.getState().removalOperation;
@@ -320,6 +312,10 @@ async function flushRemovals(): Promise<void> {
     const receipt = await gw.startModelRemoveOperation(operation.models, operation.requestId);
     if (!liveRemoval(owner, serial) || useGatewayStore.getState().removalOperation?.requestId !== operation.requestId) return;
     if (!validRemovalReceipt(operation, receipt)) { publishRemoval(owner, { ...operation, state: 'uncertain', message: 'La respuesta no se pudo confirmar. Comprueba el resultado.' }); return; }
+    if (receipt.current === 'absent' || receipt.state === 'failed') {
+      await acceptRemoval(owner, serial, operation, { operation: receipt, current: receipt.current });
+      return;
+    }
     // Incluso un succeeded devuelto aquí podría ser un recibo histórico.
     publishRemoval(owner, { ...operation, canonicalId: receipt.id, state: 'uncertain', code: receipt.code,
       canReconcile: receipt.can_reconcile !== false, message: receipt.state === 'uncertain' && receipt.can_reconcile === false
@@ -809,17 +805,19 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
     } catch { /* no crítico */ }
   },
 
-  confirmModelAdd: (model: string) => {
+  confirmModelAdd: (model: string, row?: GatewayModel, pending?: boolean) => {
     // No fetch that started before this confirmation may restore old data.
     inventoryReads.models += 1;
     inventoryReads.catalog += 1;
     inventoryReads.providers += 1;
     set((state) => ({
       catalog: state.catalog.map((item) => canonicalModelAddKey(item.key) === canonicalModelAddKey(model) ? { ...item, configured: true } : item),
+      models: row && !state.models.some(item => canonicalModelAddKey(item.id) === canonicalModelAddKey(model))
+        ? [...state.models, row] : state.models,
       modelsLoading: false, catalogLoading: false, providersOverviewLoading: false,
     }));
-    const store = useGatewayStore.getState();
-    void Promise.all([store.fetchModels(), store.fetchCatalog(), store.fetchProvidersOverview()]);
+    if (!row) void useGatewayStore.getState().fetchModels();
+    if (pending) toast.info('Modelo guardado. Aplicación pendiente en Gateway.');
   },
 
   addModel: (model: string) => useGatewayModelAddStore.getState().startModelAdd(model),
@@ -899,7 +897,7 @@ configureModelAddHooks({
     if (queued.length) { queued.forEach(key => state.undoRemoveModel(key)); return 'handled'; }
     return 'start';
   },
-  onSuccess(model) { useGatewayStore.getState().confirmModelAdd(model); },
+  onSuccess(model, row, pending) { useGatewayStore.getState().confirmModelAdd(model, row, pending); },
 });
 
 useAuthStore.subscribe((state, previous) => {
@@ -912,8 +910,6 @@ useAuthStore.subscribe((state, previous) => {
   if (preparingRemoval?.state === 'preparing' && !preparingRemoval.requestId)
     preparingRemoval.models.forEach(key => removalUnsettled.delete(canonicalModelAddKey(key) ?? key));
   removalEpoch++;
-  if (removalFlushTimer) clearTimeout(removalFlushTimer);
-  removalFlushTimer = null;
   inventoryReads.catalog++; inventoryReads.providers++;
   useGatewayStore.setState({
     configured: null, configuration: null, status: null, health: null,

@@ -13,6 +13,7 @@
 import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { api } from '@/services/api';
+import { readAgentCreationModels } from '@/services/agents-admin.service';
 import { AppIcon } from '@/components/shared/AppIcon';
 import type { ManagedAgent, AvailableSkill } from './types';
 
@@ -23,13 +24,6 @@ interface CreateAgentWizardProps {
 }
 
 const AVATAR_OPTIONS = ['🤖', '🧪', '📊', '📧', '📅', '🎯', '💼', '🛡️'];
-
-const MODEL_OPTIONS = [
-  { value: 'claude-opus-4-6', label: 'claude-opus-4-6', provider: 'Anthropic' },
-  { value: 'claude-sonnet-4-5', label: 'claude-sonnet-4-5', provider: 'Anthropic' },
-  { value: 'deepseek-chat', label: 'deepseek-chat', provider: 'DeepSeek' },
-  { value: 'gemini-3-flash', label: 'gemini-3-flash', provider: 'Google' },
-];
 
 // Fallback in case API fails — kept minimal
 const SKILL_OPTIONS_FALLBACK = [
@@ -179,7 +173,18 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
   const [error, setError] = useState<string | null>(null);
 
   // Step 2: Model
-  const [model, setModel] = useState('claude-opus-4-6');
+  const [model, setModel] = useState('');
+  const [creationModels, setCreationModels] = useState<Awaited<ReturnType<typeof readAgentCreationModels>> | null>();
+  useEffect(() => {
+    if (step !== 2) return;
+    const request = new AbortController();
+    void readAgentCreationModels(request.signal).then(data => {
+      if (!request.signal.aborted) setCreationModels(data);
+    }).catch(() => {
+      if (!request.signal.aborted) setCreationModels(null);
+    });
+    return () => request.abort();
+  }, [step]);
 
   // Step 3: Skills (loaded dynamically from API)
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -219,7 +224,7 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
         display_name: displayName || name.charAt(0).toUpperCase() + name.slice(1),
         avatar,
         role,
-        model,
+        ...(model && { model }),
         skills: selectedSkills,
         parent_agent_id: parentMode === 'sub' ? parentAgentId : null,
       };
@@ -236,7 +241,7 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
   const canGoNext = () => {
     switch (step) {
       case 1: return name.trim().length > 0;
-      case 2: return !!model;
+      case 2: return !model || Boolean(creationModels?.models.some(row => row.id === model));
       case 3: return true;
       case 4: return parentMode === 'top' || !!parentAgentId;
       default: return false;
@@ -316,8 +321,16 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
 
   const renderModel = () => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <label style={labelStyle}>Select Model</label>
-      {MODEL_OPTIONS.map(opt => {
+      <label style={labelStyle}>Modelo</label>
+      {creationModels === undefined && <p role="status">Consultando modelos de la instancia…</p>}
+      {creationModels === null && <p role="status">No se pudieron consultar las declaraciones de la instancia.</p>}
+      <label style={{ ...inputStyle, display: 'flex', alignItems: 'center', gap: 10 }}>
+        <input type="radio" name="model" value="" checked={!model} onChange={() => setModel('')} />
+        <span>Usar el predeterminado actual de la instancia {creationModels?.default_model && <small>{creationModels.default_model}</small>}</span>
+      </label>
+      {creationModels?.models.length ? <small>Core comprobará la disponibilidad al crear el agente.</small> : null}
+      {creationModels?.models.map(({ id: value, name: label, provider }) => {
+        const opt = { value, label, provider };
         const isSelected = model === opt.value;
         const isHovered = hoveredModel === opt.value;
         return (

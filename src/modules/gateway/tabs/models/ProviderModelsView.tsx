@@ -60,6 +60,7 @@ interface ProviderModelsViewProps {
   modelTests: Record<string, ModelTestResult>;
   testingModels: string[];
   onTestModel: (key: string) => void;
+  renderAssignment: (model: CatalogModel) => React.ReactNode;
 }
 
 export function ProviderModelsView({
@@ -67,7 +68,7 @@ export function ProviderModelsView({
   discoveredModels, discovering, discoverError, hoveredRow, onHover,
   mutatingModel, addingKey, addProgress, onBack, onAddModel, onAddCustomModelDirect,
   onRemoveModel, queuedRemovals, inflightRemovals, onUndoRemove, onConfigure, onEditOllama, onEditCustomModel, onDeleteFromDisk, onOpenAddOllama,
-  modelTests, testingModels, onTestModel,
+  modelTests, testingModels, onTestModel, renderAssignment,
 }: ProviderModelsViewProps) {
   const { t } = useI18n();
   const color = PROVIDER_COLORS[provider] ?? 'var(--text-dim)';
@@ -270,6 +271,7 @@ export function ProviderModelsView({
               testResult={modelTests[model.key] ?? null}
               isTesting={testingModels.includes(model.key)}
               onTest={onTestModel}
+              assignment={renderAssignment(model)}
               // Dispatch del Add según el tipo de provider:
               //   - Custom (en `models.providers.<id>`: nvidia, ollama,
               //     custom-api-*, lm-studio, etc.) → llama directamente

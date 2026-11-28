@@ -40,6 +40,7 @@ import { ModelsHeader } from './models/ModelsHeader';
 import { ConfiguredRow } from './models/ConfiguredRow';
 import { CatalogProvidersGrid } from './models/CatalogProvidersGrid';
 import { ProviderModelsView } from './models/ProviderModelsView';
+import { AssignAgentButton } from './models/AssignAgentButton';
 import { useAppsStore } from '@/stores/apps.store';
 
 /**
@@ -65,7 +66,7 @@ export function ModelsTab() {
     providersOverview, providersOverviewLoading,
     catalogWarm, fetchProvidersOverview,
     modelTests, testingModels, runModelTest, hydrateModelTests,
-    addModel, removeModel,
+    addModel,
     queuedRemovals, inflightRemovals, removalOperation, checkRemovalOperation, queueRemoveModel, undoRemoveModel,
   } = useGatewayStore();
 
@@ -109,10 +110,6 @@ export function ModelsTab() {
     maxTokens?: number;
   } | null>(null);
 
-  useEffect(() => {
-    if (models.length === 0) fetchModels();
-  }, [models.length, fetchModels]);
-
   // ── Agentes del usuario (avatares por tarjeta + popover "Asignar") ──
   // Join client-side con GET /managed-agents (precedente: HeartbeatTab). Es
   // enriquecimiento: si falla, la pestaña funciona igual sin avatares.
@@ -145,9 +142,13 @@ export function ModelsTab() {
   // Refresco en vivo: cualquier cambio de modelo (desde el módulo Agents o
   // desde el propio botón Asignar) emite agent.model_changed por WS.
   const modelChangedEvent = useWebSocket('agent.model_changed');
+  const observeAgentModel = useCallback((id: string, model: string) => {
+    setAgents(previous => previous.map(agent => agent.id === id && agent.model !== model ? { ...agent, model } : agent));
+  }, []);
   useEffect(() => {
-    if (modelChangedEvent) void refetchAgents();
-  }, [modelChangedEvent, refetchAgents]);
+    const { agent_id, model } = modelChangedEvent?.data ?? {};
+    if (typeof agent_id === 'string' && typeof model === 'string') observeAgentModel(agent_id, model);
+  }, [modelChangedEvent, observeAgentModel]);
 
   // Índice modelo→agentes. agent.model es SIEMPRE fully-qualified
   // ('provider/modelId'); GatewayModel.id también — el doble lookup de abajo
@@ -156,9 +157,10 @@ export function ModelsTab() {
     const m = new Map<string, ManagedAgent[]>();
     for (const a of agents) {
       if (!a.model) continue;
-      const arr = m.get(a.model) ?? [];
+      const key = collapseModelKey(a.model);
+      const arr = m.get(key) ?? [];
       arr.push(a);
-      m.set(a.model, arr);
+      m.set(key, arr);
     }
     return m;
   }, [agents]);
@@ -169,6 +171,7 @@ export function ModelsTab() {
   // resultados de tests de salud (viven en Core hasta reinicio) tras un F5.
   useEffect(() => {
     fetchProvidersOverview();
+    fetchModels();
     // Solo al montar — las mutaciones encadenan su propio refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -188,8 +191,10 @@ export function ModelsTab() {
   useEffect(() => {
     // El catalog se cruza con los modelos configurados para mostrar sus tags de
     // contexto/tamaño en la pestaña Configured → cargarlo también ahí.
-    if ((view === 'catalog' || view === 'configured') && catalog.length === 0 && !catalogLoading) fetchCatalog();
-  }, [view, catalog.length, catalogLoading, fetchCatalog]);
+    if (view !== 'catalog' && view !== 'configured') return;
+    const current = useGatewayStore.getState();
+    if (!current.catalog.length && !current.catalogLoading) void fetchCatalog();
+  }, [view, fetchCatalog, testActorId]);
 
   // Índice del catalog por key, para enriquecer las filas Configured (que sólo
   // traen id/provider/model/status) con context_window y size_bytes.
@@ -265,9 +270,9 @@ export function ModelsTab() {
     handleAssignAgent, handleAddModel, handleRemoveModel,
     handleDeleteFromDisk, handleAddCustomModelDirect,
   } = useModelMutations({
-    addModel, removeModel, queueRemoveModel, fetchModels, fetchCatalog, fetchCustomProviders,
+    addModel, queueRemoveModel, fetchCatalog, fetchCustomProviders,
     onNeedsCredential: openCredentialWizard,
-    onAgentsChanged: refetchAgents,
+    onAgentModelChanged: observeAgentModel,
   });
 
   // Background discover for custom providers with 0 catalog models (to show count in grid)
@@ -336,17 +341,9 @@ export function ModelsTab() {
   }, [catalog, catalogProviders, discoveredCounts]);
 
   const handleProviderClick = useCallback((provider: string) => {
-    if (!catalogProviderById.get(provider)?.has_credential) {
-      // Sin credencial — re-pedir la key con el formulario correcto del
-      // provider (nvidia/google/groq/… su paste-key; ollama/vllm su form
-      // fijo; desconocidos/custom-api-* el Custom). Nunca entrar a modelos.
-      openCredentialWizard(provider);
-      return;
-    }
-    // Has credentials — go directly to models
     setSelectedProvider(provider);
     setCatalogSubView('models');
-  }, [catalogProviderById, openCredentialWizard]);
+  }, []);
 
   const requestedProvider = searchParams.get('provider');
   const openedProvider = useRef<string | null>(null);
@@ -576,7 +573,7 @@ export function ModelsTab() {
     );
   }
 
-  if (error) {
+  if (error && (view === 'configured' ? models.length === 0 : catalog.length === 0)) {
     return (
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -590,6 +587,7 @@ export function ModelsTab() {
   return (
     <ScrollArea style={{ height: '100%' }}>
       <div style={{ padding: isMobile ? 12 : 20 }}>
+        {error && <p role="status">{error}</p>}
         {removalOperation?.state === 'uncertain' && (
           <div role="status" style={{ marginBottom: 12, padding: 10, border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontSize: '0.8125rem' }}>
             {removalOperation.message || 'La retirada necesita comprobación.'}
@@ -632,9 +630,7 @@ export function ModelsTab() {
                 // Key compartida con el Catalog y con el store de tests:
                 // 'provider/modelId' (== model.id en el contrato actual).
                 const testKey = model.id || `${model.provider}/${model.model}`;
-                const assignedAgents = agentsByModel.get(model.id)
-                  ?? agentsByModel.get(`${model.provider}/${model.model}`)
-                  ?? [];
+                const assignedAgents = agentsByModel.get(collapseModelKey(testKey)) ?? [];
                 return (
                 <ConfiguredRow
                   key={model.id || model.model}
@@ -734,6 +730,14 @@ export function ModelsTab() {
             modelTests={modelTests}
             testingModels={testingModels}
             onTestModel={chooseTest}
+            renderAssignment={model => {
+              const ref = collapseModelKey(model.key);
+              const configured = models.find(row => collapseModelKey(row.id) === ref);
+              if (!configured) return null;
+              return <AssignAgentButton agents={agents} model={ref} assigning={assigning}
+                assignedAgentIds={new Set(agentsByModel.get(ref)?.map(agent => agent.id))}
+                onAssign={agent => { void handleAssignAgent(agent, configured); }} />;
+            }}
           />
         )}
       </div>

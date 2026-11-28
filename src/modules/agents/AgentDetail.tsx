@@ -67,7 +67,7 @@ function formatRelativeTime(dateStr: string | null): string {
 
 export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrowseFiles }: AgentDetailProps) {
   const navigate = useNavigate();
-  const { agent, loading, refetch } = useAgentDetail(agentId);
+  const { agent, loading, refetch, observeModel } = useAgentDetail(agentId);
   // Context budget (Overview bar + per-app token badges). Refetches when the
   // agent's skill_modes change (toggling an app núcleo↔completo shifts its tools).
   const { budget: contextBudget, loading: budgetLoading } = useContextBudget(agent?.id ?? null, agent?.skill_modes);
@@ -141,17 +141,17 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrows
   // ModelSelect muestra el catálogo personal; Core lo revalida al guardar.
   const [modelSaving, setModelSaving] = useState(false);
   const handleModelSelect = useCallback(async (model: string) => {
-    if (!agent) return;
+    if (!agent || modelSaving) return;
     setModelSaving(true);
     try {
-      await updateAgentModel(agent.id, model);
-      refetch();
-      onAgentChanged?.();
+      const result = await updateAgentModel(agent.id, model);
+      observeModel(result.id, result.model);
+      if (result.write_receipt.pending) toast.info('Modelo guardado. Aplicación pendiente en Gateway.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to set model';
       toast.error(msg);
     } finally { setModelSaving(false); }
-  }, [agent, refetch, onAgentChanged]);
+  }, [agent, modelSaving, observeModel]);
 
   if (loading || !agent) {
     return (

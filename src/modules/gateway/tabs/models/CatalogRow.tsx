@@ -19,7 +19,7 @@ import type { CatalogModel, ModelTestResult } from '../../types';
 import { PROVIDER_COLORS } from './constants';
 import { ActionButton, AaLinkButton, ModelMetaCluster, Slot, TestButton, TestResultPill } from './buttons';
 
-export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, onHover, mutatingModel, isAdding, addProgress, onAdd, onRemove, removalQueued, removalInflight, onUndoRemove, onConfigure, onEdit, onDeleteFromDisk, testResult, isTesting, onTest }: {
+export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, onHover, mutatingModel, isAdding, addProgress, onAdd, onRemove, removalQueued, removalInflight, onUndoRemove, onConfigure, onEdit, onDeleteFromDisk, testResult, isTesting, onTest, assignment }: {
   model: CatalogModel;
   /** LA señal de auth del provider (overview.has_credential). Gobierna el gate
    *  +Add vs "Configure provider" y el badge de la fila. NO usar
@@ -56,6 +56,7 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
   isTesting?: boolean;
   /** Lanza el test real (POST /gateway/models/test). */
   onTest?: (key: string) => void;
+  assignment?: React.ReactNode;
 }) {
   const providerColor = PROVIDER_COLORS[model.provider?.toLowerCase()] ?? 'var(--text-dim)';
   const ProviderIcon = getProviderIcon(model.provider);
@@ -101,6 +102,7 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
 
   return (
     <div
+      data-model-ref={modelIdentity ?? model.key}
       onMouseEnter={() => onHover(model.key)}
       onMouseLeave={() => onHover(null)}
       style={{
@@ -296,10 +298,7 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
                 variant="danger"
               />
             )
-          ) : (providerHasCredential || addOperation?.credentialAcknowledged) && !['CREDENTIAL_REQUIRED', 'PROVIDER_NOT_AUTHENTICATED'].includes(addOperation?.errorCode ?? '') ? (
-            // Gate por credencial REAL del provider (overview.has_credential),
-            // no por model.available: un modelo "destacado" de un provider sin
-            // key mostraba +Add y acababa orphan/no-auth en Configured.
+          ) : (
             <ActionButton
               icon={<Plus size={12} />}
               label="Add"
@@ -307,21 +306,12 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
               onClick={() => onAdd(model.key)}
               variant="primary"
             />
-          ) : (
-            // Provider has no credentials yet — open the wizard so the user
-            // can paste an API key (standard providers) or set up a custom
-            // base URL + key (custom-api-* providers). After success the
-            // wizard adds the model automatically.
-            <ActionButton
-              icon={<Key size={12} />}
-              label="Configure provider"
-              loading={isMutating}
-              onClick={() => onConfigure(model)}
-              variant="secondary"
-            />
           )
         )}
         </Slot>
+        {configured && !removalPending && assignment}
+        {!providerHasCredential && !removalPending && <ActionButton icon={<Key size={12} />}
+          label="" title="Configure provider" loading={false} onClick={() => onConfigure(model)} variant="secondary" />}
         {/* Borrar de disco (hard delete) — solo Ollama. Distinto del Remove
             (que solo quita de la config de chat). */}
         <Slot w={isMobile ? undefined : 34}>

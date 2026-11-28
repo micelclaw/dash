@@ -12,13 +12,10 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Cpu, Loader2, Search } from 'lucide-react';
-import { api } from '@/services/api';
+import { readAgentModelCatalog, type AgentModelCatalog } from '@/services/agents-admin.service';
 import { useAuthStore } from '@/stores/auth.store';
 import { getProviderIcon } from '@/config/provider-icons';
 import { PROVIDER_COLORS, PROVIDER_LABELS } from '@/modules/gateway/tabs/models/constants';
-
-interface ModelOption { id: string; provider: string; name: string }
-interface ModelCatalog { saved_model: string; models: ModelOption[] }
 
 /**
  * Selector de modelo de la tarjeta del agente (extraído del inline de
@@ -37,14 +34,15 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
   const [open, setOpen] = useState(false);
   const authIdentity = useAuthStore(state => `${state.user?.id ?? ''}:${state.sessionGeneration}`);
   const scope = JSON.stringify([authIdentity, agentId, value]);
-  const [result, setResult] = useState<{ scope: string; catalog: ModelCatalog | null }>();
+  const [result, setResult] = useState<{ scope: string; catalog: AgentModelCatalog | null }>();
+  const [retry, setRetry] = useState(0);
   const [filter, setFilter] = useState('');
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    api.get<{ data: ModelCatalog }>('/managed-agents/models', { agent_id: agentId }, { signal: controller.signal })
-      .then(({ data }) => {
+    readAgentModelCatalog(agentId, controller.signal)
+      .then(data => {
         if (controller.signal.aborted) return;
         const models = [...data.models].sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name));
         setResult({ scope, catalog: { ...data, models } });
@@ -53,13 +51,13 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
         if (!controller.signal.aborted) setResult({ scope, catalog: null });
       });
     return () => controller.abort();
-  }, [agentId, open, scope]);
+  }, [agentId, retry, scope]);
 
   const currentResult = result?.scope === scope ? result : undefined;
   const catalog = currentResult?.catalog;
   const models = catalog?.models ?? [];
-  const saved = catalog?.saved_model ?? value;
-  const savedUnavailable = catalog && saved && !models.some(model => model.id === saved);
+  const saved = catalog?.agent_default_model ?? value;
+  const savedUnavailable = catalog?.catalog_status === 'confirmed' && saved && !models.some(model => model.id === saved);
 
   // Cierre por click-fuera y Escape.
   useEffect(() => {
@@ -97,7 +95,7 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
     <div ref={ref} style={{ position: 'relative', marginTop: 6 }}>
       <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginBottom: 4 }}>Modelo predeterminado</div>
       <button
-        onClick={() => { setFilter(''); if (!open) setResult(undefined); setOpen(!open); }}
+        onClick={() => { setFilter(''); if (!open && currentResult && catalog?.catalog_status !== 'confirmed') setRetry(n => n + 1); setOpen(!open); }}
         disabled={saving}
         title={saved}
         aria-label="Modelo predeterminado del agente"
@@ -150,9 +148,7 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
           Guardado · fuera de las opciones actuales
         </div>
       )}
-      <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', margin: '4px 0 0' }}>
-        Chat puede usar otro modelo, cuenta o motor para una conversación concreta.
-      </p>
+      {catalog?.defaults?.primary_source === 'inherited' && <small>Heredado de la instancia</small>}
       {open && (
         <div style={{
           position: 'absolute',
@@ -194,9 +190,10 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--text-dim)' }}>
                 Cargando modelos...
               </div>
-            ) : !catalog ? (
+            ) : catalog?.catalog_status !== 'confirmed' ? (
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--error)' }}>
                 No se pudo comprobar qué modelos están disponibles para este agente.
+                <button type="button" className="btn btn--secondary" onClick={() => setRetry(n => n + 1)}>Volver a consultar</button>
               </div>
             ) : shown.length === 0 ? (
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>

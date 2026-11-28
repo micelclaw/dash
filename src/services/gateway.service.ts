@@ -269,10 +269,13 @@ export async function updateMessagesConfig(
 // ─── Models ─────────────────────────────────────────────────────────
 
 export async function getModels(): Promise<GatewayModel[]> {
-  const res = await api.get<{ data: GatewayModel[] | { models: GatewayModel[] } }>('/gateway/models', undefined, { timeout: 22_000 });
+  const res = await api.get<{ data: GatewayModel[] | { models: GatewayModel[]; server_time_ms?: number } }>('/gateway/models', undefined, { timeout: 22_000 });
   const d = res.data;
   if (Array.isArray(d)) return d;
-  if (d && typeof d === 'object' && 'models' in d) return (d as { models: GatewayModel[] }).models;
+  if (d && typeof d === 'object' && 'models' in d) {
+    observeModelClock(d.server_time_ms);
+    return d.models;
+  }
   return [];
 }
 
@@ -402,6 +405,24 @@ export interface ModelAddReceipt {
   started_at: string;
   code?: string;
   can_reconcile?: boolean;
+  current?: 'present' | 'unknown' | null;
+  model_row?: GatewayModel;
+  write_receipt?: { state: 'applied' | 'pending' | 'noop'; pending: boolean };
+}
+let modelClock: { time: number; sampledAt: number } | undefined;
+
+function observeModelClock(time: number | undefined) {
+  if (typeof time === 'number' && Number.isSafeInteger(time) && String(time).length === 13) modelClock = { time, sampledAt: performance.now() };
+}
+
+export async function newModelRequestId(read: () => Promise<{ server_time_ms: number }>) {
+  if (!modelClock || performance.now() - modelClock.sampledAt >= 30_000) {
+    const clock = await read();
+    observeModelClock(clock.server_time_ms);
+  }
+  if (!modelClock) throw new Error('No se pudo comprobar el reloj de Gateway.');
+  const time = modelClock.time + Math.trunc(performance.now() - modelClock.sampledAt);
+  return `${time}.${crypto.randomUUID()}`;
 }
 export interface ModelAddOperationRead { server_time_ms: number; operation: ModelAddReceipt | null; current?: 'present' | 'unknown' | null }
 export async function readModelAddOperation(requestId?: string): Promise<ModelAddOperationRead> {
@@ -452,6 +473,8 @@ export interface ModelRemoveReceipt {
   started_at: string;
   code?: string;
   can_reconcile?: boolean;
+  current?: 'absent' | 'unknown' | null;
+  write_receipt?: { state: 'applied' | 'pending' | 'noop'; pending: boolean };
 }
 export interface ModelRemoveOperationRead { server_time_ms: number; operation: ModelRemoveReceipt | null; current?: 'absent' | 'unknown' | null }
 export async function readModelRemoveOperation(requestId?: string): Promise<ModelRemoveOperationRead> {

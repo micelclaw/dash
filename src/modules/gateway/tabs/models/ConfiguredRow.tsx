@@ -34,7 +34,7 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   /** Agentes cuyo modelo actual ES este — avatares en la tarjeta. */
   assignedAgents: ManagedAgent[];
   /** Asignación en vuelo `{model, agentId}` (spinner en el popover). */
-  assigning: { model: string; agentId: string } | null;
+  assigning: Record<string, string>;
   onAssignAgent: (agent: ManagedAgent, model: GatewayModel) => void;
   /** Borrado encolado (ventana de gracia): tarjeta atenuada + Deshacer. */
   removalQueued: boolean;
@@ -72,6 +72,7 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   const assignedIds = new Set(assignedAgents.map((a) => a.id));
   const assignable = testable;
   const statusLabels: Record<string, string> = {
+    declared: 'Configurado en la instancia',
     no_auth: 'Sin credencial disponible',
     availability_unknown: 'Disponibilidad sin confirmar',
     not_offered: 'No ofrecido para este agente',
@@ -83,6 +84,7 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
 
   return (
     <div
+      data-model-ref={modelIdentity ?? modelKey}
       onMouseEnter={() => onHover(model.id)}
       onMouseLeave={() => onHover(null)}
       style={{
@@ -233,12 +235,13 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
         <Slot w={isMobile ? undefined : 96}>
           {!removalPending && <AssignAgentButton
             agents={agents}
+            model={modelKey}
             assignedAgentIds={assignedIds}
             disabled={!assignable}
             disabledReason={model.orphan
               ? 'Provider eliminado — no se puede asignar'
               : 'Provider sin credencial — añade su API key primero'}
-            assigningAgentId={assigning?.model === modelKey ? assigning.agentId : null}
+            assigning={assigning}
             onAssign={(agent) => onAssignAgent(agent, model)}
           />}
         </Slot>

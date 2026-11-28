@@ -18,6 +18,7 @@
 // for managing agents at the configuration layer.
 
 import { api } from './api';
+import type { ManagedAgent as AgentRecord } from '@/modules/agents/types';
 
 // ─── Types: agent tokens ────────────────────────────────────────────
 
@@ -121,8 +122,39 @@ export async function updateToolAccess(
  * FIFO config queue and under rate-limit pressure can take >60s to land
  * (same ceiling as the credential writes).
  */
-export async function updateAgentModel(agentId: string, model: string): Promise<void> {
-  await api.post(`/managed-agents/${agentId}/set-model`, { model }, { timeout: 150_000 });
+export interface AgentModelOption { id: string; provider: string; name: string }
+
+export interface AgentModelCatalog {
+  models: AgentModelOption[];
+  catalog_status: 'confirmed' | 'unavailable';
+  saved_model: string;
+  agent_default_model?: string;
+  model_revision?: string;
+  defaults?: { primary_source: 'agent' | 'inherited'; fallbacks: string[]; configured_fallbacks?: string[] };
+}
+
+export interface ModelWriteReceipt {
+  state: 'applied' | 'pending' | 'noop';
+  pending: boolean;
+  revision?: string;
+  gateway_revision?: string;
+}
+
+export async function readAgentModelCatalog(agentId: string, signal?: AbortSignal) {
+  const { data } = await api.get<{ data: AgentModelCatalog }>('/managed-agents/models', { agent_id: agentId }, { signal, timeout: 20_000 });
+  return data;
+}
+
+export async function readAgentCreationModels(signal?: AbortSignal) {
+  const { data } = await api.get<{ data: { models: AgentModelOption[]; default_model?: string } }>(
+    '/managed-agents/models', { context: 'creation' }, { signal });
+  return data;
+}
+
+export async function updateAgentModel(agentId: string, model: string) {
+  const { data } = await api.post<{ data: AgentRecord & { write_receipt: ModelWriteReceipt } }>(
+    `/managed-agents/${agentId}/set-model`, { model }, { timeout: 150_000 });
+  return data;
 }
 
 export interface DecisionModelEntry {

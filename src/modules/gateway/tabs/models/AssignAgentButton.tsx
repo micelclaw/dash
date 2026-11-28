@@ -10,35 +10,53 @@
  * https://micelclaw.com
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Loader2, UserPlus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { AgentAvatar } from '@/components/shared/AgentAvatar';
 import type { ManagedAgent } from '@/modules/agents/types';
 import { useI18n } from '@/i18n';
+import { readAgentModelCatalog, type AgentModelCatalog } from '@/services/agents-admin.service';
+import { canonicalModelAddKey } from '@/stores/gateway-model-add.store';
+import { useAuthStore } from '@/stores/auth.store';
 
 /**
  * Botón "Asignar" de la tarjeta de modelo (sustituye al viejo Set Default):
  * popover con los agentes del usuario — elegir uno asigna ESTE modelo a ese
  * agente (POST /managed-agents/:id/set-model, aplica a sesiones nuevas).
  */
-export function AssignAgentButton({ agents, assignedAgentIds, disabled, disabledReason, assigningAgentId, onAssign }: {
+export function AssignAgentButton({ agents, model, assignedAgentIds, disabled, disabledReason, assigning, onAssign }: {
   agents: ManagedAgent[];
+  model: string;
   /** Agentes que ya usan este modelo → check ámbar, no clicables. */
   assignedAgentIds: Set<string>;
   /** orphan / no_auth: no tiene sentido asignar. */
   disabled?: boolean;
   disabledReason?: string;
   /** Asignación en vuelo para ESTE modelo → spinner en esa fila. */
-  assigningAgentId: string | null;
+  assigning: Record<string, string>;
   onAssign: (agent: ManagedAgent) => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const auth = useAuthStore(state => state.sessionGeneration);
+  const key = canonicalModelAddKey(model);
+  const [catalogs, setCatalogs] = useState<Record<string, AgentModelCatalog | null>>({});
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    for (const agent of agents) {
+      void readAgentModelCatalog(agent.id, controller.signal).catch(() => null).then(catalog => {
+        if (!controller.signal.aborted) setCatalogs(previous => ({ ...previous, [agent.id]: catalog }));
+      });
+    }
+    return () => controller.abort();
+  }, [open, agents, auth]);
+  const pending = key && Object.values(assigning).includes(key);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={value => { if (value) setCatalogs({}); setOpen(value); }}>
       <PopoverTrigger asChild>
         <button
           disabled={disabled}
@@ -59,8 +77,8 @@ export function AssignAgentButton({ agents, assignedAgentIds, disabled, disabled
             opacity: disabled ? 0.4 : 1,
           }}
         >
-          <UserPlus size={12} />
-          {t('gateway.models.assignAction')}
+          {pending ? <Loader2 size={12} className="animate-spin" /> : <UserPlus size={12} />}
+          {pending ? 'Asignando…' : t('gateway.models.assignAction')}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" style={{ width: 248, padding: 6 }}>
@@ -76,13 +94,19 @@ export function AssignAgentButton({ agents, assignedAgentIds, disabled, disabled
           </div>
         )}
         {agents.map((a) => {
-          const already = assignedAgentIds.has(a.id);
-          const busy = assigningAgentId === a.id;
+          const catalog = catalogs[a.id];
+          const already = catalog
+            ? catalog.defaults?.primary_source === 'agent' && canonicalModelAddKey(catalog.agent_default_model ?? '') === key
+            : assignedAgentIds.has(a.id);
+          const busy = Boolean(assigning[a.id]);
+          const selectable = catalog?.catalog_status === 'confirmed' && catalog.models.some(option => option.id === key);
+          const restriction = catalog === undefined ? 'Consultando disponibilidad…'
+            : catalog?.catalog_status !== 'confirmed' ? 'Disponibilidad sin comprobar' : 'Modelo no seleccionable para este agente';
           return (
             <button
               key={a.id}
-              disabled={already || busy}
-              title={already ? t('gateway.models.alreadyAssigned', { agent: a.display_name }) : undefined}
+              disabled={already || busy || !selectable}
+              title={already ? t('gateway.models.alreadyAssigned', { agent: a.display_name }) : selectable ? undefined : restriction}
               onClick={() => { onAssign(a); setOpen(false); }}
               style={{
                 display: 'flex', alignItems: 'center', gap: 8,
@@ -106,7 +130,8 @@ export function AssignAgentButton({ agents, assignedAgentIds, disabled, disabled
               </span>
               {busy
                 ? <Loader2 size={13} className="animate-spin" style={{ color: 'var(--text-dim)', flexShrink: 0 }} />
-                : already ? <Check size={13} style={{ color: 'var(--amber)', flexShrink: 0 }} /> : null}
+                : already ? <Check size={13} style={{ color: 'var(--amber)', flexShrink: 0 }} />
+                  : !selectable ? <small aria-label={restriction}>{catalog === undefined ? '…' : 'Sin opción'}</small> : null}
             </button>
           );
         })}

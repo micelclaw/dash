@@ -10,7 +10,7 @@
  * https://micelclaw.com
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '@/services/api';
 import { useWebSocket } from '@/hooks/use-websocket';
 import type { ManagedAgent } from '../types';
@@ -22,14 +22,21 @@ export function useAgentDetail(agentId: string | null) {
   // frame de "Agent not found" al montar el panel (ficha AB8, medido: 1 frame a
   // los 52 ms del click). Con selección previa el hueco lo tapa el agente viejo.
   const [loading, setLoading] = useState(agentId !== null);
+  const modelEpoch = useRef(0);
+  const observeModel = useCallback((id: string, model: string) => {
+    modelEpoch.current++;
+    setAgent(current => current?.id === id && current.model !== model ? { ...current, model } : current);
+  }, []);
 
   // `isCancelled` evita la race de StrictMode (doble-invoke): la carga del primer
   // effect (ya cancelado) NO debe pisar el agente que el segundo effect cargó.
   const load = useCallback(async (id: string, isCancelled?: () => boolean) => {
+    const modelRead = modelEpoch.current;
     setLoading(true);
     try {
       const res = await api.get<{ data: ManagedAgent }>(`/managed-agents/${id}`);
-      if (!isCancelled?.()) setAgent(res.data);
+      if (!isCancelled?.()) setAgent(current => modelRead !== modelEpoch.current && current?.id === id
+        ? { ...res.data, model: current.model } : res.data);
     } catch { /* ignore */ }
     finally { if (!isCancelled?.()) setLoading(false); }
   }, []);
@@ -48,16 +55,17 @@ export function useAgentDetail(agentId: string | null) {
   useEffect(() => {
     if (!modelChangedEvent || !agentId) return;
     const changedId = modelChangedEvent.data?.agent_id as string | undefined;
-    if (changedId === agentId) {
-      load(agentId);
+    const model = modelChangedEvent.data?.model;
+    if (changedId === agentId && typeof model === 'string') {
+      observeModel(agentId, model);
     }
-  }, [modelChangedEvent, agentId, load]);
+  }, [modelChangedEvent, agentId, observeModel]);
 
   const refetch = useCallback(() => {
     if (agentId) load(agentId);
   }, [agentId, load]);
 
-  return { agent, loading, refetch };
+  return { agent, loading, refetch, observeModel };
 }
 
 export function useAgentFile(agentId: string | null, filename: string) {

@@ -70,11 +70,12 @@ export function AISection() {
       {/* Model Configuration */}
       <SettingSection title="Model Configuration">
         <SettingSelect
-          label="Default Model"
+          label="Personal model preference"
           value={ai.default_model}
           options={allModels}
           onChange={(v) => setLocalValue('ai.default_model', v)}
         />
+        <p className="text-xs text-muted-foreground">For the effective model, open the agent or conversation.</p>
 
         {/* Payment Method */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 0', borderBottom: '1px solid var(--border)' }}>
