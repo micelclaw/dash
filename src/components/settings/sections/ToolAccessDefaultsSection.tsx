@@ -32,6 +32,7 @@ export function ToolAccessDefaultsSection() {
   const [alsoAllow, setAlsoAllow] = useState<Set<string>>(new Set());
   const [deny, setDeny] = useState<Set<string>>(new Set());
 
+  const [globalPolicyRevision, setGlobalPolicyRevision] = useState<string | null>(null);
   const [firstAgentId, setFirstAgentId] = useState<string | null>(null);
 
   const toolDescriptions = useMemo(() => {
@@ -52,6 +53,7 @@ export function ToolAccessDefaultsSection() {
       if (first?.id) {
         setFirstAgentId(first.id);
         const data = await agentsAdmin.getToolAccess(first.id);
+        setGlobalPolicyRevision(data.global_policy_revision);
         setProfile(data.global.profile ?? 'coding');
         setAlsoAllow(new Set(data.global.also_allow ?? data.global.allow ?? []));
         setDeny(new Set(data.global.deny ?? []));
@@ -110,17 +112,18 @@ export function ToolAccessDefaultsSection() {
   };
 
   const handleSave = async () => {
-    if (!firstAgentId) return;
+    if (!firstAgentId || !globalPolicyRevision) return;
     setSaving(true);
     try {
       await agentsAdmin.updateToolAccess(firstAgentId, {
         scope: 'global',
+        expected_revision: globalPolicyRevision,
         profile,
         allow: alsoAllow.size > 0 ? [...alsoAllow] : null,
         deny: deny.size > 0 ? [...deny] : null,
       });
       toast.success('Global tool access defaults updated');
-      setDirty(false);
+      await fetchConfig();
     } catch (err) {
       toast.error(describeError(err, 'Failed to update tool access defaults'));
     } finally {

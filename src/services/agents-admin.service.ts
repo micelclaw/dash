@@ -48,6 +48,7 @@ export interface ToolAccessGlobal {
 }
 
 export interface ToolAccessResponseData {
+  global_policy_revision: string | null;
   global: ToolAccessGlobal;
   agent: Record<string, unknown>;
   openclaw_agent_id: string;
@@ -104,7 +105,8 @@ export async function getToolAccess(agentId: string): Promise<ToolAccessResponse
 export async function updateToolAccess(
   agentId: string,
   body: {
-    scope: 'global' | 'agent';
+    scope: 'global';
+    expected_revision: string;
     profile: string;
     allow: string[] | null;
     deny: string[] | null;
