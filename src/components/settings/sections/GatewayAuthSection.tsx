@@ -5,12 +5,12 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
+import { Link } from 'react-router';
 import * as gwService from '@/services/gateway.service';
 import { describeError } from '@/lib/api-errors';
 import { SettingsBlock } from '../shared/SettingsBlock';
 import { SectionShell } from '../shared/SectionShell';
 import { ToggleSwitch } from '../shared/ToggleSwitch';
-import { DevicesSection } from './DevicesSection';
 
 const AUTH_MODES = [
   { value: 'token', label: 'Token', desc: 'Shared secret token (recommended)' },
@@ -149,28 +149,10 @@ export function GatewayAuthSection() {
       {/* Ola 7 (oc7-4) — Network discovery (mDNS / DNS-SD) */}
       <NetworkDiscoveryBlock />
 
-      {/* Ola 9 reorg — Devices folded in here (was /settings/devices) */}
-      <DevicesBlock />
+      <Link to="/gateway?tab=devices" className="text-sm text-[var(--amber)] hover:underline">
+        Abrir Dispositivos
+      </Link>
     </SectionShell>
-  );
-}
-
-// ── Fused block: Devices (was its own /settings/devices section
-// before Ola 9 reorg). Lives here because device pairing writes to
-// `gateway.auth.devices.*` — same domain.
-function DevicesBlock() {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <SettingsBlock
-      title="Paired devices"
-      description="Pairing & rotation"
-      expanded={expanded}
-      onToggle={() => setExpanded((v) => !v)}
-    >
-      <div style={{ marginTop: 4 }}>
-        <DevicesSection />
-      </div>
-    </SettingsBlock>
   );
 }
 

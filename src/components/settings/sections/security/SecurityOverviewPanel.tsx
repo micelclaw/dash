@@ -93,7 +93,7 @@ function runtimeStatusPresentation(health: SecurityRuntimeHealth): RuntimeStatus
   if (health === 'unhealthy') return {
     health,
     title: 'Security guard unhealthy',
-    description: 'Runtime enforcement failed its health check. Managed automatic review and temporary full access must not be considered operational.',
+    description: 'Runtime enforcement failed its health check. The current automatic review policy could not be verified.',
     borderClass: 'border-[color:rgba(239,68,68,.4)] bg-[color:rgba(239,68,68,.07)]',
     iconClass: 'text-[var(--error)]',
     Icon: ShieldAlert,
@@ -169,8 +169,6 @@ export function SecurityOverviewPanel() {
   const [defaultMode, setDefaultMode] = useState<SecurityExecMode>('deny');
   const [maxUserMode, setMaxUserMode] = useState<SecurityExecMode>('deny');
   const [defaultProfileId, setDefaultProfileId] = useState<string>('');
-  const [allowAdminBreakGlass, setAllowAdminBreakGlass] = useState(false);
-  const [breakGlassMaxMinutes, setBreakGlassMaxMinutes] = useState(60);
 
   const observationRoot = useRef<HTMLDivElement>(null);
   const refreshObservation = useCallback(async (isCurrent: () => boolean) => {
@@ -197,8 +195,6 @@ export function SecurityOverviewPanel() {
       setDefaultMode(nextPosture.settings.default_exec_mode);
       setMaxUserMode(nextPosture.settings.max_user_exec_mode);
       setDefaultProfileId(nextPosture.settings.default_profile_id ?? '');
-      setAllowAdminBreakGlass(nextPosture.settings.allow_admin_break_glass);
-      setBreakGlassMaxMinutes(nextPosture.settings.break_glass_max_minutes);
 
       try {
         setAdapters(await listRuntimeAdapters());
@@ -231,8 +227,6 @@ export function SecurityOverviewPanel() {
         default_exec_mode: defaultMode,
         max_user_exec_mode: maxUserMode,
         default_profile_id: defaultProfileId || null,
-        allow_admin_break_glass: allowAdminBreakGlass,
-        break_glass_max_minutes: breakGlassMaxMinutes,
       });
       setPosture({ ...posture, settings });
       toast.success('Security defaults saved');
@@ -276,11 +270,10 @@ export function SecurityOverviewPanel() {
         {(counts.legacy_unmanaged > 0 || counts.reconciliation_required > 0) && <Link to="/settings/security?security_tab=agent-execution" className="shrink-0 text-[var(--amber)] hover:underline">Review agent security →</Link>}
       </div>}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <SummaryCard label="Agents" value={counts.total_agents} icon={Bot} />
         <SummaryCard label="Managed" value={counts.managed_agents} icon={ShieldCheck} tone="ok" />
         <SummaryCard label="Published profiles" value={counts.published_profiles} icon={Layers3} />
-        <SummaryCard label="Active emergency leases" value={counts.active_leases} icon={AlertTriangle} tone={counts.active_leases > 0 ? 'warn' : 'neutral'} />
       </div>
 
       <RuntimeStatus posture={posture} adapters={adapters} />
@@ -316,16 +309,7 @@ export function SecurityOverviewPanel() {
               {profiles.filter((profile) => profile.status === 'published').map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · v{profile.published_version}</option>)}
             </select>
           </label>
-          <label className="text-xs font-medium text-[var(--text-dim)]">Emergency access maximum
-            <select className="mt-2 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-sm text-[var(--text)]" value={breakGlassMaxMinutes} onChange={(event) => setBreakGlassMaxMinutes(Number(event.target.value))} disabled={!isOwner}>
-              {[5, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
-            </select>
-          </label>
         </div>
-        <label className="mt-4 flex items-start gap-3 text-sm text-[var(--text)]">
-          <input type="checkbox" checked={allowAdminBreakGlass} onChange={(event) => setAllowAdminBreakGlass(event.target.checked)} disabled={!isOwner} className="mt-0.5 accent-[var(--amber)]" />
-          <span>Allow administrators to request emergency access <span className="block text-xs font-normal text-[var(--text-muted)]">A PIN, reason and short expiry are still required.</span></span>
-        </label>
       </section>
     </div>
   );

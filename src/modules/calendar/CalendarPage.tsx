@@ -21,6 +21,7 @@ import { useIsMobile } from '@/hooks/use-media-query';
 import { useBackGuard } from '@/hooks/use-back-guard';
 import { useSwipe } from '@/hooks/use-swipe';
 import { useSettingsStore } from '@/stores/settings.store';
+import { useAuthStore } from '@/stores/auth.store';
 import { useCalendarUiStore } from '@/stores/calendar-ui.store';
 import { api } from '@/services/api';
 import { getDateRange, navigateDate } from '@/lib/date-helpers';
@@ -33,6 +34,7 @@ import { CalendarGrid } from './CalendarGrid';
 import { EventModal } from './EventModal';
 import { AddCalendarModal } from './AddCalendarModal';
 import type { CalendarView, CalendarEvent } from './types';
+import { toast } from 'sonner';
 import { useI18n } from '@/i18n';
 
 export function Component() {
@@ -162,13 +164,9 @@ export function Component() {
     selectedEvent?.id ?? null,
   );
 
-  // Guard: evita re-fetch del deep-link en cada cambio de `events`.
-  const deepLinkFetchedId = useRef<string | null>(null);
-
   // Handle ?action=new and ?id=eventId from URL
   useEffect(() => {
     const action = searchParams.get('action');
-    const targetId = searchParams.get('id');
 
     // Navigate to specific date if provided
     const targetDate = searchParams.get('date');
@@ -187,35 +185,31 @@ export function Component() {
       setSelectedEvent(null);
       setModalOpen(true);
       setSearchParams({}, { replace: true });
-    } else if (targetId) {
-      const target = events.find(e => e.id === targetId);
-      if (target) {
-        setSelectedEvent(target);
-        setModalOpen(true);
-        setSearchParams({}, { replace: true });
-        deepLinkFetchedId.current = null;
-      } else if (deepLinkFetchedId.current !== targetId) {
-        // El evento no está en el rango cargado (p.ej. en otra fecha — el chip
-        // del chat puede enlazar a cualquier evento). Lo traemos por id, saltamos
-        // a su fecha y lo abrimos. Sin esto el deep-link solo abría eventos de la
-        // vista actual; los demás dejaban la vista en la semana/mes actual.
-        deepLinkFetchedId.current = targetId; // guard anti re-fetch al cambiar `events`
-        api.get<{ data: CalendarEvent }>(`/events/${targetId}`)
-          .then((res) => {
-            const ev = res.data;
-            if (!ev?.id) return;
-            if (ev.start_at) {
-              const d = new Date(ev.start_at);
-              if (!isNaN(d.getTime())) setCurrentDate(d);
-            }
-            setSelectedEvent(ev);
-            setModalOpen(true);
-            setSearchParams({}, { replace: true });
-          })
-          .catch(() => { /* evento borrado/no accesible — no romper la vista */ });
-      }
     }
-  }, [searchParams, setSearchParams, events]);
+  }, [searchParams, setSearchParams]);
+
+  const linkedEventId = searchParams.get('id');
+  const opensNewEvent = searchParams.get('action') === 'new';
+  const identityGeneration = useAuthStore(s => s.sessionGeneration);
+  useEffect(() => {
+    if (!linkedEventId || opensNewEvent) return;
+    const request = new AbortController();
+    const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === identityGeneration;
+    setSelectedEvent(null);
+    setModalOpen(false);
+    void api.get<{ data: CalendarEvent }>(
+      `/events/${encodeURIComponent(linkedEventId)}`, undefined, { signal: request.signal },
+    ).then(({ data: event }) => {
+      if (!current()) return;
+      const date = new Date(event.start_at);
+      if (!Number.isNaN(date.getTime())) setCurrentDate(date);
+      setSelectedEvent(event);
+      setModalOpen(true);
+    }).catch(() => {
+      if (current()) toast.error('El evento ya no está disponible.');
+    });
+    return () => request.abort();
+  }, [linkedEventId, opensNewEvent, identityGeneration]);
 
   // (Mobile ya no fuerza 'agenda': la vista recordada manda; agenda es solo el
   // default de primera vez en móvil — resuelto en `view` arriba. Así el usuario
@@ -269,11 +263,16 @@ export function Component() {
     setModalOpen(false);
     setSelectedEvent(null);
     setCreateDate(null);
-  }, []);
+    if (linkedEventId) setSearchParams(params => {
+      const remaining = new URLSearchParams(params);
+      remaining.delete('id');
+      return remaining;
+    }, { replace: true });
+  }, [linkedEventId, setSearchParams]);
 
   // Back jerárquico en móvil: el botón atrás cierra el overlay actual (de más
   // interno a más externo) en vez de salir del módulo.
-  useBackGuard(modalOpen, () => handleCloseModal(), isMobile);
+  useBackGuard(modalOpen && !linkedEventId, handleCloseModal, isMobile);
   // Drawer y modal comparten una sola guardia para que el handoff no deje una
   // entrada de history pendiente cuando se cierra el Sheet y se abre el modal.
   useBackGuard(addCalendarOpen || mobileNav, () => {

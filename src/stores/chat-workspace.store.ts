@@ -24,6 +24,8 @@ export interface ChatWorkspace {
   closedIds: string[];
   epoch: number;
   revoked: boolean;
+  restoredLayout?: boolean;
+  restoredActiveId?: string;
 }
 const empty = (): ChatWorkspace => ({ resources: {}, openIds: [], activeId: null, panelOpen: false, seen: false, closedIds: [], epoch: 0, revoked: false });
 const retireApp = (resource: WorkspaceResource): WorkspaceResource => resource.kind === 'productivity'
@@ -63,6 +65,7 @@ function restore(owner: string | null, chat: string): ChatWorkspace {
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey(owner, chat)) ?? 'null');
     if (!stored || stored.version !== 1) return result;
+    result.restoredLayout = true;
     result.seen = stored.seen === true;
     result.closedIds = Array.isArray(stored.closedIds) ? stored.closedIds.filter((v: unknown): v is string => typeof v === 'string' && v.length < 5000).slice(-256) : [];
     for (const r of Array.isArray(stored.resources) ? stored.resources.slice(-100) : []) {
@@ -84,6 +87,7 @@ function restore(owner: string | null, chat: string): ChatWorkspace {
     result.openIds = Array.isArray(stored.openIds) ? stored.openIds.filter((v: unknown): v is string => typeof v === 'string' && v.length < 5000).slice(0, MAX_WORKSPACE_TABS) : [];
     result.activeId = typeof stored.activeId === 'string' && result.openIds.includes(stored.activeId) ? stored.activeId : result.openIds[0] ?? null;
     result.panelOpen = stored.panelOpen === true && result.openIds.length > 0;
+    if (result.panelOpen && result.activeId) result.restoredActiveId = result.activeId;
   } catch { /* Optional local preferences; server resources remain authoritative. */ }
   return result;
 }
@@ -130,7 +134,8 @@ export const useChatWorkspaceStore = create<WorkspaceStore>()((set, get) => {
   const activate = (w: ChatWorkspace, id: string): ChatWorkspace => {
     const openIds = w.openIds.filter(key => Boolean(w.resources[key]));
     if (!w.resources[id] || w.revoked || (!openIds.includes(id) && openIds.length >= MAX_WORKSPACE_TABS)) return w;
-    return { ...w, openIds: openIds.includes(id) ? openIds : [...openIds, id], activeId: id, panelOpen: true, seen: true, closedIds: w.closedIds.filter((v) => v !== id) };
+    return { ...w, openIds: openIds.includes(id) ? openIds : [...openIds, id], activeId: id, restoredActiveId: undefined,
+      panelOpen: true, seen: true, closedIds: w.closedIds.filter((v) => v !== id) };
   };
   return {
     owner: null, generation: 0, byConversation: {},
@@ -159,7 +164,7 @@ export const useChatWorkspaceStore = create<WorkspaceStore>()((set, get) => {
       return accepted;
     },
     open: (chat, id) => { let ok = false; update(chat, (w) => { const next = activate(w, id); ok = next.openIds.includes(id); return next; }); return ok; },
-    select: (chat, id) => update(chat, (w) => w.openIds.includes(id) ? { ...w, activeId: id } : w),
+    select: (chat, id) => update(chat, (w) => w.openIds.includes(id) ? { ...w, activeId: id, restoredActiveId: undefined } : w),
     close: (chat, id) => update(chat, (w) => {
       const index = w.openIds.indexOf(id); const openIds = w.openIds.filter((v) => v !== id);
       const resources = { ...w.resources }; const r = resources[id];

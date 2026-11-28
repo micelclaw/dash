@@ -27,18 +27,11 @@
 import { Mention, type MentionNodeAttrs } from '@tiptap/extension-mention';
 import { mergeAttributes, type MarkdownToken, type MarkdownParseHelpers, type MarkdownTokenizer } from '@tiptap/core';
 
-export const CLAW_SCHEME = 'claw://';
+import { CLAW_SCHEME, parseClawHref } from '@/lib/entity-mention';
+export { CLAW_SCHEME, parseClawHref } from '@/lib/entity-mention';
 
 export interface UniversalMentionAttrs extends MentionNodeAttrs {
   domain: string;
-}
-
-export function parseClawHref(href: string | null | undefined): { domain: string; id: string } | null {
-  if (!href || !href.startsWith(CLAW_SCHEME)) return null;
-  const [domain, ...rest] = href.slice(CLAW_SCHEME.length).split('/');
-  const id = rest.join('/');
-  if (!domain || !id) return null;
-  return { domain, id };
 }
 
 export const UniversalMention = Mention.extend({

@@ -1,5 +1,4 @@
 /** Copyright (c) 2026 Micelclaw (Víctor García Valdunciel). */
-import { createElement } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   AudioLines, BookHeart, BookOpen, Bookmark, Bot, Boxes, Brain, CalendarDays,
@@ -58,7 +57,7 @@ const DOMAIN_ICONS: Record<string, LucideIcon> = {
   workboard: ClipboardList,
 };
 
-function nativeIcon(toolName: string): LucideIcon {
+function nativeIcon(toolName: string): LucideIcon | undefined {
   const name = toolName.toLowerCase();
   if (['bash', 'exec', 'process'].includes(name)) return TerminalSquare;
   if (name === 'read') return FileText;
@@ -73,19 +72,19 @@ function nativeIcon(toolName: string): LucideIcon {
   if (name === 'gateway' || name === 'nodes') return ServerCog;
   if (name === 'message') return Mail;
   if (name === 'tts') return AudioLines;
-  return Code2;
+  return undefined;
 }
 
-export function ToolDomainIcon({ payload, toolName, size = 14 }: {
+export function ToolDomainIcon({ payload, size = 14 }: {
   payload: ToolPresentationPayload;
-  toolName: string;
   size?: number;
 }) {
-  const Icon = DOMAIN_ICONS[payload.domain] ?? nativeIcon(toolName);
-  return createElement(Icon, {
-    size,
-    strokeWidth: 1.8,
-    'aria-hidden': true,
-    style: { color: 'var(--text-muted)', flexShrink: 0 },
-  });
+  const identity = payload.dispatched_tool ?? payload;
+  const knownDomain = identity.canonical_name && (identity.origin === 'micelclaw_app' || identity.origin === 'micelclaw_system')
+    && Object.hasOwn(DOMAIN_ICONS, identity.domain) ? DOMAIN_ICONS[identity.domain] : undefined;
+  const knownNative = payload.origin === 'openclaw_native' && payload.canonical_name ? nativeIcon(payload.canonical_name) : undefined;
+  const known = knownDomain ?? knownNative;
+  const Icon = known ?? Code2;
+  return <Icon size={size} strokeWidth={1.8} aria-hidden data-tool-icon={known ? 'catalog' : 'generic'}
+    style={{ color: 'var(--text-muted)', flexShrink: 0 }} />;
 }

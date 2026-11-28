@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {officeHostNavigation,officeHostFileId,officeCopiedFileRoute,officeHostRequestedFile,officeOpenedFileRoute} from './office-host-messages.js';
+import {officeChatSelectionMessage,officeHostNavigation,officeHostFileId,officeCopiedFileRoute,officeHostRequestedFile,officeOpenedFileRoute} from './office-host-messages.js';
 test('Office iframe navigation stays in its slot and current file',()=>{
  const file='22222222-2222-4222-8222-222222222222';
  assert.equal(officeHostNavigation('/office/new?type=xlsx','spreadsheets',file),'/office/new?type=xlsx');
@@ -22,4 +22,15 @@ test('a copy uses its confirmed identity, provider and actual Core document type
  const id='33333333-3333-4333-8333-333333333333',session={file_id:id,provider:'community-sheet',document_type:'cell'};
  assert.equal(officeCopiedFileRoute(session,id,'community-sheet','spreadsheets'),'/office/edit/'+id);
  for(const altered of [{...session,provider:'another-app'},{...session,file_id:'22222222-2222-4222-8222-222222222222'},{...session,document_type:'word'}])assert.equal(officeCopiedFileRoute(altered,id,'community-sheet','spreadsheets'),null);
+});
+test('only the current actor, file and provider can publish a bounded selection', () => {
+ const context = { actor: 'qa', fileId: '22222222-2222-4222-8222-222222222222', provider: 'documents' };
+ const selection = { start: 5, end: 8, text: 'abc', revision: `"${'c'.repeat(64)}"`, roomRevision: 7 };
+ const payload = { type: 'micelclaw:office-chat-selection', ...context, selection };
+ assert.deepEqual(officeChatSelectionMessage(payload, context), { selection });
+ for (const change of [{ actor: 'foreign' }, { fileId: 'different' }, { provider: 'other' },
+  { selection: { ...selection, end: 6 } }, { selection: { ...selection, roomRevision: -1 } }]) {
+  assert.equal(officeChatSelectionMessage({ ...payload, ...change }, context), undefined);
+ }
+ assert.deepEqual(officeChatSelectionMessage({ ...payload, selection: null }, context), { selection: null });
 });

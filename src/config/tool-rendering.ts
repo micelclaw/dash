@@ -1,4 +1,3 @@
-import type { ToolCallRecord, ToolPresentationPayload } from '@/types/chat';
 /**
  * Copyright (c) 2026 Micelclaw (Víctor García Valdunciel)
  * All rights reserved.
@@ -15,6 +14,8 @@ import type { ToolCallRecord, ToolPresentationPayload } from '@/types/chat';
 // Used by ChatMessage to decide whether and how to render each tool
 // call. The user can override visibility per tool from Settings →
 // Chat → Tool visibility.
+
+import type { ToolCallRecord } from '@/types/chat';
 
 export type Tier = 1 | 2 | 3 | 4;
 
@@ -126,15 +127,27 @@ export const DEFAULT_VISIBILITY: ToolVisibility = { preset: 'default' };
  * Decide whether a given tool call should render in the chat history.
  * Hierarchy: explicit override > preset rule.
  */
-export function shouldRenderTool(toolName: string, visibility: ToolVisibility, presentation?: Pick<ToolPresentationPayload, 'visibility' | 'origin' | 'canonical_name'>): boolean {
+type PresentationIdentity = {
+  visibility?: string;
+  origin?: string;
+  canonical_name?: string;
+  dispatched_tool?: { origin: string; canonical_name: string };
+};
+
+export function shouldRenderTool(toolName: string, visibility: ToolVisibility, presentation?: PresentationIdentity): boolean {
   const lower = toolName.toLowerCase();
-  if (visibility.disabledOverrides?.includes(lower)) return false;
-  if (visibility.enabledOverrides?.includes(lower)) return true;
   const def = classify(toolName);
-  const canonical = presentation?.canonical_name?.toLowerCase() ?? (def.name !== lower && BY_NAME.has(def.name) ? def.name : lower);
-  const equivalents = [canonical, ...(['micelclaw_app', 'micelclaw_system'].includes(presentation?.origin ?? '') ? [`claw-os__${canonical.replace(/^claw-os__/, '')}`] : [])];
+  const identity = presentation?.dispatched_tool ?? presentation;
+  const canonical = identity?.canonical_name?.toLowerCase() ?? (def.name !== lower && BY_NAME.has(def.name) ? def.name : lower);
+  const equivalents = [canonical, ...(['micelclaw_app', 'micelclaw_system'].includes(identity?.origin ?? '') ? [`claw-os__${canonical.replace(/^claw-os__/, '')}`] : [])];
+  if (!presentation?.dispatched_tool) {
+    if (visibility.disabledOverrides?.includes(lower)) return false;
+    if (visibility.enabledOverrides?.includes(lower)) return true;
+  }
   if (equivalents.some(name => visibility.disabledOverrides?.includes(name))) return false;
   if (equivalents.some(name => visibility.enabledOverrides?.includes(name))) return true;
+  if (visibility.disabledOverrides?.includes(lower)) return false;
+  if (visibility.enabledOverrides?.includes(lower)) return true;
   if (presentation?.visibility === 'technical_only' || lower.startsWith('plugin:') || lower.replace(/^claw-os__/, '') === 'workboard_heartbeat') return visibility.preset === 'verbose';
   const knownNativeTier = BY_NAME.has(def.name) && (!presentation?.origin || presentation.origin === 'openclaw_native');
   if (presentation && presentation.origin !== 'unknown' && !knownNativeTier) {
@@ -149,6 +162,10 @@ export function shouldRenderTool(toolName: string, visibility: ToolVisibility, p
   }
 }
 
-export function shouldRenderPresentedTool(tool: ToolCallRecord, visibility: ToolVisibility): boolean {
-  return shouldRenderTool(tool.tool, visibility, tool.presentation);
+export function shouldRenderPresentedTool(tool: Pick<ToolCallRecord, 'tool' | 'status' | 'presentation' | 'metadata'>,
+  visibility: ToolVisibility, showTools = true): boolean {
+  const state = tool.status ?? tool.presentation?.state;
+  if (state === 'approval') return true;
+  if (state === 'error' && (tool.presentation?.technical.error != null || tool.metadata?.error_available === true)) return true;
+  return showTools && shouldRenderTool(tool.tool, visibility, tool.presentation);
 }

@@ -26,3 +26,21 @@ export function officeOpenedFileRoute(session:{file_id:string;provider:string;do
   if(!uuid.test(requestedId)||session.file_id!==requestedId&&!(session.converted===true&&session.source_file_id===requestedId))return null;
   return officeCopiedFileRoute(session,session.file_id,provider,slot);
 }
+
+export type OfficeChatSelection = { start: number; end: number; text: string; revision: string; roomRevision?: number };
+
+/** Called only after the host checks the live iframe source and origin. */
+export function officeChatSelectionMessage(value: unknown, expected: { actor: string; fileId: string; provider: string }) {
+  if (!value || typeof value !== 'object') return;
+  const event = value as Record<string, unknown>;
+  if (event.type !== 'micelclaw:office-chat-selection' || event.actor !== expected.actor || event.fileId !== expected.fileId ||
+      event.provider !== expected.provider) return;
+  if (event.selection === null) return { selection: null };
+  if (!event.selection || typeof event.selection !== 'object') return;
+  const { start, end, text, revision, roomRevision } = event.selection as Partial<OfficeChatSelection>;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start! < 0 || end! <= start! ||
+      typeof text !== 'string' || !text.trim() || text.length > 640 || text.length > end! - start! ||
+      typeof revision !== 'string' || !/^"[a-f0-9]{64}"$/u.test(revision) ||
+      roomRevision !== undefined && (!Number.isSafeInteger(roomRevision) || roomRevision < 0)) return;
+  return { selection: { start: start!, end: end!, text, revision, roomRevision } };
+}

@@ -1,0 +1,110 @@
+/* Approved Micelclaw split from channels-vista-previa.html, with live Dash theme tokens. */
+.channels-shell { height: 100%; container: channels / inline-size; }
+.channels-workspace {
+  --channel-muted: var(--text-dim);
+  --channel-warn: color-mix(in srgb, var(--warning) 79%, var(--text));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+
+  &.split { grid-template-columns: minmax(0, 1fr) minmax(380px, 43%); }
+  .channels-list { min-width: 0; overflow: auto; }
+  .channels-list-content { max-width: 1180px; margin-inline: auto; padding: 20px 24px 30px; }
+  .channels-page-head { margin-bottom: 20px; }
+  .channels-page-head h1 { margin: 0 0 3px; font-size: 27px; font-weight: 650; letter-spacing: -.035em; }
+  .channels-page-head p, .channel-muted { color: var(--channel-muted); font-size: 12px; margin: 4px 0 8px; }
+  .channels-page-head a { color: var(--amber); }
+  .channel-section { margin-bottom: 21px; }
+  .channel-section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 7px; }
+  .channel-section-head h2, .channel-section-head h3 { font-size: 12px; font-weight: 650; color: var(--channel-muted); text-transform: uppercase; letter-spacing: .04em; }
+  .channel-count { margin-left: 5px; font-size: 11px; background: var(--surface-hover); border-radius: 8px; padding: 2px 6px; font-variant-numeric: tabular-nums; }
+  .channel-card { border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden; }
+  .channel-row { display: flex; width: 100%; min-width: 0; align-items: center; padding: 7px 11px; gap: 10px; border-bottom: 1px solid var(--border); }
+  .channel-row:last-child { border-bottom: 0; }
+  .channel-item { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; text-align: left; padding: 2px 0; cursor: pointer; }
+  .channel-item:hover strong, .channel-item[aria-pressed=true] strong { color: var(--amber); }
+  .channel-row-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+  .channel-row-copy strong { font-size: 13px; font-weight: 650; }
+  .channel-row-copy small { font-size: 11px; color: var(--channel-muted); }
+  .channel-icon { display: inline-grid; place-items: center; width: 35px; height: 35px; flex-shrink: 0; border-radius: 8px;
+    background: color-mix(in srgb, currentColor 13%, var(--card)); }
+  .channel-icon.cover { width: 44px; height: 44px; border-radius: 10px; }
+  .channel-status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 11px; color: var(--channel-muted); }
+  .channel-status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .channel-status.good { color: var(--success); }
+  .channel-status.warn { color: var(--channel-warn); }
+  .channel-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border);
+    background: var(--surface-hover); color: var(--text); padding: 6px 9px; border-radius: 7px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+  .channel-button:hover:not(:disabled) { filter: brightness(1.12); }
+  .channel-button:disabled { cursor: not-allowed; opacity: .55; }
+  .channel-button.primary { color: var(--primary-foreground); background: var(--amber); border-color: transparent; font-weight: 650; }
+  .channel-button.danger { color: var(--error); }
+  .channel-button.icon { padding: 6px; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .channel-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .channel-empty { padding: 14px; color: var(--channel-muted); }
+  .channel-notice { margin-block: 8px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; }
+  .channel-notice.warn { color: var(--channel-warn); background: color-mix(in srgb, var(--card) 93%, var(--warning)); }
+  .channel-diagnostic { display: grid; gap: 4px; }
+  .channels-panel { display: grid; grid-template-rows: auto minmax(0,1fr) auto; min-width: 0; min-height: 0;
+    border-left: 1px solid var(--border); background: var(--surface); }
+  .channels-panel-head, .channels-panel-footer { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 12px 16px; background: var(--card); }
+  .channels-panel-head { border-bottom: 1px solid var(--border); }
+  .channels-panel-head h2 { flex: 1; font-weight: 650; font-size: 15px; }
+  .channels-panel-head .back { display: none; }
+  .channels-panel-footer { border-top: 1px solid var(--border); justify-content: flex-end; flex-wrap: wrap; }
+  .channels-panel-body { min-height: 0; min-width: 0; padding: 15px 16px; overflow: auto; }
+  .channel-hero { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .channel-hero div { flex: 1; min-width: 0; }
+  .channel-hero h3 { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; margin-bottom: 3px; }
+  .channel-hero p { color: var(--channel-muted); }
+  .channel-account-selector, .channel-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .channel-account-selector { margin-bottom: 16px; }
+  .channel-account-selector select { flex: 1; }
+  .channel-filters { padding: 10px 12px; }
+  .channel-filters label { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  input:not([type=checkbox]):not([type=radio]), select { min-width: 0; max-width: 100%; color: var(--text); border: 1px solid var(--border);
+    background: var(--surface); border-radius: 7px; padding: 5px 8px; font: inherit; }
+  input:disabled, select:disabled { opacity: .62; }
+  input[type=checkbox], input[type=radio] { accent-color: var(--amber); }
+  .channel-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 7px 0 12px; background: var(--card);
+    border: 1px solid var(--border); border-radius: 8px; }
+  .channel-meta div { display: grid; gap: 2px; padding: 8px 10px; }
+  .channel-meta dt { color: var(--channel-muted); font-size: 11px; }
+  .channel-meta dd { overflow-wrap: anywhere; }
+  .channel-request { border-top: 1px solid var(--border); }
+  .channel-request-details { padding: 0 12px 8px; color: var(--channel-muted); font-size: 11px; }
+  summary { cursor: pointer; }
+  .channel-confirm, .channel-config-group { margin-block: 9px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+  .channel-confirm { display: grid; gap: 8px; }
+  .channel-config-fields { margin-bottom: 11px; }
+  .channel-form-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 7px; border-bottom: 1px solid var(--border); }
+  .channel-form-row > div { min-width: 0; }
+  .channel-form-row label { display: block; overflow-wrap: anywhere; font-weight: 550; }
+  .channel-array-row { display: flex; align-items: center; gap: 8px; }
+  .channel-array-row > div, .channel-array-row > details { flex: 1; min-width: 0; }
+  .channel-search { display: flex; align-items: center; gap: 7px; padding: 10px; }
+  .channel-search input { flex: 1; }
+  .channel-catalogue > .channel-button { margin: 8px 10px; }
+  .wizard-step { display: grid; gap: 9px; padding: 12px; }
+  .wizard-step h3 { font-weight: 650; }
+  .wizard-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wizard-step > label { display: flex; gap: 8px; align-items: center; }
+  .wizard-step .wizard-option { padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .wizard-option small { display: block; color: var(--channel-muted); }
+
+  @container channels (max-width: 680px) {
+    .channels-list-content { padding: 15px 12px 24px; }
+    &.split .channels-list { display: none; }
+    .channels-panel { border-left: 0; }
+    .channels-panel-head .back { display: inline-flex; }
+    .channels-panel-body { padding-inline: 12px; }
+    .channel-row { padding-inline: 8px; gap: 7px; }
+    .channel-item { gap: 8px; }
+  }
+}
+@container channels (max-width: 680px) {
+  .channels-workspace.split { grid-template-columns: minmax(0, 1fr); }
+}

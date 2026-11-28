@@ -86,7 +86,6 @@ import { ObservabilitySection } from './ObservabilitySection';
 import { SecretsSection } from './SecretsSection';
 import { AgentTokensSection } from './AgentTokensSection';
 import { ChannelObserversSection } from './ChannelObserversSection';
-import { DevicesSection } from './DevicesSection';
 import { ApprovalsForwardingSection } from './ApprovalsForwardingSection';
 import { CronConfigSection } from './CronConfigSection';
 import { HooksSection } from './HooksSection';
@@ -212,7 +211,6 @@ export const SECTION_REGISTRY: Record<string, SettingsSectionEntry> = {
   // ── Solo por URL (sin entrada de sidebar) ──
   'users':                { component: UsersAliasSection,           meta: { label: 'Users' } },
   'groups':               { component: GroupsAliasSection,          meta: { label: 'Groups' } },
-  'devices':              { component: DevicesSection,              meta: { label: 'Devices' } },
   'approvals-forwarding': { component: ApprovalsForwardingSection,  meta: { label: 'Approvals Forwarding' } },
   'cron-config':          { component: CronConfigSection,           meta: { label: 'Cron' } },
   'hooks':                { component: HooksSection,                meta: { label: 'Hooks & Webhooks' } },

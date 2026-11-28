@@ -21,30 +21,34 @@
 // descarga el chunk la primera vez.
 
 import { lazy, Suspense } from 'react';
-import type { Components } from 'react-markdown';
+import type { Components, Options } from 'react-markdown';
 import PlainMarkdownRenderer from './PlainMarkdownRenderer';
 
 export interface MarkdownRendererProps {
   content: string;
   /** Overrides de render por elemento (prop `components` de react-markdown). */
   components?: Components;
+  /** Resolve app-owned link schemes before React Markdown's URL sanitization. */
+  resolveLink?: (href: string) => string | undefined;
+  rehypePlugins?: Options['rehypePlugins'];
   /** Aplica rehype-highlight (clases hljs) a los bloques de código. */
   highlight?: boolean;
 }
 
 const LazyMarkdownImpl = lazy(async () => {
-  const [{ default: ReactMarkdown }, { default: remarkGfm }, { default: rehypeHighlight }] = await Promise.all([
+  const [{ default: ReactMarkdown, defaultUrlTransform }, { default: remarkGfm }, { default: rehypeHighlight }] = await Promise.all([
     import('react-markdown'),
     import('remark-gfm'),
     import('rehype-highlight'),
   ]);
 
-  function MarkdownImpl({ content, components, highlight = true }: MarkdownRendererProps) {
+  function MarkdownImpl({ content, components, resolveLink, rehypePlugins }: MarkdownRendererProps) {
     return (
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={highlight ? [rehypeHighlight] : []}
+        rehypePlugins={[rehypeHighlight, ...(rehypePlugins ?? [])]}
         components={components}
+        urlTransform={resolveLink && ((url, key) => defaultUrlTransform(key === 'href' ? resolveLink(url) ?? url : url))}
       >
         {content}
       </ReactMarkdown>
@@ -54,11 +58,11 @@ const LazyMarkdownImpl = lazy(async () => {
   return { default: MarkdownImpl };
 });
 
-export default function MarkdownRenderer({ content, components, highlight = true }: MarkdownRendererProps) {
-  if (!highlight) return <PlainMarkdownRenderer content={content} components={components} />;
+export default function MarkdownRenderer({ content, components, resolveLink, rehypePlugins, highlight = true }: MarkdownRendererProps) {
+  if (!highlight) return <PlainMarkdownRenderer content={content} components={components} resolveLink={resolveLink} rehypePlugins={rehypePlugins} />;
   return (
     <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{content}</div>}>
-      <LazyMarkdownImpl content={content} components={components} highlight={highlight} />
+      <LazyMarkdownImpl content={content} components={components} resolveLink={resolveLink} rehypePlugins={rehypePlugins} />
     </Suspense>
   );
 }

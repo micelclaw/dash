@@ -1,0 +1,352 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · chat-pane-history.ts and chat-thread-view.tsx.
+ */
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { useChatStore } from '@/stores/chat.store';
+import { useAuthStore } from '@/stores/auth.store';
+import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
+import { useWebSocketStore } from '@/stores/websocket.store';
+import type { ToolCallRecord } from '@/types/chat';
+import { useToolVisibility } from '@/hooks/use-tool-visibility';
+import { shouldRenderPresentedTool } from '@/config/tool-rendering';
+import { mergeLedgerToolRecord, normalizeToolCallRecords } from '@/lib/tool-call-record';
+import { correlateChatUserContent } from './chat-ledger-user-content';
+import type { OpenToolOutput } from './chat-tool-card-row';
+import { FramedMessageGroup } from './chat-message-group-view';
+import type { MessageActionTarget } from './chat-message-actions';
+import { coalesceChatActivity, groupChatHistory, type ThreadGroup } from './chat-thread-grouping';
+import { coalesceAgentRunFrames, splitActiveRunActivity } from './chat-agent-run-grouping';
+import { stripInternalRuntimeContext } from './chat-display-text';
+import { projectNativeHistoryActivity } from './chat-history-activity';
+import { ChatThread } from './chat-thread-view';
+import { ChatPositionRail } from './chat-position-rail';
+import { useChatTranscriptVirtualizer } from './use-chat-transcript-virtualizer';
+import { olderHistoryBoundary } from './chat-history-state';
+import { nativeSource } from './chat-history-message-identity';
+import { ChatPendingInputNotice, projectPendingInputs } from './chat-pending-inputs';
+import type { useChatPaneHistory } from './use-chat-pane-history';
+import type { MessageAttachments } from './chat-message-attachments';
+import type { OpenWorkspaceFileLink } from './chat-workspace-markdown-link';
+import { findNativeChatAgent, useChatAgentRoster } from './use-chat-agent-roster';
+
+export function ChatHistoryPlaceholder({ phase, retry }: Pick<ReturnType<typeof useChatPaneHistory>, 'phase' | 'retry'>) {
+  if (phase === 'denied') return <p className="agent-chat__empty" role="alert">No tienes acceso a esta conversación.</p>;
+  if (phase === 'failed') return <div className="agent-chat__empty" role="alert">No se pudo cargar el historial.{' '}
+    <button type="button" className="btn" onClick={retry}>Volver a intentar</button></div>;
+  return <p className="agent-chat__empty" role="status">{phase === 'pending-connection' ? 'Esperando conexión…' : 'Cargando conversación…'}</p>;
+}
+
+type Props = {
+  history: ReturnType<typeof useChatPaneHistory>;
+  presented: boolean;
+  conversationId?: string;
+  readOnly?: boolean;
+  onReply?: (target: MessageActionTarget) => void;
+  onTailVisibility?: (atTail: boolean) => void;
+  tailJumpRef?: RefObject<((smooth: boolean) => void) | null>;
+  openAttachment?: ComponentProps<typeof MessageAttachments>['open'];
+  openFileLink?: OpenWorkspaceFileLink;
+  openToolOutput?: OpenToolOutput;
+};
+
+function turnDuration(ms: number) {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const values = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  return (['hour', 'minute', 'second'] as const).flatMap((unit, index) => {
+    const value = values[index];
+    return value ? [new Intl.NumberFormat('es', { style: 'unit', unit, unitDisplay: 'long' }).format(value)] : [];
+  }).join(' ');
+}
+
+export function ChatPaneTranscript({ history, presented, conversationId, readOnly, onReply, onTailVisibility, tailJumpRef, openAttachment, openFileLink, openToolOutput }: Props) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const lastSession = useRef<string | undefined>(undefined);
+  const followTail = useRef(true);
+  const manualTailJump = useRef(false);
+  const snapshot = history.snapshot;
+  const principal = useAuthStore(state => state.user && `${state.user.id}:${state.sessionGeneration}`);
+  const revoked = useChatWorkspaceStore(state => conversationId ? state.byConversation[conversationId]?.revoked : undefined);
+  const connected = useWebSocketStore(state => state.status === 'connected');
+  const attachmentScope = presented && connected && history.phase === 'committed' && principal &&
+    !revoked && conversationId && snapshot?.access === 'owner'
+    ? { conversationId, sessionId: snapshot.session_id, principal }
+    : undefined;
+  const reasoning = snapshot?.session_composer?.reasoning;
+  const rows = useChatStore(state => conversationId && state.messages.get(conversationId));
+  const stream = useChatStore(state => conversationId ? state.streams.get(conversationId) : undefined);
+  const { visibility, transcript } = useToolVisibility();
+  const toolsBySource = useMemo(() => {
+    const tools = projectNativeHistoryActivity(snapshot?.history.messages ?? []);
+    if (!snapshot || !Array.isArray(rows)) return tools;
+    const ambiguous = new Set<string>();
+    const ledger = new Map<string, ToolCallRecord[]>();
+    for (const row of rows) {
+      const reference = row.message_metadata?.source_openclaw_event_id;
+      if (row.conversation_id !== conversationId || row.role !== 'assistant' || !row.tool_calls?.length ||
+        typeof reference !== 'string' || !reference.startsWith('openclaw-message:')) continue;
+      const id = reference.slice('openclaw-message:'.length);
+      if (ledger.has(id)) ambiguous.add(id);
+      ledger.set(id, row.tool_calls);
+    }
+    for (const [id, richer] of ledger) {
+      if (ambiguous.has(id)) continue;
+      const combined = new Map((tools.get(id) ?? []).map(record => [record.id, record]));
+      for (const record of richer) combined.set(record.id, record);
+      tools.set(id, [...combined.values()]);
+    }
+    return tools;
+  }, [conversationId, rows, snapshot]);
+  const { agents } = useChatAgentRoster(presented && Boolean(snapshot));
+  const { attachmentsBySource, originalUserText, authorsBySource } = useMemo(() => correlateChatUserContent(
+    conversationId, snapshot, Array.isArray(rows) ? rows : undefined), [conversationId, rows, snapshot]);
+  const sessionAgentId = snapshot?.session_key.split(':')[1];
+  const sessionAgent = findNativeChatAgent(agents, sessionAgentId);
+  const live = snapshot && stream?.nativeSessionId === snapshot.session_id && stream.runId && !stream.statusSubmissionId
+    ? stream : undefined;
+  const activeRunId = live?.gatewayRunId;
+  const { groups, activeActivity } = useMemo(() => {
+    const rows = snapshot?.history.messages ?? [];
+    const boundary = history.hiddenThrough;
+    const first = boundary ? rows.findLastIndex(row => boundary.has(nativeSource(row) ?? '')) + 1 : 0;
+    const grouped = groupChatHistory(first ? rows.slice(first) : rows, new Set([...toolsBySource]
+      .filter(([, tools]) => tools.some(tool => tool.entity_refs?.length || shouldRenderPresentedTool(tool, visibility, transcript.tools)))
+      .map(([id]) => id)), new Set(attachmentsBySource.keys()), originalUserText, transcript.reasoning && reasoning === 'on', transcript.commentary,
+      { people: authorsBySource, agents, sessionAgentId });
+    const { settled, active } = splitActiveRunActivity(grouped, activeRunId);
+    return { groups: coalesceChatActivity(coalesceAgentRunFrames(settled, activeRunId)), activeActivity: active };
+  }, [activeRunId, agents, attachmentsBySource, authorsBySource, history.hiddenThrough, originalUserText,
+    reasoning, sessionAgentId, snapshot, toolsBySource, transcript, visibility]);
+  const tail = groups.at(-1);
+  const reply = tail?.messages.at(-1);
+  const completed = snapshot?.session_completed_run;
+  const duration = !live && tail?.role === 'assistant' && reply?.text && !reply.error && !reply.command &&
+    completed && reply.runId === completed.runId ? turnDuration(completed.runtimeMs) : undefined;
+  const streamKey = live?.runId ? `stream:${live.runId}` : undefined;
+  const entries = useMemo(() => {
+    const custody = projectPendingInputs(snapshot).filter(item => !item.queued);
+    const cancelled = custody.filter(item => item.state === 'cancelled');
+    const rows: Array<{ key: string; group: (typeof groups)[number] } |
+      { key: string; pending: (typeof custody)[number] } | { key: string }> = [];
+    let next = 0;
+    for (const group of groups) {
+      while (group.timestamp !== undefined) {
+        const pending = cancelled[next];
+        if (!pending || pending.accepted_at > group.timestamp) break;
+        next++;
+        rows.push({ key: `custody:${pending.id}`, pending });
+      }
+      rows.push({ key: group.key, group });
+    }
+    for (const pending of [...cancelled.slice(next), ...custody.filter(item => item.state === 'queued')]) {
+      rows.push({ key: `custody:${pending.id}`, pending });
+    }
+    if (streamKey) rows.push({ key: streamKey });
+    return rows;
+  }, [groups, snapshot, streamKey]);
+  const keys = useMemo(() => entries.map(row => row.key), [entries]);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const [focusedRow, setFocusedRow] = useState<string>();
+  const [prependAnchor, setPrependAnchor] = useState<{ key: string; offset: number; sessionId: string; rows: readonly unknown[] }>();
+  const sizer = useRef<HTMLDivElement>(null);
+  const anchorRow = prependAnchor ? groups.find(group => group.messages.some(row => row.key === prependAnchor.key))?.key : undefined;
+  const virtualizer = useChatTranscriptVirtualizer(keys, scroll, presented, scrollMargin, focusedRow, anchorRow);
+  const rowsInView = virtualizer.getVirtualItems();
+  const totalSize = virtualizer.getTotalSize();
+  const mountedRows = rowsInView.map(row => row.key).join('\n');
+  const hasRows = keys.length > 0;
+
+  useImperativeHandle(tailJumpRef, () => (smooth: boolean) => {
+    const viewport = scroll.current;
+    if (!viewport || !presented) return;
+    viewport.focus({ preventScroll: true });
+    manualTailJump.current = true;
+    followTail.current = true;
+    virtualizer.scrollToEnd({ behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+  }, [presented, scroll, virtualizer]);
+
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    if (!presented || !viewport) return;
+    const interrupt = (event: Event) => {
+      if (event instanceof KeyboardEvent && (event.target !== viewport || !['Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', ' '].includes(event.key))) return;
+      if (event.type === 'pointerdown' && event.target !== viewport && !manualTailJump.current) return;
+      virtualizer.cancelScroll();
+      manualTailJump.current = false;
+      followTail.current = false;
+      setPrependAnchor(undefined);
+    };
+    viewport.addEventListener('wheel', interrupt, { passive: true });
+    viewport.addEventListener('touchstart', interrupt, { passive: true });
+    viewport.addEventListener('pointerdown', interrupt, { passive: true });
+    viewport.addEventListener('keydown', interrupt);
+    return () => {
+      viewport.removeEventListener('wheel', interrupt);
+      viewport.removeEventListener('touchstart', interrupt);
+      viewport.removeEventListener('pointerdown', interrupt);
+      viewport.removeEventListener('keydown', interrupt);
+      manualTailJump.current = false;
+    };
+  }, [presented, scroll, virtualizer]);
+
+  useLayoutEffect(() => {
+    const port = scroll.current;
+    const rows = sizer.current;
+    const column = rows?.parentElement;
+    if (!presented || !port || !rows || !column) return;
+    let previousWidth = rows.clientWidth;
+    const syncGeometry = () => {
+      const offset = Math.max(0, Math.round(rows.getBoundingClientRect().top - port.getBoundingClientRect().top + port.scrollTop));
+      setScrollMargin(previous => previous === offset ? previous : offset);
+      if (rows.clientWidth > 0 && rows.clientWidth !== previousWidth) {
+        previousWidth = rows.clientWidth;
+        virtualizer.measure();
+      }
+    };
+    const observer = new ResizeObserver(syncGeometry);
+    observer.observe(port);
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, [presented, scroll, snapshot?.session_id, hasRows, virtualizer]);
+
+  const olderAvailable = !history.hiddenThrough && Boolean(olderHistoryBoundary(snapshot));
+  const readEarlier = () => {
+    const element = scroll.current;
+    if (element && snapshot) {
+      const firstVisible = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-message-key]')).find(row =>
+        row.getBoundingClientRect().bottom > element.getBoundingClientRect().top);
+      const key = firstVisible?.dataset.chatMessageKey;
+      if (key && firstVisible) {
+        setPrependAnchor({ key, offset: firstVisible.getBoundingClientRect().top, sessionId: snapshot.session_id, rows: snapshot.history.messages });
+      }
+    }
+    void history.loadOlder();
+  };
+
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element || !presented || !snapshot) return;
+    if (lastSession.current !== snapshot.session_id) {
+      lastSession.current = snapshot.session_id;
+      manualTailJump.current = false;
+      followTail.current = true;
+    }
+    if (history.older === 'loading') return;
+    const pinned = prependAnchor?.sessionId === snapshot.session_id ? prependAnchor : undefined;
+    if (pinned) {
+      if (snapshot.history.messages === pinned.rows && history.older !== 'failed') return;
+      const restore = () => {
+        // Older activity can merge two consecutive disclosures. The message then
+        // remains in the group projection while only its first bubble is mounted.
+        const row = element.querySelector<HTMLElement>(`[data-chat-message-key="${CSS.escape(pinned.key)}"]`) ??
+          (anchorRow ? element.querySelector<HTMLElement>(`[data-virtual-row-key="${CSS.escape(anchorRow)}"]`) : null);
+        if (!row) return;
+        const delta = row.getBoundingClientRect().top - pinned.offset;
+        if (Math.abs(delta) > 1) virtualizer.scrollToOffset(Math.max(0, element.scrollTop + delta));
+      };
+      restore();
+      // Commit the newly measured block and the collapsed history header before releasing the message.
+      const frame = requestAnimationFrame(() => {
+        restore();
+        setPrependAnchor(current => current === pinned ? undefined : current);
+      });
+      return () => cancelAnimationFrame(frame);
+    } else if (followTail.current && !manualTailJump.current) virtualizer.scrollToEnd();
+  }, [anchorRow, keys, history.older, snapshot, prependAnchor, presented, totalSize, scroll, virtualizer]);
+  useLayoutEffect(() => {
+    const port = scroll.current;
+    if (!presented || !port) return;
+    const observer = new ResizeObserver(() => {
+      if (followTail.current && !manualTailJump.current && !prependAnchor) virtualizer.scrollToEnd();
+    });
+    observer.observe(port);
+    return () => observer.disconnect();
+  }, [presented, prependAnchor, scroll, snapshot?.session_id, virtualizer]);
+
+  const recover = <button type="button" className="btn" onClick={history.retry}>Volver a intentar</button>;
+  const loading = !snapshot && <ChatHistoryPlaceholder phase={history.phase} retry={history.retry} />;
+  const boundary = <div className="chat-history-boundary">
+    {history.hiddenThrough && <button type="button" className="btn" onClick={history.showPreviousMessages}>Volver a mostrar el historial</button>}
+    {history.phase === 'failed' && snapshot && <p role="status">No se pudo actualizar la conversación. {recover}</p>}
+    {olderAvailable && <button type="button" className="btn" onClick={readEarlier} disabled={history.older === 'loading' || history.phase !== 'committed'}>
+      {history.older === 'loading' ? 'Cargando mensajes anteriores…' : history.older === 'failed'
+        ? 'Volver a intentar mensajes anteriores' : 'Cargar mensajes anteriores'}
+    </button>}
+  </div>;
+  const pendingBlocked = history.phase !== 'committed' || history.older === 'loading' || Boolean(history.pending && history.pending !== 'failed');
+  const custodyControls = (snapshot?.pending_inputs?.next_before !== undefined || history.pending === 'unconfirmed') &&
+    <div className="chat-history-boundary">
+      {history.pending === 'unconfirmed' ? <p role="status">No se confirmó si se ocultó el mensaje.{' '}
+        <button type="button" className="btn" onClick={history.retry}>Comprobar estado</button></p>
+        : <button type="button" className="btn" disabled={pendingBlocked} onClick={() => void history.loadPending()}>
+          {history.pending === 'loading' ? 'Cargando entradas anteriores…' : history.pending === 'failed'
+            ? 'Volver a intentar entradas anteriores' : 'Cargar entradas retenidas anteriores'}</button>}
+    </div>;
+
+  const activeTools = new Map<string, ToolCallRecord>();
+  for (const message of activeActivity) {
+    if (!message.activitySourceId) continue;
+    for (const tool of toolsBySource.get(message.activitySourceId) ?? []) activeTools.set(tool.id, tool);
+  }
+  for (const tool of normalizeToolCallRecords(live?.tools ?? [])) {
+    const previous = activeTools.get(tool.id);
+    activeTools.set(tool.id, previous ? mergeLedgerToolRecord(previous, tool) : tool);
+  }
+  const liveTools = streamKey && activeTools.size > 0 ? new Map([[streamKey, [...activeTools.values()]]]) : undefined;
+  const streamingGroup: ThreadGroup | undefined = live && streamKey ? {
+    key: streamKey, role: 'assistant', runId: live.runId, senderLabel: sessionAgent?.display_name,
+    speaker: sessionAgent ? { kind: 'agent', agent: sessionAgent } : undefined, timestamp: undefined,
+    messages: [{ key: streamKey, text: stripInternalRuntimeContext(live.tokens, { streaming: true }), sourceMessageId: undefined, timestamp: undefined,
+      error: undefined, thinking: transcript.reasoning && (reasoning === 'on' || reasoning === 'stream') && live.thinking
+        ? stripInternalRuntimeContext(live.thinking, { streaming: true }) : undefined, activitySourceId: streamKey }],
+  } : undefined;
+  const streaming = streamingGroup && <FramedMessageGroup streaming key={streamKey}
+    openToolOutput={presented ? openToolOutput : undefined} toolsBySource={liveTools} visibility={visibility} showTools={transcript.tools} group={streamingGroup} />;
+  return <ChatThread scrollRef={scroll} empty={!hasRows && !custodyControls}
+    positionRail={<ChatPositionRail groups={groups} streaming={streamingGroup} viewport={scroll} presented={presented} mountedRows={mountedRows}
+      revealMessage={key => {
+        const index = entries.findIndex(row => row.key === key || 'group' in row && row.group.messages.some(message => message.key === key));
+        if (index < 0) return;
+        manualTailJump.current = false;
+        followTail.current = false;
+        virtualizer.scrollToIndex(index, { align: 'start' });
+      }} />}
+    announcement={live ? live.cancellationPending ? 'Cancelación solicitada' : 'Respuesta en curso' : undefined}
+    announce={presented}
+    loading={loading || undefined} historyBoundary={boundary}
+    welcome={history.hiddenThrough ? undefined : <p className="agent-chat__empty">Todavía no hay mensajes en esta conversación.</p>}
+    interactions={{
+      onFocus: event => setFocusedRow(event.target.closest<HTMLElement>('[data-virtual-row-key]')?.dataset.virtualRowKey),
+      onBlur: event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFocusedRow(undefined);
+      },
+    }}
+    onScroll={event => {
+      const element = event.currentTarget;
+      const atTail = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
+      if (manualTailJump.current && !atTail) return;
+      if (atTail) manualTailJump.current = false;
+      followTail.current = atTail;
+      if (presented) onTailVisibility?.(atTail);
+    }}
+    entries={<><div className="chat-virtual-sizer" ref={sizer} style={{ height: totalSize }} data-transcript-rows={keys.length}>
+      {rowsInView.map(row => {
+        const entry = entries[row.index];
+        const group = entry && 'group' in entry ? entry.group : undefined;
+        const pendingItem = entry && 'pending' in entry ? entry.pending : undefined;
+        return <div className="chat-virtual-row" key={row.key} data-index={row.index} data-virtual-row-key={row.key} ref={virtualizer.measureElement}
+          style={{ top: row.start - scrollMargin }}>
+          {group ? <FramedMessageGroup group={group}
+            duration={tail === group ? duration : undefined} toolsBySource={toolsBySource} visibility={visibility} showTools={transcript.tools}
+            attachmentsBySource={attachmentsBySource} attachmentScope={attachmentScope} openAttachment={openAttachment}
+            openFileLink={attachmentScope ? openFileLink : undefined}
+            openToolOutput={presented ? openToolOutput : undefined}
+            onReply={presented ? onReply : undefined}
+            recoveryScope={presented && snapshot && conversationId ? { conversationId, sessionKey: snapshot.session_key, sessionId: snapshot.session_id } : undefined}
+            readAloudContext={presented ? snapshot?.session_id : undefined} /> : pendingItem
+            ? <ChatPendingInputNotice item={pendingItem} disabled={pendingBlocked} dismiss={presented && !readOnly &&
+              !snapshot?.session_archived && snapshot?.access === 'owner' && pendingItem.state === 'cancelled' && !pendingItem.queued
+              ? () => void history.dismissPending(pendingItem.id) : undefined} /> : streaming}
+        </div>;
+      })}
+    </div>{custodyControls}</>} />;
+}

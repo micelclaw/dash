@@ -96,7 +96,7 @@ const router = createBrowserRouter([
         errorElement: <RouteErrorBoundary />,
         children: [
           { path: '/', element: <InitialHome /> },
-          { path: '/chat', lazy: () => import('@/modules/chat/ChatPage') },
+          { path: '/chat', lazy: () => import('@/modules/chat/openclaw/chat-page-dash') },
           { path: '/search', lazy: () => import('@/modules/search/SearchPage') },
           { path: '/notes', lazy: () => import('@/modules/notes/NotesPage') },
           { path: '/calendar', lazy: () => import('@/modules/calendar/CalendarPage') },
@@ -132,8 +132,8 @@ const router = createBrowserRouter([
           { path: '/office/pdf/tools', lazy: () => import('@/modules/office/PdfToolsFrame') },
           { path: '/office/databases', lazy: () => import('@/modules/office/DatabasesFrame') },
           { path: '/finance', lazy: () => import('@/modules/finance/FinanceLauncher') },
-          { path: '/finance/firefly', lazy: () => import('@/modules/finance/FireflyPage') },
-          { path: '/finance/solidinvoice', lazy: () => import('@/modules/finance/SolidInvoicePage') },
+          { path: '/finance/firefly/*', element: <Navigate to="/finance?tab=personal" replace /> },
+          { path: '/finance/solidinvoice/*', element: <Navigate to="/finance?tab=facturacion" replace /> },
           { path: '/video', lazy: () => import('@/modules/video/VideoPage') },
           { path: '/music', lazy: () => import('@/modules/music/MusicPage') },
           { path: '/books', lazy: () => import('@/modules/books/BooksPage') },
@@ -175,6 +175,7 @@ const router = createBrowserRouter([
           // Ola 7 (oc7-7): Raw JSON editor — admin-only, registered BEFORE
           // /settings/:section so the literal "raw" wins over the param.
           { path: '/settings/raw', lazy: () => import('@/modules/settings/RawConfigPage').then((m) => ({ Component: m.default })) },
+          { path: '/settings/devices', element: <Navigate to="/gateway?tab=devices" replace /> },
           { path: '/settings/:section', lazy: () => import('@/modules/settings/SettingsPage') },
           { path: '/micelhub', lazy: () => import('@/modules/micelhub/MicelHubPage') },
           { path: '/gateway', lazy: () => import('@/modules/gateway/GatewayPage') },

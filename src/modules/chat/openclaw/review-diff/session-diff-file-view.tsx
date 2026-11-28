@@ -1,0 +1,283 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · session-diff-file-view.tsx, session-diff-render.tsx and chat-diff-render.solid.tsx.
+ */
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, CodeXml, Copy, Eye, FileText, Folder, ListTree, MoreHorizontal } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { toast } from 'sonner';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { reviewFileStatus, type SessionDiffFile } from '../chat-review-tree';
+import type { ReviewFileAction } from '../chat-files-panel';
+import type { DiffHighlightToken } from './chat-diff-highlight.runtime';
+import { projectDiffCodeFolds, type DiffCodeFold } from './session-diff-folds';
+import { expandSessionDiffGap, splitSessionDiffFileText, type SessionDiffGapDirection } from './session-diff-gaps';
+import { parseSessionDiffPatch } from './session-diff';
+import { diffLineChangeRanges, pairSessionDiffLines, type DiffChangeRange, type SessionSplitDiffRow } from './session-diff-split';
+import type { DiffLine } from './tool-call-diff';
+import './session-diff-file-view.css';
+
+const gapLabel = (count: number) => count === 1 ? '1 línea sin cambios' : `${count} líneas sin cambios`;
+const maxVisibleLines = 1200;
+type Syntax = Awaited<ReturnType<typeof import('./chat-diff-highlight.runtime').analyzeDiffSyntax>>;
+type GapExpansion = { base: string; lines: DiffLine[]; inserted: Map<DiffLine, ReadonlySet<DiffLine>> };
+
+function styleLine(line: DiffLine, tokens: DiffHighlightToken[] | undefined, ranges: DiffChangeRange[] | undefined) {
+  if (!ranges?.length) return tokens?.map((token, index) => <span key={index} className={token.classes}>{token.text}</span>) ?? line.text;
+  const parts: DiffHighlightToken[] = [];
+  let offset = 0;
+  let rangeIndex = 0;
+  for (const token of tokens ?? [{ text: line.text, classes: '' }]) {
+    const end = offset + token.text.length;
+    let start = offset;
+    while (start < end) {
+      const range = ranges[rangeIndex];
+      if (range && range.to <= start) { rangeIndex++; continue; }
+      const changed = range && range.from <= start;
+      const next = Math.min(end, range ? (changed ? range.to : range.from) : end);
+      parts.push({ text: token.text.slice(start - offset, next - offset),
+        classes: changed ? `${token.classes} chat-review-diff__word--${line.kind}` : token.classes });
+      start = next;
+    }
+    offset = end;
+  }
+  return parts.map((part, index) => <span key={index} className={part.classes}>{part.text}</span>);
+}
+
+function foldVisibility(lines: readonly DiffLine[], rows: readonly SessionSplitDiffRow[], folds: readonly DiffCodeFold[], closed: ReadonlySet<DiffLine>) {
+  const indices = new Map(lines.map((line, index) => [line, index]));
+  const starts = new Map<DiffLine, DiffCodeFold>();
+  const hidden = new Set<DiffLine>();
+  const placeholders = new Map<DiffLine, DiffCodeFold>();
+  const rowPlaceholders = new Map<SessionSplitDiffRow, DiffCodeFold>();
+  const visibleRows: SessionSplitDiffRow[] = [];
+  let end = -1;
+  let cursor = 0;
+  rows.forEach((row, index) => {
+    const sources = row.kind === 'span' ? [row.line] : [row.left, row.right].filter((line): line is DiffLine => Boolean(line));
+    while (cursor < folds.length && folds[cursor]!.from < index) cursor++;
+    const fold = folds[cursor]?.from === index ? folds[cursor] : undefined;
+    if (index <= end) { sources.forEach(line => hidden.add(line)); return; }
+    visibleRows.push(row);
+    if (!fold) return;
+    sources.forEach(line => starts.set(line, fold));
+    if (closed.has(fold.key)) {
+      end = fold.to;
+      const last = sources.reduce((a, b) => indices.get(a)! > indices.get(b)! ? a : b);
+      placeholders.set(last, fold);
+      rowPlaceholders.set(row, fold);
+    }
+  });
+  return { lines: lines.filter(line => !hidden.has(line)), rows: visibleRows, starts, placeholders, rowPlaceholders };
+}
+
+type Props = {
+  file: SessionDiffFile;
+  expanded: boolean;
+  onToggle: () => void;
+  split: boolean;
+  words: boolean;
+  wrap: boolean;
+  narrow: boolean;
+  readContext?: (signal: AbortSignal) => Promise<string | undefined>;
+  openFile?: (action: ReviewFileAction) => void;
+};
+
+export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split, words, wrap, narrow, readContext, openFile }: Props) {
+  const patch = file.patch ?? '';
+  const parsed = useMemo(() => parseSessionDiffPatch(patch, gapLabel), [patch]);
+  const [gaps, setGaps] = useState<GapExpansion>();
+  const expanded = gaps?.base === patch ? gaps : undefined;
+  const lines = expanded?.lines ?? parsed.lines;
+  const [closed, setClosed] = useState<ReadonlySet<DiffLine>>(() => new Set());
+  const [syntax, setSyntax] = useState<{ lines: DiffLine[]; value: Syntax }>();
+  const [contextRead, setContextRead] = useState<{ patch: string; gap: DiffLine; phase: 'loading' | 'failed' }>();
+  const gapState = contextRead?.patch === patch ? contextRead : undefined;
+  const inFlight = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    if (!disclosed || !lines.length) return;
+    let current = true;
+    void import('./chat-diff-highlight.runtime').then(module => module.analyzeDiffSyntax(lines, file.path, file.oldPath)).then(value => {
+      if (current) setSyntax({ lines, value });
+    }, () => { /* A plain diff remains readable. */ });
+    return () => { current = false; };
+  }, [disclosed, file.oldPath, file.path, lines]);
+  useEffect(() => () => {
+    inFlight.current?.abort();
+    inFlight.current = undefined;
+  }, [disclosed, file.path, patch]);
+  const analysis = syntax?.lines === lines ? syntax.value : undefined;
+  const paired = useMemo(() => pairSessionDiffLines(lines), [lines]);
+  const changes = useMemo(() => words ? diffLineChangeRanges(paired) : undefined, [paired, words]);
+  const folds = useMemo(() => projectDiffCodeFolds(paired, analysis?.folds ?? []), [analysis, paired]);
+  const visible = useMemo(() => foldVisibility(lines, paired, folds, closed), [closed, folds, lines, paired]);
+  const toggleFold = (key: DiffLine) => setClosed(previous => {
+    const next = new Set(previous);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  async function revealGap(line: DiffLine, direction: SessionDiffGapDirection) {
+    if (!line.gap || !readContext || inFlight.current || (direction === 'all' ? line.gap.count : Math.min(line.gap.count, 25)) > maxVisibleLines - lines.length) return;
+    const request = new AbortController();
+    inFlight.current = request;
+    setContextRead({ patch, gap: line, phase: 'loading' });
+    try {
+      const text = await readContext(request.signal);
+      if (request.signal.aborted) return;
+      const next = text === undefined ? null : expandSessionDiffGap(lines, line.gap, splitSessionDiffFileText(text), direction, gapLabel);
+      if (!next) { setContextRead({ patch, gap: line, phase: 'failed' }); return; }
+      const inserted = new Map(expanded?.inserted);
+      if (direction === 'all') {
+        const previous = new Set(lines);
+        inserted.set(line, new Set(next.filter(entry => !previous.has(entry))));
+        next.splice(lines.indexOf(line), 0, line);
+      }
+      setGaps({ base: patch, lines: next, inserted });
+      setContextRead(undefined);
+    } catch {
+      if (!request.signal.aborted) setContextRead({ patch, gap: line, phase: 'failed' });
+    } finally {
+      if (inFlight.current === request) inFlight.current = undefined;
+    }
+  }
+  function gap(line: DiffLine) {
+    const inserted = expanded?.inserted.get(line);
+    const collapse = () => {
+      if (!inserted || inFlight.current) return;
+      const byGap = new Map(expanded?.inserted);
+      byGap.delete(line);
+      setGaps({ base: patch, lines: lines.filter(entry => !inserted.has(entry)), inserted: byGap });
+    };
+    if (!line.gap || !readContext || parsed.truncated || file.truncated ||
+        !inserted && line.gap.count > maxVisibleLines - lines.length && lines.length > maxVisibleLines - 26) return line.text;
+    return <span className="chat-review-diff__gap">
+      {inserted || line.gap.count <= maxVisibleLines - lines.length ? <button type="button" aria-expanded={Boolean(inserted)}
+        aria-disabled={gapState?.phase === 'loading'} onClick={inserted ? collapse : () => void revealGap(line, 'all')}>
+        {inserted ? 'Ocultar' : 'Mostrar'} {line.text}</button> : <>
+        <button type="button" disabled={gapState?.phase === 'loading'} onClick={() => void revealGap(line, 'down')}>Mostrar 20 líneas siguientes</button>
+        <span>{line.text}</span>
+        <button type="button" disabled={gapState?.phase === 'loading'} onClick={() => void revealGap(line, 'up')}>Mostrar 20 líneas anteriores</button>
+      </>}
+      {gapState?.gap === line && <span role={gapState.phase === 'failed' ? 'alert' : 'status'}>
+        {gapState.phase === 'failed' ? 'No se pudo comprobar el contexto de esta diferencia.' : 'Leyendo contexto…'}</span>}
+    </span>;
+  }
+  const placeholder = (fold: DiffCodeFold) => <button type="button" className="chat-review-diff__placeholder" onClick={() => toggleFold(fold.key)}>
+    <ChevronRight size={12} aria-hidden="true" />{fold.count} líneas plegadas · +{fold.added} −{fold.removed}
+  </button>;
+  const cell = (line?: DiffLine) => {
+    if (line?.kind === 'skip') return <div className="chat-review-diff__skip">{gap(line)}</div>;
+    const fold = line && visible.starts.get(line);
+    const expandedCode = fold && !closed.has(fold.key);
+    return <div className="chat-review-diff__line" data-kind={line?.kind}>
+      <span className="chat-review-diff__gutter">
+        {fold && <button type="button" aria-expanded={expandedCode} onClick={() => toggleFold(fold.key)}
+          aria-label={`${expandedCode ? 'Plegar' : 'Desplegar'} código en la línea ${line?.lineNo ?? ''}`}>
+          {expandedCode ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+        </button>}{line?.lineNo}
+      </span>
+      <span aria-hidden="true">{line?.kind === 'add' ? '+' : line?.kind === 'del' ? '−' : ''}</span>
+      <span className="chat-review-diff__text">{line && styleLine(line, analysis?.highlighted.get(line), changes?.get(line))}</span>
+    </div>;
+  };
+  const usable = Boolean(patch && parsed.lines.length && !file.binary);
+  const status = reviewFileStatus[file.status];
+  const copy = () => void navigator.clipboard.writeText(file.path).then(
+    () => toast.success('Ruta copiada.'), () => toast.error('No se pudo copiar la ruta.'));
+  const copyPath = <DropdownMenuItem onSelect={copy}>
+    <Copy size={14} aria-hidden="true" />Copiar ruta
+  </DropdownMenuItem>;
+  const copyPathRow = <div role="presentation" className="chat-review-diff__path">
+    <span>Copiar ruta</span>
+    <code title={file.path}>{file.path}</code>
+    <DropdownMenuItem asChild onSelect={copy}>
+      <button type="button" aria-label="Copiar ruta"><Copy size={14} aria-hidden="true" /></button>
+    </DropdownMenuItem>
+  </div>;
+  const open = <DropdownMenuItem disabled={!openFile} onSelect={() => openFile?.('open')}>
+    <Eye size={14} aria-hidden="true" />Abrir archivo
+  </DropdownMenuItem>;
+  const reveal = openFile && <DropdownMenuItem onSelect={() => openFile('reveal')}>
+    <Folder size={14} aria-hidden="true" />Mostrar en el árbol de archivos
+  </DropdownMenuItem>;
+  const toggleFile = () => {
+    if (disclosed) {
+      inFlight.current?.abort();
+      inFlight.current = undefined;
+      setContextRead(undefined);
+    }
+    onToggle();
+  };
+  return <section aria-label="Diferencia del archivo" className="chat-review-diff">
+    <header className="chat-review-diff__header">
+      <button type="button" aria-label={file.path} title={file.path} aria-expanded={disclosed} onClick={toggleFile}>
+        {disclosed ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+        <FileText size={14} aria-hidden="true" />
+        <span className="chat-review-diff__name">
+          {file.oldPath && file.oldPath !== file.path && <span className="chat-review-diff__old-name" title={file.oldPath}>
+            {file.oldPath.split('/').at(-1)} →{' '}
+          </span>}
+          {file.path.split('/').at(-1)}
+          {narrow && status && <small>{status}</small>}
+        </span>
+      </button>
+      <span className="chat-review-diff__header-actions">
+        {!narrow && status && <small className="chat-review-diff__status">{status}</small>}
+        <span className="chat-review__counts"><b>+{file.additions}</b> <em>−{file.deletions}</em></span>
+        {openFile && !narrow && <button type="button" aria-label="Abrir el archivo en Archivos" onClick={() => openFile('open')}><FileText size={14} aria-hidden="true" /></button>}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><button type="button" aria-label={`Acciones de ${file.path}`}>
+            <MoreHorizontal size={15} aria-hidden="true" />
+          </button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="chat-review-diff__menu" data-narrow={narrow || undefined}>
+            {!narrow && <>
+              {copyPath}
+              {open}
+              <DropdownMenuItem onSelect={toggleFile}>
+                {disclosed ? <ChevronsDownUp size={14} aria-hidden="true" /> : <ChevronsUpDown size={14} aria-hidden="true" />}
+                {disclosed ? 'Contraer archivo' : 'Expandir archivo'}
+              </DropdownMenuItem>
+              {openFile && !file.binary && <>
+                <DropdownMenuSeparator />
+                {/\.(?:md|markdown)$/iu.test(file.path) && <DropdownMenuItem onSelect={() => openFile('reading')}>
+                  <Eye size={14} aria-hidden="true" />Abrir Markdown con formato
+                </DropdownMenuItem>}
+                <DropdownMenuItem onSelect={() => openFile('highlighted')}>
+                  <CodeXml size={14} aria-hidden="true" />Abrir código fuente con resaltado
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openFile('plain')}>
+                  <FileText size={14} aria-hidden="true" />Abrir código fuente sin formato
+                </DropdownMenuItem>
+              </>}
+              {reveal && <><DropdownMenuSeparator />{reveal}</>}
+              <DropdownMenuSeparator />
+            </>}
+            <DropdownMenuItem onSelect={() => setClosed(new Set(folds.map(fold => fold.key)))}>
+              <ChevronsDownUp size={14} aria-hidden="true" />Contraer código
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setClosed(new Set(folds.filter(fold => fold.function).map(fold => fold.key)))}>
+              <ListTree size={14} aria-hidden="true" />Contraer funciones y clases
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setClosed(new Set())}>
+              <ChevronsUpDown size={14} aria-hidden="true" />Expandir código
+            </DropdownMenuItem>
+            {narrow && <><DropdownMenuSeparator />{copyPathRow}{open}{reveal}</>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
+    </header>
+    {disclosed && <>
+      {usable ? (
+        <div className="chat-review-diff__body" role="figure" aria-label="Cambios del archivo" data-split={split || undefined}
+          data-wrap={wrap || undefined}
+          style={{ '--review-code-width': `${(lines.reduce((width, line) => Math.max(width, line.text.length), 0) + 7) * (split ? 2 : 1)}ch` } as CSSProperties}>
+          {split ? visible.rows.map((row, index) => <Fragment key={index}>
+            {row.kind === 'span' ? cell(row.line) : <div className="chat-review-diff__pair">{cell(row.left)}{cell(row.right)}</div>}
+            {visible.rowPlaceholders.has(row) && placeholder(visible.rowPlaceholders.get(row)!)}
+          </Fragment>) : visible.lines.map((line, index) => <Fragment key={index}>
+            {cell(line)}{visible.placeholders.has(line) && placeholder(visible.placeholders.get(line)!)}
+          </Fragment>)}
+        </div>
+      ) : patch && !file.binary ? <pre>{patch}</pre> : <p>{file.binary ? 'Archivo binario' : 'Comparación sin vista previa'}</p>}
+      {(file.truncated || parsed.truncated) && <p>Sólo se muestra una parte de la diferencia.</p>}
+    </>}
+  </section>;
+}

@@ -1,0 +1,92 @@
+/* OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt) · e31bbf0 */
+.chat-camera {
+  box-sizing: border-box;
+  width: min(640px, calc(100vw - 24px));
+  max-width: 640px;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  gap: 0;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.chat-camera > button { display: none; }
+.chat-camera > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px;
+}
+.chat-camera > header p { margin-top: 6px; }
+
+.chat-camera__preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  max-height: 55dvh;
+  margin: 0 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.chat-camera__preview :is(video, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.chat-camera__notice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  background: var(--card);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.chat-camera__notice svg { width: 32px; height: 32px; }
+.chat-camera__notice p { max-width: 38ch; }
+
+.chat-camera__selector {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 20px 0;
+  font-size: 13px;
+}
+
+.chat-camera__selector select {
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.chat-camera__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 20px;
+}
+
+@media (max-width: 560px) {
+  .chat-camera > header, .chat-camera__actions { padding-inline: 16px; }
+  .chat-camera__preview, .chat-camera__selector { margin-inline: 16px; }
+}

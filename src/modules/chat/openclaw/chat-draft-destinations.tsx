@@ -1,0 +1,60 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · target-controls-view.tsx, where-chip and project-chip.
+ */
+import { useEffect, useState } from 'react';
+import { Check, ChevronsUpDown, Folder, House } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { readNewChatDestinations, type DraftDestination, type DraftDestinationView } from '@/services/openclaw-react-chat.service';
+
+const controls = {
+  machines: { name: 'Máquina', initial: 'Máquina predeterminada', icon: House },
+  projects: { name: 'Proyecto o carpeta', initial: 'Espacio del agente', icon: Folder },
+};
+
+export function ChatDraftDestinations({ agent, disabled }: { agent: string; disabled: boolean }) {
+  return <div className="chat-new-session__destinations" role="group" aria-label="Destino de ejecución">
+    <DraftDestinationChip agent={agent} disabled={disabled} view="machines" />
+    <DraftDestinationChip agent={agent} disabled={disabled} view="projects" />
+  </div>;
+}
+
+function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabled: boolean; view: DraftDestinationView }) {
+  const [open, setOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [state, setState] = useState<{ options?: DraftDestination[]; failed?: true }>({});
+  useEffect(() => {
+    if (!open || disabled) return;
+    const request = new AbortController();
+    void readNewChatDestinations(agent, view, request.signal).then(options => {
+      if (!request.signal.aborted) setState({ options });
+    }).catch(() => {
+      if (!request.signal.aborted) setState({ failed: true });
+    });
+    return () => request.abort();
+  }, [agent, disabled, open, revision, view]);
+  const { name, initial, icon: Icon } = controls[view];
+  const current = state.options?.find(row => row.kind === (view === 'machines' ? 'gateway' : 'workspace'))?.label ?? initial;
+  const other = state.options?.filter(row => row.kind !== 'gateway' && row.kind !== 'workspace') ?? [];
+  return <Popover open={open && !disabled} onOpenChange={value => {
+    setOpen(value);
+    if (value) setState({});
+  }}>
+    <PopoverTrigger asChild><button type="button" className="btn btn--ghost chat-new-session__destination"
+      aria-label={name} title={current} disabled={disabled}>
+      <Icon size={15} aria-hidden="true" /><span>{current}</span><ChevronsUpDown size={11} aria-hidden="true" />
+    </button></PopoverTrigger>
+    <PopoverContent aria-label={name} align="start" side="bottom" collisionPadding={12}
+      className="chat-session-picker chat-new-session__destination-popover">
+      <div className="chat-new-session__destination-current"><Check size={14} aria-hidden="true" />{current}</div>
+      {!state.options && !state.failed && <p role="status">Consultando destinos…</p>}
+      {state.failed && <p role="alert">No se pudieron consultar los destinos.
+        <button type="button" className="btn btn--ghost" onClick={() => { setState({}); setRevision(value => value + 1); }}>Reintentar</button>
+      </p>}
+      {state.options && (other.length ? <>
+        <p>Estos destinos están pendientes de habilitar para Nuevo chat.</p>
+        <ul>{other.map(row => <li key={`${row.kind}:${row.id}`}><span>{row.label}</span>
+          {row.available === false && <small>No disponible</small>}</li>)}</ul>
+      </> : <p>{view === 'machines' ? 'El catálogo no ofrece otras máquinas.' : 'El catálogo no ofrece otros proyectos.'}</p>)}
+    </PopoverContent>
+  </Popover>;
+}

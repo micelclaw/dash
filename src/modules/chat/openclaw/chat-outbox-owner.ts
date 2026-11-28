@@ -1,0 +1,258 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · chat-outbox-owner.ts and chat-send-delivery.ts.
+ */
+import { api } from '@/services/api';
+import { confirmChatDraft, restoreRejectedChatDraft, type ChatDraftSubmission } from '@/lib/chat-composer-draft';
+import { useAuthStore } from '@/stores/auth.store';
+import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
+import { useWebSocketStore } from '@/stores/websocket.store';
+import { useProfileStore } from '@/stores/profile.store';
+import { useChatStore } from '@/stores/chat.store';
+import { captureOrdinaryChatSend, type ChatQueueItem, type ChatSendScope } from './chat-send-contract';
+import { createChatOutboxAdmissions, projectChatReceipt, runtimeChangedNotice } from './chat-outbox-admissions';
+import { createChatTurnQueue } from './chat-outbox-queue';
+import type { ChatWorkContext } from './chat-work-context';
+import type { ChatAttachment } from '@/types/chat';
+
+const scopes = new Map<string, ChatSendScope>();
+const pendingPrefix = 'micelclaw.chat.pending:';
+const pendingKey = (scope: ChatSendScope) => `${pendingPrefix}${JSON.stringify([
+  scope.principal, scope.conversationId, scope.sessionKey, scope.sessionId,
+])}`;
+
+function readPending(scope: ChatSendScope): { id: string; status: boolean } | undefined {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(pendingKey(scope)) ?? 'null');
+    if (saved && typeof saved === 'object' && 'id' in saved && typeof saved.id === 'string' &&
+        /^[0-9a-f-]{36}$/iu.test(saved.id) && 'status' in saved && typeof saved.status === 'boolean') {
+      return { id: saved.id, status: saved.status };
+    }
+  } catch { /* Session storage can be unavailable. */ }
+}
+
+function forgetPending(item: ChatQueueItem) {
+  try {
+    if (readPending(item.scope)?.id === item.id) sessionStorage.removeItem(pendingKey(item.scope));
+  } catch { /* In-memory delivery still settles. */ }
+}
+
+export const nativeChatQueue = createChatTurnQueue(typeof window === 'undefined' ? undefined : {
+  getItem: key => sessionStorage.getItem(key),
+  setItem: (key, value) => sessionStorage.setItem(key, value),
+  removeItem: key => sessionStorage.removeItem(key),
+});
+export const nativeChatOutbox = createChatOutboxAdmissions({
+  deadlineMs: 10000,
+  onSettled: forgetPending,
+  onAdmitted(item) {
+    const actor = useAuthStore.getState().user;
+    if (actor && item.scope.principal === currentPrincipal()) {
+      confirmChatDraft(actor.id, item.scope.conversationId, item.id, item.scope.sessionId);
+      if (item.action === 'queue') nativeChatQueue.remove(item.scope, item.id, true);
+    }
+  },
+  onRejected(item) {
+    const actor = useAuthStore.getState().user;
+    if (!actor || !authorizedScope(item.scope)) return;
+    restoreRejectedChatDraft(actor.id, item.scope.conversationId, item.id);
+    nativeChatQueue.hold(item.scope, item.id, crypto.randomUUID());
+    scopes.delete(item.id);
+  },
+  send: item => useWebSocketStore.getState().send('chat.send', {
+    conversation_id: item.scope.conversationId,
+    expected_native_session_id: item.scope.sessionId,
+    ...(item.scope.initialAgent && { agent: item.scope.initialAgent }),
+    client_temp_id: item.id,
+    message: item.text,
+    ...(item.goalIssuedAt !== undefined && { goal_start: { session_id: item.scope.sessionId, issued_at_ms: item.goalIssuedAt } }),
+    erp_profile_id: item.erpProfileId,
+    ...(item.attachments && { attachments: item.attachments }),
+    ...(item.workContext && { context: {
+      module: item.workContext.page,
+      active_item: item.workContext.file || item.workContext.title ? {
+        id: item.workContext.file, title: item.workContext.title,
+      } : null,
+      ...(item.workContext.detail || item.workContext.selection ? {
+        editor_context: { ...item.workContext.detail, selection: item.workContext.selection },
+      } : {}),
+    } }),
+  }).accepted,
+  async readReceipt(item, signal) {
+    const result = await api.get<{
+      data?: Array<{ role?: string; metadata?: { native_command?: string; native_context_free_submission_id?: string } }>;
+      meta?: { submission?: { id: string; admission?: unknown; terminal?: unknown; rejection?: unknown } };
+    }>(
+      `/conversations/threads/${encodeURIComponent(item.scope.conversationId)}`,
+      { limit: 12, submission: item.id }, { signal, timeout: 8000 },
+    );
+    const statusCompleted = item.text.trim() === '/status' && result.data?.some(row =>
+      row.role === 'assistant' && row.metadata?.native_command === 'status' &&
+      row.metadata.native_context_free_submission_id === item.id) === true;
+    return projectChatReceipt(item, result.meta?.submission, statusCompleted);
+  },
+});
+
+function currentPrincipal() {
+  const { user, sessionGeneration } = useAuthStore.getState();
+  return user && `${user.id}:${sessionGeneration}`;
+}
+
+function authorizedScope(scope: ChatSendScope) {
+  return scope.principal === currentPrincipal() && !useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked;
+}
+
+function submitItem(item: ChatQueueItem, scope: ChatSendScope) {
+  const previous = nativeChatOutbox.snapshot(scope);
+  scopes.set(item.id, scope);
+  if (nativeChatOutbox.begin(item, scope)) {
+    try {
+      sessionStorage.setItem(pendingKey(scope), JSON.stringify({ id: item.id, status: item.text.trim() === '/status' }));
+    } catch { /* Safe read-only recovery is still available while mounted. */ }
+    if (previous) scopes.delete(previous.item.id);
+    return true;
+  }
+  scopes.delete(item.id);
+  return false;
+}
+
+export function submitNativeTurn(scope: ChatSendScope, text: string, getWorkContext?: () => ChatWorkContext | undefined,
+  attachments?: readonly ChatAttachment[]) {
+  if (!authorizedScope(scope)) return;
+  if ((!text.trim() && !attachments?.length) || /^\s*\//u.test(text) && (text.trim() !== '/status' || attachments?.length)) return;
+  const item = captureOrdinaryChatSend({ getWorkContext }, scope, {
+    id: crypto.randomUUID(), text, action: 'send', createdAt: Date.now(), ordinary: text.trim() !== '/status',
+    erpProfileId: useProfileStore.getState().activeProfileId,
+    attachments,
+  });
+  if (!item) return;
+  if (submitItem(item, scope)) return item.id;
+}
+
+export function queueNativeTurn(scope: ChatSendScope, text: string, getWorkContext?: () => ChatWorkContext | undefined,
+  attachments?: readonly ChatAttachment[], editId?: string) {
+  if (!authorizedScope(scope) || (!text.trim() && !attachments?.length) || /^\s*\//u.test(text)) return false;
+  const original = editId ? nativeChatQueue.read(scope).find(row => row.item.id === editId)?.item : undefined;
+  if (editId && !original) return false;
+  const item = captureOrdinaryChatSend({ getWorkContext }, scope, { id: original?.id ?? crypto.randomUUID(), text, action: 'queue',
+    createdAt: original?.createdAt ?? Date.now(), ordinary: true, editedItem: original,
+    erpProfileId: useProfileStore.getState().activeProfileId, attachments });
+  if (!item) return false;
+  return editId ? nativeChatQueue.replace(scope, item) : nativeChatQueue.enqueue(scope, item);
+}
+
+export function dispatchNextNativeTurn(scope: ChatSendScope, manually = false) {
+  if (!authorizedScope(scope) || useWebSocketStore.getState().status !== 'connected') return false;
+  const current = nativeChatOutbox.snapshot(scope);
+  const streaming = useChatStore.getState().streams.get(scope.conversationId);
+  if (current && current.state !== 'rejected' && !(current.state === 'admitted' && current.terminal)) return false;
+  if (manually && streaming?.nativeSessionId === scope.sessionId) return false;
+  return nativeChatQueue.drain(scope, item => submitItem(item, scope), manually);
+}
+
+export async function reconcileQueuedNativeTurn(scope: ChatSendScope, id: string) {
+  if (!authorizedScope(scope)) return false;
+  const queued = nativeChatQueue.read(scope).find(row => row.item.id === id && row.state === 'pending');
+  if (!queued) return false;
+  if (nativeChatOutbox.restore(queued.item, scope)) scopes.set(id, scope);
+  if (nativeChatOutbox.snapshot(scope)?.item.id !== id) return false;
+  return nativeChatOutbox.reconcile(scope);
+}
+
+export function submitNativeStatus(scope: ChatSendScope) {
+  return Boolean(submitNativeTurn(scope, '/status'));
+}
+
+export function submitNativeGoal(scope: ChatSendScope, objective: string, getWorkContext: () => ChatWorkContext | undefined) {
+  if (!authorizedScope(scope) || scope.initialAgent || !objective.trim() || objective.length > 16000) return { reason: 'unavailable' } as const;
+  const now = Date.now();
+  const item = captureOrdinaryChatSend({ getWorkContext }, scope, { id: crypto.randomUUID(), text: objective.trim(),
+    action: 'send', createdAt: now, ordinary: true });
+  if (!item) return { reason: 'unavailable' } as const;
+  const context = item.workContext;
+  // 11.7 only admits a literal Goal start with no resource context.
+  if (context && (context.page !== 'chat' || context.file || context.title || context.selection || context.detail)) {
+    return { reason: 'context' } as const;
+  }
+  return submitItem({ ...item, goalIssuedAt: now }, scope) ? { id: item.id } as const : { reason: 'unavailable' } as const;
+}
+
+export async function recoverNativeChatSubmission(scope: ChatSendScope, draft: ChatDraftSubmission) {
+  if (scope.principal !== currentPrincipal() || draft.nativeSessionId !== scope.sessionId ||
+    useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked) return false;
+  const item = captureOrdinaryChatSend({}, scope, { id: draft.id, text: draft.text, action: 'send',
+    createdAt: draft.startedAt, ordinary: false });
+  if (!item) return false;
+  if (nativeChatOutbox.restore(item, scope)) scopes.set(item.id, scope);
+  return nativeChatOutbox.reconcile(scope);
+}
+
+export function observePendingNativeTurn(scope: ChatSendScope) {
+  if (!authorizedScope(scope) || nativeChatOutbox.snapshot(scope)) return;
+  const pending = readPending(scope);
+  if (!pending) return;
+  const row = nativeChatQueue.read(scope).find(row => row.state === 'pending' && row.item.id === pending.id);
+  const item = row?.item ?? captureOrdinaryChatSend({}, scope, { id: pending.id, text: pending.status ? '/status' : '',
+    action: 'send', createdAt: 0, ordinary: false });
+  if (item && nativeChatOutbox.restore(item, scope)) {
+    scopes.set(item.id, scope);
+    void nativeChatOutbox.reconcile(scope);
+  }
+}
+
+export function observeNativeChatSubmission(event: string, data: Record<string, unknown>) {
+  const { client_temp_id: id, conversation_id: conversation } = data;
+  if (event === 'chat.stream.cancellation' && data.status === 'confirmed' && typeof conversation === 'string') {
+    const stream = useChatStore.getState().streams.get(conversation);
+    if (!stream || !stream.runId || stream.runId !== data.run_id || !stream.nativeSessionId || !stream.gatewayRunId ||
+        data.native_session_id !== undefined && data.native_session_id !== stream.nativeSessionId) return;
+    for (const [submission, scope] of scopes) {
+      if (scope.principal !== currentPrincipal() || scope.conversationId !== conversation || scope.sessionId !== stream.nativeSessionId) continue;
+      const current = nativeChatOutbox.snapshot(scope);
+      if (current?.state === 'admitted' && current.admission.runId === stream.gatewayRunId) {
+        nativeChatOutbox.observeTerminal(scope, submission);
+        dispatchNextNativeTurn(scope);
+      }
+    }
+    return;
+  }
+  const scope = typeof id === 'string' ? scopes.get(id) : undefined;
+  if (!scope || scope.principal !== currentPrincipal() || conversation !== scope.conversationId || typeof id !== 'string') return;
+  if (event === 'chat.stream.admitted' && nativeChatOutbox.observeReceipt(scope, data) && nativeChatOutbox.snapshot(scope)?.terminal) {
+    dispatchNextNativeTurn(scope);
+  }
+  if (event === 'chat.stream.error' && data.submission_rejected === true) {
+    const detail = data.error_type === 'CHAT_OFFICE_SELECTION_CHANGED'
+      ? 'La selección de Office cambió o ya no tienes acceso. Selecciona el texto otra vez antes de enviar.'
+      : data.error_type === 'native_session_changed' ? 'La sesión cambió. Vuelve a abrir la conversación antes de enviar.'
+        : data.error_type === 'CORE_CHAT_RUNTIME_CHANGED' ? runtimeChangedNotice
+        : data.error_type === 'native_goal_start_rejected' && typeof data.error === 'string' && data.error.length <= 220 ? data.error : undefined;
+    nativeChatOutbox.observeRejection(scope, id, detail);
+  }
+  if (event === 'chat.stream.done' && nativeChatOutbox.observeTerminal(scope, id) && !data.error_type && !data.cancellation_reason) {
+    dispatchNextNativeTurn(scope);
+  }
+}
+
+export function retireNativeChatSubmission(conversationId: string) {
+  for (const [id, scope] of scopes) {
+    if (scope.conversationId !== conversationId || scope.principal !== currentPrincipal()) continue;
+    const current = nativeChatOutbox.snapshot(scope);
+    if (current) forgetPending(current.item);
+    nativeChatOutbox.retire(scope);
+    nativeChatQueue.forget(scope);
+    scopes.delete(id);
+  }
+}
+
+export function clearNativeChatOutbox(retireIdentity: boolean) {
+  scopes.clear();
+  nativeChatOutbox.clear();
+  nativeChatQueue.clearMemory();
+  if (!retireIdentity) return;
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith(pendingPrefix)) sessionStorage.removeItem(key);
+    }
+  } catch { /* Session storage can be unavailable. */ }
+}

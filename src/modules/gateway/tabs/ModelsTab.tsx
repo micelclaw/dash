@@ -77,6 +77,7 @@ export function ModelsTab() {
     setViewState(next);
     const params = new URLSearchParams(searchParams);
     params.set('tab', 'models');
+    params.delete('provider');
     if (next === 'configured') params.delete('view');
     else params.set('view', next);
     setSearchParams(params, { replace: true });
@@ -315,7 +316,7 @@ export function ModelsTab() {
     return entries;
   }, [catalog, catalogProviders, discoveredCounts]);
 
-  const handleProviderClick = (provider: string) => {
+  const handleProviderClick = useCallback((provider: string) => {
     if (!catalogProviderById.get(provider)?.has_credential) {
       // Sin credencial — re-pedir la key con el formulario correcto del
       // provider (nvidia/google/groq/… su paste-key; ollama/vllm su form
@@ -326,7 +327,22 @@ export function ModelsTab() {
     // Has credentials — go directly to models
     setSelectedProvider(provider);
     setCatalogSubView('models');
-  };
+  }, [catalogProviderById, openCredentialWizard]);
+
+  const requestedProvider = searchParams.get('provider');
+  const openedProvider = useRef<string | null>(null);
+  useEffect(() => {
+    setViewState(initialView);
+  }, [initialView]);
+  useEffect(() => {
+    if (view !== 'catalog' || !requestedProvider) {
+      openedProvider.current = null;
+      return;
+    }
+    if (openedProvider.current === requestedProvider || !catalogProviderById.has(requestedProvider)) return;
+    openedProvider.current = requestedProvider;
+    handleProviderClick(requestedProvider);
+  }, [view, requestedProvider, catalogProviderById, handleProviderClick]);
 
   const installEvent = useWebSocket('service.*');
   useEffect(() => {

@@ -4,11 +4,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Share2, Users, Eye, Pencil, X } from 'lucide-react';
+import { ChevronDown, Share2, Users, Eye, Pencil, X } from 'lucide-react';
 import { api } from '@/services/api';
 import { useWebSocketStore } from '@/stores/websocket.store';
+import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useI18n } from '@/i18n';
 
 type Person = { user_id: string; display_name: string; avatar_url?: string | null };
@@ -21,7 +23,9 @@ type Collaboration = {
   members: Member[];
 };
 
-export function ConversationCollaboration({ conversationId, compact = false }: { conversationId: string | null; compact?: boolean }) {
+export function ConversationCollaboration({ conversationId, compact = false, anchored = false, embedded = false, onMembersChanged }: {
+  conversationId: string | null; compact?: boolean; anchored?: boolean; embedded?: boolean; onMembersChanged?: () => void;
+}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<Collaboration | null>(null);
@@ -37,20 +41,22 @@ export function ConversationCollaboration({ conversationId, compact = false }: {
   // llegar la última y sobrescribir el estado fresco de `mutate`.
   const loadGeneration = useRef(0);
   const wsSend = useWebSocketStore((state) => state.send);
+  const revoked = useChatWorkspaceStore(state => Boolean(conversationId && state.byConversation[conversationId]?.revoked));
   // Conservamos el último evento también en Zustand. Así una señal que llegue
   // durante la reconexión no depende de que el efecto local ya haya registrado
   // su listener en ese mismo socket.
-  const lastWsEvent = useWebSocketStore((state) => state.lastEvent);
+  const lastWsEvent = useWebSocketStore((state) => embedded ? null : state.lastEvent);
 
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
-    if (!conversationId) { setData(null); return; }
+    if (!conversationId || revoked) { setData(null); return; }
     try {
       const [collaboration, candidates] = await Promise.all([
         api.get<{ data: Collaboration }>(`/conversations/${conversationId}/collaboration`),
         api.get<{ data: Person[] }>('/conversations/collaborators'),
       ]);
       if (generation !== loadGeneration.current) return;
+      if (collaboration.data.conversation_id !== conversationId) throw new Error('La conversación no coincide.');
       setData(collaboration.data);
       setPeople(candidates.data ?? []);
       setError('');
@@ -58,19 +64,23 @@ export function ConversationCollaboration({ conversationId, compact = false }: {
       if (generation !== loadGeneration.current) return;
       setError(t('chat.collaboration.loadError'));
     }
-  }, [conversationId, t]);
+  }, [conversationId, revoked, t]);
 
   // The compact header is itself a collaboration surface (participants and
   // presence), so load on conversation change as well as when its drawer opens.
-  useEffect(() => { void load(); }, [load]);
+  const shouldLoad = !anchored || open;
+  useEffect(() => {
+    if (shouldLoad) void load();
+    return () => { loadGeneration.current++; };
+  }, [load, shouldLoad]);
   useEffect(() => { setOpen(false); setData(null); }, [conversationId]);
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || revoked || embedded) return;
     const join = () => wsSend('chat.presence.join', { conversation_id: conversationId });
     join();
     const heartbeat = window.setInterval(join, 20_000);
     return () => { window.clearInterval(heartbeat); wsSend('chat.presence.leave', { conversation_id: conversationId }); };
-  }, [conversationId, wsSend]);
+  }, [conversationId, embedded, revoked, wsSend]);
   useEffect(() => {
     if (!lastWsEvent || lastWsEvent.data.conversation_id !== conversationId) return;
     const userIds = lastWsEvent.data.user_ids;
@@ -87,6 +97,7 @@ export function ConversationCollaboration({ conversationId, compact = false }: {
       // reconciliación puede tardar (incluye el directorio de colaboradores),
       // pero una persona no debe desaparecer mientras ésta termina.
       reconcile?.(result);
+      onMembersChanged?.();
       await load();
     }
     catch { setError(t('chat.collaboration.saveError')); }
@@ -108,21 +119,10 @@ export function ConversationCollaboration({ conversationId, compact = false }: {
     ? t('chat.collaboration.typingOne', { name: typingNames[0] ?? '' })
       : t('chat.collaboration.typingMany', { names: typingNames.slice(0, 2).join(t('chat.collaboration.viewingAnd')) });
 
-  if (!conversationId) return null;
-  return <>
-    <button
-      onClick={() => setOpen(true)}
-      title={t('chat.collaboration.share')}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: compact ? '4px 6px' : '4px 8px', background: 'transparent', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', color: 'var(--text-dim)', cursor: 'pointer', fontSize: 12 }}
-    >
-      <Share2 size={14} />{!compact && (typingLabel ?? (presentNames.length > 1 ? t('chat.collaboration.peopleViewing', { count: presentNames.length }) : t('chat.collaboration.sharing')))}{(data?.members.length ?? 0) > 0 && <span style={{ color: typingLabel ? 'var(--success)' : 'var(--amber)' }}>{participants > 0 ? participants : data?.members.length}</span>}
-    </button>
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-w-[560px]" style={{ maxHeight: '80dvh', overflowY: 'auto' }}>
-        <DialogHeader>
-          <DialogTitle>{t('chat.collaboration.title')}</DialogTitle>
-          <DialogDescription>{t('chat.collaboration.description')}</DialogDescription>
-        </DialogHeader>
+  if (!conversationId || revoked) return null;
+  const members = (data?.members.length ?? 0) > 0 && <span>{participants || data?.members.length}</span>;
+  const content = <>
+        {!data && !error && <p role="status">Consultando personas…</p>}
         {error && <p style={{ margin: 0, color: 'var(--red)', fontSize: 13 }}>{error}</p>}
         {data && <section style={{ display: 'grid', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 9, border: '1px solid var(--border)', borderRadius: 8 }}>
@@ -168,7 +168,31 @@ export function ConversationCollaboration({ conversationId, compact = false }: {
             </div>)}
           </div>
         </section>}
-        <DialogFooter>{data && !data.can_manage && data.access !== 'owner' && <Button variant="outline" disabled={pending} onClick={() => void mutate(() => api.post(`/conversations/${conversationId}/leave`))}>{t('chat.collaboration.leave')}</Button>}<Button variant="outline" onClick={() => setOpen(false)}>{t('chat.collaboration.close')}</Button></DialogFooter>
+        <DialogFooter>{data && !data.can_manage && data.access !== 'owner' && <Button variant="outline" disabled={pending} onClick={() => void mutate(() => api.post(`/conversations/${conversationId}/leave`))}>{t('chat.collaboration.leave')}</Button>}
+          {!anchored && !embedded && <Button variant="outline" onClick={() => setOpen(false)}>{t('chat.collaboration.close')}</Button>}
+        </DialogFooter>
+  </>;
+  if (embedded) return content;
+  if (anchored) return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><button type="button" className="chat-sharing-trigger" aria-label={t('chat.collaboration.share')}
+      title={typingLabel ?? t('chat.collaboration.share')}><Users size={15} aria-hidden="true" />{members}<ChevronDown size={11} aria-hidden="true" /></button></PopoverTrigger>
+    <PopoverContent side="bottom" align="end" sideOffset={10} aria-label={t('chat.collaboration.title')}
+      style={{ width: 'min(350px, calc(100vw - 24px))', maxHeight: 'min(60dvh, var(--radix-popover-content-available-height))',
+        overflowY: 'auto', background: 'var(--card)' }}>{content}</PopoverContent>
+  </Popover>;
+  return <>
+    <button onClick={() => setOpen(true)} title={t('chat.collaboration.share')}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: compact ? '4px 6px' : '4px 8px', background: 'transparent', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', color: 'var(--text-dim)', cursor: 'pointer', fontSize: 12 }}>
+      <Share2 size={14} />{!compact && (typingLabel ?? (presentNames.length > 1 ? t('chat.collaboration.peopleViewing', { count: presentNames.length }) : t('chat.collaboration.sharing')))}
+      {members && <span style={{ color: typingLabel ? 'var(--success)' : 'var(--amber)' }}>{members}</span>}
+    </button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="max-w-[560px]" style={{ maxHeight: '80dvh', overflowY: 'auto' }}>
+        <DialogHeader>
+          <DialogTitle>{t('chat.collaboration.title')}</DialogTitle>
+          <DialogDescription>{t('chat.collaboration.description')}</DialogDescription>
+        </DialogHeader>
+        {content}
       </DialogContent>
     </Dialog>
   </>;

@@ -27,9 +27,15 @@ import { useAuthStore } from '@/stores/auth.store';
 // frame → cero pérdida. Ver docs/reference/chat-streaming-sync.md.
 
 import { useEffect } from 'react';
+import { toast } from 'sonner';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import { useChatStore } from '@/stores/chat.store';
 import { useNativeCanvasBoardStore } from '@/stores/native-canvas-board.store';
+import { confirmChatDraft, isChatAdmission, restoreRejectedChatDraft } from '@/lib/chat-composer-draft';
+import { isRetiredChatRun, isChatRunSettledFromHistory, resetRetiredChatRuns, retireChatRun,
+  retireCancelledChatRun, takeCancelledRunTerminal } from '@/lib/chat-stream-retirement';
+import { isTalkTurnSubmission } from '@/lib/openclaw-chat/talk-turn';
+import { observeNativeChatSubmission } from '@/modules/chat/openclaw/chat-outbox-owner';
 import type { ToolCallRecord } from '@/types/chat';
 import type { WsEvent } from '@/types/websocket';
 
@@ -41,7 +47,6 @@ interface SmoothStream {
 }
 
 const smoothStreams = new Map<string, SmoothStream>();
-const retiredRuns = new Map<string, Set<string>>();
 
 function splitCatchupText(text: string): string[] {
   const target = Math.max(12, Math.ceil(text.length / 60));
@@ -84,6 +89,11 @@ function appendTokenWithFinalFallback(conversationId: string, token: string, run
     runId,
     chunks: splitCatchupText(token),
     timer: setInterval(() => {
+      if (runId && isChatRunSettledFromHistory(conversationId, runId)) {
+        if (smoothStreams.get(conversationId) === stream) cancelSmoothStream(conversationId);
+        else clearInterval(stream.timer);
+        return;
+      }
       if (smoothStreams.get(conversationId) !== stream || useAuthStore.getState().sessionGeneration !== generation || (useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0) !== epoch || useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked) { clearInterval(stream.timer); if (smoothStreams.get(conversationId) === stream) smoothStreams.delete(conversationId); return; }
       const chunk = stream.chunks.shift();
       if (chunk) useChatStore.getState().appendStreamToken(conversationId, chunk, 'text', runId);
@@ -106,14 +116,10 @@ function cancelSmoothStream(conversationId: string): void {
 
 /** Retire only the local presentation of a removed history/run, without cancelling the agent task. */
 export function retireChatStreamPresentation(conversationId: string): void {
-  const retired = retiredRuns.get(conversationId) ?? new Set<string>();
-  const active = useChatStore.getState().streamingMessage;
-  if (active?.conversationId === conversationId && active.runId) retired.add(active.runId);
+  const active = useChatStore.getState().streams.get(conversationId);
+  if (active?.runId) retireChatRun(conversationId, active.runId);
   const pending = smoothStreams.get(conversationId);
-  if (pending?.runId) retired.add(pending.runId);
-  while (retired.size > 32) retired.delete(retired.values().next().value!);
-  retiredRuns.set(conversationId, retired);
-  while (retiredRuns.size > 100) retiredRuns.delete(retiredRuns.keys().next().value!);
+  if (pending?.runId) retireChatRun(conversationId, pending.runId);
   cancelSmoothStream(conversationId);
 }
 
@@ -134,14 +140,24 @@ export function useChatStreamSubscription(): void {
       const data = streamEvent.data;
       const convId = data.conversation_id as string;
       const runId = typeof data.run_id === 'string' ? data.run_id : undefined;
-      if (useChatWorkspaceStore.getState().byConversation[convId]?.revoked || runId && retiredRuns.get(convId)?.has(runId)) return;
+      if (typeof convId !== 'string' || useChatWorkspaceStore.getState().byConversation[convId]?.revoked) return;
+      observeNativeChatSubmission(streamEvent.event, data);
+      if (runId && isRetiredChatRun(convId, runId)) {
+        if (streamEvent.event === 'chat.stream.done' && takeCancelledRunTerminal(convId, runId)) {
+          void useChatStore.getState().loadMessages(convId, { reconcile: 'background' });
+        }
+        return;
+      }
       // Acciones estables de Zustand → getState evita re-suscripción por deps.
       const s = useChatStore.getState();
+      const stream = s.streams.get(convId);
       const isBackground = s.backgroundRuns.has(convId)
         || s.conversations.find((conversation) => conversation.id === convId)?.is_background === true;
 
       switch (streamEvent.event) {
         case 'chat.stream.start':
+          if (runId && stream?.runId === runId) break;
+          if (runId && stream?.runId) retireChatRun(convId, stream.runId);
           cancelSmoothStream(convId);
           if (isBackground) {
             s.setBackgroundRunStatus(convId, 'running');
@@ -150,12 +166,49 @@ export function useChatStreamSubscription(): void {
           s.setStreamingMessage({
             conversationId: convId,
             runId,
+            statusSubmissionId: typeof data.status_submission_id === 'string' ? data.status_submission_id : undefined,
             tokens: '', thinking: '', isThinking: false, tools: [],
           });
           break;
         case 'chat.stream.token':
           if (isBackground) break;
           appendTokenWithFinalFallback(convId, data.token as string, runId);
+          break;
+        case 'chat.stream.admitted':
+          {
+            const actorId = useAuthStore.getState().user?.id;
+            if (actorId && typeof data.client_temp_id === 'string'
+              && isChatAdmission({ run_id: data.gateway_run_id, method: data.method, status: data.status })) {
+              confirmChatDraft(actorId, convId, data.client_temp_id,
+                typeof data.native_session_id === 'string' ? data.native_session_id : undefined);
+            }
+          }
+          if (runId && stream?.runId === runId
+            && typeof data.gateway_run_id === 'string' && data.gateway_run_id) {
+            s.setStreamingMessage({ ...stream, gatewayRunId: data.gateway_run_id,
+              nativeSessionId: typeof data.native_session_id === 'string' ? data.native_session_id : undefined });
+          }
+          break;
+        case 'chat.stream.submission_seen':
+          if (typeof convId === 'string') void s.loadMessages(convId, { reconcile: 'background' });
+          break;
+        case 'chat.stream.cancellation':
+          if (!runId || stream?.runId !== runId ||
+              data.native_session_id !== undefined && stream.nativeSessionId !== data.native_session_id) break;
+          if (data.status === 'confirmed') {
+            toast.info('Gateway confirmó la cancelación de la ejecución.');
+            cancelSmoothStream(convId);
+            retireCancelledChatRun(convId, runId);
+            s.clearStream(convId);
+            void s.loadMessages(convId, { reconcile: 'background' });
+          } else {
+            s.setStreamingMessage({ ...stream, cancellationPending: false });
+            if (data.status === 'denied') toast.error('Tu cuenta no puede detener esta ejecución.');
+            else {
+              void s.loadMessages(convId, { reconcile: 'background' });
+              toast.warning('Gateway no confirmó la cancelación. Se ha vuelto a consultar la conversación.');
+            }
+          }
           break;
         case 'chat.stream.thinking':
           if (isBackground) break;
@@ -182,10 +235,20 @@ export function useChatStreamSubscription(): void {
           s.finalizeStream(convId, '', '__gateway_down__', 0);
           break;
         case 'chat.stream.error':
+          {
+            const actorId = useAuthStore.getState().user?.id;
+            if (actorId && data.submission_rejected === true && typeof data.client_temp_id === 'string') {
+              s.rejectOptimisticMessage(convId, data.client_temp_id);
+              if (restoreRejectedChatDraft(actorId, convId, data.client_temp_id)) {
+                toast.warning(typeof data.error === 'string' ? data.error : 'El borrador se conserva.');
+              }
+            }
+          }
           if (isBackground) {
             s.setBackgroundRunStatus(convId, 'failed');
             void s.loadMessages(convId);
           }
+          if (data.error_type === 'submission_not_recorded') toast.error('No se confirmó el registro del mensaje. Comprueba el historial antes de reenviarlo.');
           break;
         case 'chat.stream.system_message':
           s.addSystemMessage(
@@ -204,6 +267,7 @@ export function useChatStreamSubscription(): void {
           break;
         case 'chat.stream.done':
           {
+            if (runId) retireChatRun(convId, runId);
             if (isBackground) {
               s.setBackgroundRunStatus(convId, data.error_type ? 'failed' : 'completed');
               void s.loadMessages(convId, { replace: true });
@@ -211,6 +275,7 @@ export function useChatStreamSubscription(): void {
               break;
             }
             const finalize = () => {
+              if (runId && isChatRunSettledFromHistory(convId, runId)) return;
               useChatStore.getState().finalizeStream(
                 convId,
                 data.full_text as string,
@@ -225,6 +290,7 @@ export function useChatStreamSubscription(): void {
                   assistantMessageId: typeof data.assistant_message_id === 'string' ? data.assistant_message_id : null,
                   errorDetail: typeof data.error_detail === 'string' ? data.error_detail : null,
                   runId: runId ?? null,
+                  command: data.command === 'status' ? 'status' : undefined,
                 },
                 Array.isArray(data.messages)
                   ? (data.messages as Array<{ id: string; text: string; tool_calls: ToolCallRecord[] | null; thinking: string | null; created_at: string }>)
@@ -236,7 +302,7 @@ export function useChatStreamSubscription(): void {
               })) {
                 useNativeCanvasBoardStore.getState().invalidate(convId);
               }
-              if (data.model !== 'error') {
+              if (data.model !== 'error' && !isTalkTurnSubmission(data.client_temp_id)) {
                 window.dispatchEvent(new CustomEvent('claw:tts-autoplay', {
                   detail: { text: data.full_text as string },
                 }));
@@ -261,5 +327,5 @@ export function useChatStreamSubscription(): void {
 useAuthStore.subscribe((s, previous) => {
   if (s.sessionGeneration === previous.sessionGeneration && s.user?.id === previous.user?.id) return;
   for (const stream of smoothStreams.values()) clearInterval(stream.timer);
-  smoothStreams.clear(); retiredRuns.clear();
+  smoothStreams.clear(); resetRetiredChatRuns();
 });

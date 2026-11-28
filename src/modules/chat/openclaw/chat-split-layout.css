@@ -1,0 +1,259 @@
+/* Copyright (c) 2026 OpenClaw Foundation. MIT, see LICENSES/OpenClaw-MIT.txt.
+ * e31bbf0: styles/chat/{startup-layout,split-view}.css and components/resizable-divider.css. */
+
+@scope ([data-openclaw-chat-port]) {
+  .chat-split-view__drop-container,
+  .chat-split-view {
+    display: flex;
+    flex: 1 1 0;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chat-split-view__drop-container {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .chat-split-view {
+    overflow: auto;
+  }
+
+  .chat-split-view__column {
+    display: flex;
+    flex-direction: column;
+    min-width: min(320px, 100%);
+    min-height: 0;
+  }
+
+  /* One cell = pane header + pane; the header lives in-flow with its pane, so
+     split geometry needs no mirrored toolbar layer. */
+  .chat-split-view__cell {
+    --chat-surface: var(--bg-content, var(--bg));
+
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 200px;
+    overflow: hidden;
+  }
+
+  .chat-split-view__pane {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .chat-split-view--narrow .chat-split-view__cell {
+    min-height: 0;
+  }
+
+  .chat-split-view--narrow .chat-split-view__cell--narrow-hidden,
+  .chat-split-view--narrow .chat-split-view__column--narrow-hidden {
+    display: none;
+  }
+
+  .chat-split-view.chat-split-view--active-cell
+    > .chat-split-view__column
+    > .chat-split-view__cell:not(.chat-split-view__cell--active) {
+    filter: saturate(0.45);
+  }
+
+  .chat-split-view.chat-split-view--active-cell
+    > .chat-split-view__column
+    > .chat-split-view__cell:not(.chat-split-view__cell--active)
+    .chat-pane__header
+    :is(
+      .chat-pane__nav-toggle,
+      openclaw-session-owner-chip,
+      .chat-pane__participants,
+      .chat-pane__presence,
+      .chat-pane__sharing-menu,
+      .chat-pane__draft-indicator,
+      .chat-pane__branches-menu,
+      .chat-pane__actions
+    ) {
+    display: none;
+  }
+
+  .chat-pane-cache {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chat-split-view__unbound {
+    grid-area: 1 / 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .chat-split-view__unbound strong {
+    color: var(--text);
+  }
+
+  .chat-pane-cache__pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    opacity: 0;
+    grid-area: 1 / 1;
+  }
+
+  .chat-pane-cache__pane--visible {
+    opacity: 1;
+    z-index: 1;
+  }
+
+  .chat-pane-cache__pane:not(.chat-pane-cache__pane--active) .chat-inline-approval {
+    display: none;
+  }
+
+  .chat-split-view__drop-indicator {
+    position: absolute;
+    z-index: 20;
+    pointer-events: none;
+    border: 1px solid color-mix(in srgb, var(--amber) 65%, transparent);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--amber) 14%, transparent);
+  }
+
+  .chat-split-view__drop-indicator--center {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: inset 0 0 0 2px var(--amber);
+  }
+
+  .chat-split-view__drop-indicator-label {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 3px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .chat-split-view__drop-indicator {
+      animation: chat-drop-indicator-in 0.12s ease;
+      transition:
+        left 0.14s ease,
+        top 0.14s ease,
+        width 0.14s ease,
+        height 0.14s ease,
+        opacity 0.12s ease;
+    }
+
+    @keyframes chat-drop-indicator-in {
+      from {
+        opacity: 0;
+      }
+
+      to {
+        opacity: 1;
+      }
+    }
+  }
+
+
+  .chat-resizable-divider {
+    width: var(--resize-handle-size, 6px);
+    cursor: col-resize;
+    flex-shrink: 0;
+    position: relative;
+    touch-action: none;
+    user-select: none;
+  }
+  .chat-resizable-divider::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -4px;
+    right: -4px;
+    bottom: 0;
+  }
+  /* The visible divider is a centered hairline, not the whole gutter:
+     filling the host paints a fat bar that stacks with neighboring pane
+     borders into a multi-line smear while dragging. */
+  .chat-resizable-divider::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    inset-inline-start: var(--resize-handle-line-inline, 50%);
+    width: var(--resize-handle-line-size, 1px);
+    transform: translateX(-50%);
+    background: var(--resize-handle-rest-color, var(--border));
+    transition:
+      background 150ms ease-out,
+      width 150ms ease-out;
+  }
+  .chat-resizable-divider:hover::after,
+  .chat-resizable-divider.dragging::after,
+  .chat-resizable-divider:focus-visible::after {
+    width: var(--resize-handle-active-line-size, 2px);
+    background: var(--resize-handle-active-color, currentColor);
+  }
+  .chat-resizable-divider:focus-visible {
+    outline: 2px solid var(--amber);
+    outline-offset: 2px;
+  }
+  .chat-resizable-divider[aria-orientation="horizontal"] {
+    width: auto;
+    height: var(--resize-handle-size, 6px);
+    cursor: row-resize;
+  }
+  .chat-resizable-divider[aria-orientation="horizontal"]::before {
+    top: -4px;
+    left: 0;
+    right: 0;
+    bottom: -4px;
+  }
+  .chat-resizable-divider[aria-orientation="horizontal"]::after {
+    top: var(--resize-handle-line-block, 50%);
+    bottom: auto;
+    inset-inline-start: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: var(--resize-handle-line-size, 1px);
+    transform: translateY(-50%);
+    transition:
+      background 150ms ease-out,
+      height 150ms ease-out;
+  }
+  .chat-resizable-divider[aria-orientation="horizontal"]:hover::after,
+  .chat-resizable-divider[aria-orientation="horizontal"].dragging::after,
+  .chat-resizable-divider[aria-orientation="horizontal"]:focus-visible::after {
+    width: auto;
+    height: var(--resize-handle-active-line-size, 2px);
+  }
+}
+
+[data-openclaw-chat-port].chat-split-view__drop-container {
+  display: flex;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}

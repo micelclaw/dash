@@ -262,8 +262,8 @@ export function Sidebar({ forceExpanded }: SidebarProps) {
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       style={{
-        width: collapsed ? 56 : 240,
-        minWidth: collapsed ? 56 : 240,
+        width: collapsed ? 56 : 168,
+        minWidth: collapsed ? 56 : 168,
         height: '100vh',
         display: 'flex',
         flexDirection: 'column',
@@ -281,7 +281,7 @@ export function Sidebar({ forceExpanded }: SidebarProps) {
           display: 'flex',
           alignItems: 'center',
           height: 48,
-          padding: collapsed ? '0 4px' : '0 8px 0 16px',
+          padding: collapsed ? '0 4px' : '0 6px 0 8px',
           justifyContent: collapsed ? 'center' : 'space-between',
           flexShrink: 0,
           gap: 4,
@@ -292,7 +292,7 @@ export function Sidebar({ forceExpanded }: SidebarProps) {
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 10,
+            gap: 6,
             background: 'transparent',
             border: 'none',
             cursor: 'pointer',
@@ -304,7 +304,7 @@ export function Sidebar({ forceExpanded }: SidebarProps) {
         >
           <img src="/favicon.png" width={20} height={20} alt="" style={{ flexShrink: 0 }} />
           {!collapsed && (
-            <span style={{ fontSize: '0.9rem', fontWeight: 700, whiteSpace: 'nowrap', fontFamily: "'Orbitron', sans-serif", letterSpacing: '0.05em', textTransform: 'uppercase' as const }}>
+            <span style={{ fontSize: '0.6875rem', fontWeight: 700, whiteSpace: 'nowrap', fontFamily: "'Orbitron', sans-serif", letterSpacing: '0.05em', textTransform: 'uppercase' as const }}>
               Micelclaw
             </span>
           )}

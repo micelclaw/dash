@@ -24,6 +24,7 @@ import { PIPER_VOICES, LANGUAGE_NAMES } from '@/data/piper-voices';
 import { SettingSection } from '../SettingSection';
 import { SettingSelect } from '../SettingSelect';
 import { SettingToggle } from '../SettingToggle';
+import { LocalVoiceWorkspace } from './LocalVoiceWorkspace';
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? '';
 const API = `${BASE_URL}/api/v1`;
@@ -92,6 +93,10 @@ function StatusDot({ available }: { available: boolean }) {
 }
 
 export function VoiceSection() {
+  return <LocalVoiceWorkspace legacy={<WyomingVoiceSettings />} />;
+}
+
+function WyomingVoiceSettings() {
   // Lifecycle state from store (updated via WS events globally in Shell)
   const sttState = useServiceState('wyoming-whisper');
   const ttsState = useServiceState('wyoming-piper');

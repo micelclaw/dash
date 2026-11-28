@@ -1,0 +1,18 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · automation-mobile.css and summary-automations.css.
+ */
+.session-automation-list { display: grid; gap: 8px; font-size: 13px; }
+.session-automation-list__status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.session-automation-list__row {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) 15px;
+  align-items: start; gap: 10px; padding: 8px 6px; border-radius: 6px; color: var(--text);
+}
+.session-automation-list__row:is(:hover, :focus-visible) { background: var(--surface-hover); }
+.session-automation-list__row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.session-automation-list__icon { position: relative; color: var(--text-muted); margin-block-start: 2px; }
+.session-automation-list__icon > svg + svg { position: absolute; inset-inline-end: -4px; inset-block-end: -3px; background: var(--card); color: var(--warning); }
+.session-automation-list__copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.session-automation-list__row > svg, .session-automation-list__copy small { color: var(--text-muted); }
+.chat-details-mobile-page .session-automation-list > ul { border-radius: 14px; background: var(--surface); }
+.chat-details-mobile-page .session-automation-list li + li { border-block-start: 1px solid var(--border); }
+.chat-details-mobile-page .session-automation-list__row { align-items: center; min-height: 52px; padding: 10px 12px; border-radius: 14px; }

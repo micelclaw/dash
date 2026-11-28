@@ -1,0 +1,499 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · new-session composer, chooser and commit boundary. Session preparation uses Core.
+ */
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Bot, Check, ChevronDown, ShieldCheck } from 'lucide-react';
+import { AgentAvatar } from '@/components/shared/AgentAvatar';
+import { ComposerMicrophone, type DictationPhase } from '@/components/voice/ComposerMicrophone';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useChatStore } from '@/stores/chat.store';
+import { useAuthStore } from '@/stores/auth.store';
+import { useWebSocketStore } from '@/stores/websocket.store';
+import { ApiError } from '@/services/api';
+import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
+import { placeComposerDictation } from '@/lib/openclaw-chat/composer-dictation';
+import { prepareOpenClawChat, readNewChatCommands, readPreparedChatConfiguration,
+  type NativeChatCommand, type NativeChatConfiguration, type NewChatThinking } from '@/services/openclaw-react-chat.service';
+import { webchatConversationId } from '@/services/native-shell-contract';
+import { ChatPaneComposer } from './chat-pane-composer';
+import { ChatComposerView } from './chat-composer-view';
+import { ChatComposerPlusMenu, type ChatPlusSection } from './chat-composer-plus-menu';
+import { ChatComposerAttachmentList } from './chat-composer-attachment-list';
+import { stageNewChatAttachments } from './chat-composer-attachments';
+import { ChatDraftModelPicker } from './chat-draft-model-picker';
+import { ChatDraftEffortPicker } from './chat-draft-effort-picker';
+import { ChatDraftDestinations } from './chat-draft-destinations';
+import { draftModelRef, useChatDraftModelCatalog } from './use-chat-draft-model-catalog';
+import { useChatComposerSlashMenu } from './chat-composer-slash-menu';
+import { nativeChatOutbox, submitNativeTurn } from './chat-outbox-owner';
+import type { ChatSendScope } from './chat-send-contract';
+import { captureChatWorkContext } from './chat-work-context';
+import { stripInternalRuntimeContext } from './chat-display-text';
+import { findNativeChatAgent, useChatAgentRoster } from './use-chat-agent-roster';
+import { useChatWorkContext } from './use-chat-work-context';
+
+const recentTime = new Intl.RelativeTimeFormat('es', { numeric: 'auto', style: 'short' });
+type ComposerControl = 'add' | 'permissions' | 'model';
+type StartControl = ComposerControl | 'editor' | 'send';
+const composerControl = (control: StartControl): ComposerControl | undefined =>
+  control === 'add' || control === 'permissions' || control === 'model' ? control : undefined;
+const isDraftCommand = (command: NativeChatCommand) => command.name === 'status' && command.source === 'native';
+const validModel = (value: unknown): value is string => typeof value === 'string' && value.length <= 512 && /^[\w.-]+\/[\w.:/-]+$/u.test(value);
+type PreparationRecord = {
+  principal: string; conversationId: string; initialAgent: string; control?: StartControl;
+  sessionKey?: string; sessionId?: string; model?: string; thinking?: NewChatThinking; plusSection?: ChatPlusSection;
+};
+type DraftModel = { agent: string; id: string };
+type DraftThinking = NewChatThinking & { agent: string };
+
+function validThinking(value: unknown): value is NewChatThinking {
+  return typeof value === 'object' && value !== null && 'model' in value && validModel(value.model) &&
+    'level' in value && typeof value.level === 'string' && /^[a-z0-9_-]{1,32}$/u.test(value.level);
+}
+
+function readDraftThinking(storageKey: string): DraftThinking | undefined {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+    if (validThinking(value) && 'agent' in value && typeof value.agent === 'string') return { ...value, agent: value.agent };
+  } catch { /* Unavailable storage leaves the effort at its initial value. */ }
+}
+
+function readDraftModel(storageKey: string): DraftModel | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+    if (typeof value?.agent === 'string' && validModel(value.id)) return { agent: value.agent, id: value.id };
+  } catch { /* Unavailable storage leaves the model at its initial value. */ }
+}
+function readPreparation(storageKey: string, principal: string): PreparationRecord | undefined {
+  try {
+    const value: Partial<PreparationRecord> | null = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+    if (!value || value.principal !== principal || typeof value.conversationId !== 'string' ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value.conversationId) ||
+      typeof value.initialAgent !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,47}$/u.test(value.initialAgent)) return;
+    if (value.sessionKey !== undefined || value.sessionId !== undefined) {
+      if (typeof value.sessionKey !== 'string' || typeof value.sessionId !== 'string' || !value.sessionId ||
+        webchatConversationId(value.sessionKey) !== value.conversationId) return;
+    }
+    const { control, plusSection } = value;
+    return { principal, conversationId: value.conversationId, initialAgent: value.initialAgent,
+      sessionId: value.sessionId, sessionKey: value.sessionKey, model: validModel(value.model) ? value.model : undefined,
+      thinking: validThinking(value.thinking) ? value.thinking : undefined,
+      plusSection: plusSection === 'skills' || plusSection === 'connectors' || plusSection === 'web' ? plusSection : undefined,
+      control: control === 'add' || control === 'permissions' || control === 'model' ? control : undefined };
+  } catch { return undefined; }
+}
+
+function rememberPreparation(storageKey: string, value: PreparationRecord) {
+  try { sessionStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* Current draft still works. */ }
+}
+
+function readDraftAgent(storageKey: string) {
+  try { return sessionStorage.getItem(storageKey) ?? ''; } catch { return ''; }
+}
+
+function formatRecentTime(timestamp: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(timestamp)) / 60_000);
+  if (!Number.isFinite(minutes)) return '';
+  if (minutes < 60) return recentTime.format(-Math.max(0, minutes), 'minute');
+  if (minutes < 1440) return recentTime.format(-Math.floor(minutes / 60), 'hour');
+  return recentTime.format(-Math.floor(minutes / 1440), 'day');
+}
+
+// e31bbf0 · chat-welcome.ts. Core grants operator.write to the three personal roles.
+const welcomePrompts = [
+  '¿Qué puedes hacer?', 'Resume mis conversaciones recientes',
+  'Ayúdame a configurar un canal', 'Comprueba el estado del sistema',
+];
+
+export function ChatNewSession({ principal, narrow, archived, onCreated, nativeAgent, onChooseAgent }: {
+  principal: string; narrow: boolean; archived: ReadonlySet<string>; onCreated: (id: string) => void;
+  nativeAgent?: string; onChooseAgent?: (nativeId: string) => void;
+}) {
+  const { agents: roster, ready: rosterReady } = useChatAgentRoster();
+  const selectedAgent = useChatStore(state => state.selectedAgent);
+  const conversations = useChatStore(state => state.conversations);
+  const conversationsGeneration = useChatStore(state => state.conversationsGeneration);
+  const userId = useAuthStore(state => state.user?.id);
+  const role = useAuthStore(state => state.user?.role);
+  const generation = useAuthStore(state => state.sessionGeneration);
+  const connected = useWebSocketStore(state => state.status === 'connected');
+  const getWorkContext = useChatWorkContext();
+  const stagedDraftKey = userId && chatDraftKey(userId, null, `welcome:${nativeAgent ?? 'default'}`);
+  const storageKey = `micelclaw.chat.prepared:${principal}${nativeAgent ? `:${nativeAgent}` : ''}`;
+  const draftAgentKey = `${storageKey}:draft-agent`;
+  const draftModelKey = `${storageKey}:draft-model`;
+  const draftThinkingKey = `${storageKey}:draft-thinking`;
+  const [draftModel, setDraftModel] = useState(() => readDraftModel(draftModelKey));
+  const [draftThinking, setDraftThinking] = useState(() => readDraftThinking(draftThinkingKey));
+  const [thinkingUnconfirmed, setThinkingUnconfirmed] = useState(false);
+  const [modelRejected, setModelRejected] = useState(false);
+  const [saved] = useState(() => {
+    const candidate = readPreparation(storageKey, principal);
+    if (nativeAgent && candidate?.sessionKey && candidate.sessionKey.split(':')[1] !== nativeAgent) return undefined;
+    return candidate;
+  });
+  const [agent, setAgent] = useState(() => saved?.initialAgent ?? readDraftAgent(draftAgentKey));
+  const [attempt, setAttempt] = useState(saved);
+  const attemptRef = useRef(saved);
+  const [scope, setScope] = useState<ChatSendScope>();
+  const [preparedConfiguration, setPreparedConfiguration] = useState<NativeChatConfiguration>();
+  const [waiting, setWaiting] = useState(Boolean(saved?.sessionId));
+  const [readRevision, setReadRevision] = useState(0);
+  const [notice, setNotice] = useState<string | undefined>(saved && !saved.sessionId
+    ? 'La preparación anterior sigue sin confirmarse.' : undefined);
+  const [preparationAbsent, setPreparationAbsent] = useState(false);
+  const welcomeDraftKey = attempt && userId ? chatDraftKey(userId, attempt.conversationId, '') : stagedDraftKey;
+  const [preview, setPreview] = useState(() => readChatDraft(welcomeDraftKey ?? null).text);
+  const [files, setFiles] = useState(() => readChatDraft(welcomeDraftKey ?? null).files);
+  const [attachmentNotice, setAttachmentNotice] = useState<string>();
+  const [uploading, setUploading] = useState(false);
+  const previewText = useRef(preview);
+  const preparation = useRef<AbortController | undefined>(undefined);
+  const attachmentUpload = useRef<AbortController | undefined>(undefined);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [initialControl, setInitialControl] = useState<ComposerControl>();
+  const [initialPlusSection, setInitialPlusSection] = useState<ChatPlusSection>();
+  const focusEditor = useRef(false);
+  const voiceOwner = useRef<string | undefined>(undefined);
+  const dictationSelection = useRef<{ start: number; end: number; value: string } | null>(null);
+  const dictationCaret = useRef<{ value: string; caret: number } | undefined>(undefined);
+  const [voice, setVoice] = useState<{ agent: string; phase: DictationPhase }>();
+  const visibleRoster = roster.filter(item => item.role !== 'slack_meeting');
+  const directedAgent = findNativeChatAgent(visibleRoster, nativeAgent);
+  const choice = agent ? visibleRoster.find(item => item.name === agent)?.name ?? ''
+    : nativeAgent ? directedAgent?.name ?? ''
+      : visibleRoster.some(item => item.name === selectedAgent) ? selectedAgent : visibleRoster[0]?.name ?? '';
+  const stagedModel = draftModel?.agent === choice ? draftModel.id : undefined;
+  const modelCatalog = useChatDraftModelCatalog(!scope ? choice : '');
+  const effectiveDraftModel = stagedModel ?? modelCatalog.catalog?.initialModel;
+  const effortOptions = modelCatalog.catalog?.models.find(row => draftModelRef(row) === effectiveDraftModel);
+  const effortLevels = effortOptions?.thinkingLevels;
+  const stagedThinking = draftThinking?.agent === choice ? { model: draftThinking.model, level: draftThinking.level } : undefined;
+  const dictating = voice?.agent === choice && voice.phase !== 'idle';
+  useLayoutEffect(() => {
+    voiceOwner.current = scope ? undefined : choice;
+    return () => { voiceOwner.current = undefined; dictationSelection.current = null; dictationCaret.current = undefined; };
+  }, [choice, scope]);
+  useLayoutEffect(() => {
+    const pending = dictationCaret.current, input = editor.current;
+    if (!pending || pending.value !== preview || !input?.isConnected || !voiceOwner.current) return;
+    dictationCaret.current = undefined;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(pending.caret, pending.caret);
+  }, [preview]);
+  const delivery = useSyncExternalStore(nativeChatOutbox.subscribe, () => scope ? nativeChatOutbox.snapshot(scope) : undefined);
+  const selected = visibleRoster.find(item => item.name === (scope?.initialAgent ?? choice));
+  const agentUnavailable = !scope && rosterReady && Boolean(agent || nativeAgent) && !choice;
+  const canChooseAgent = visibleRoster.length > 1 || (agentUnavailable && visibleRoster.length === 1);
+  const agentLocked = uploading || waiting || Boolean(attempt && !scope) || Boolean(delivery && delivery.state !== 'rejected');
+  const preparationControlsLocked = waiting || !choice || Boolean(notice);
+  const chooseDraftThinking = (value?: DraftThinking) => {
+    setDraftThinking(value);
+    try {
+      if (value) sessionStorage.setItem(draftThinkingKey, JSON.stringify(value));
+      else sessionStorage.removeItem(draftThinkingKey);
+    } catch { /* Keep the in-memory choice. */ }
+  };
+  const chooseDraftModel = (value?: DraftModel) => {
+    if (value?.agent !== choice || (value?.id ?? modelCatalog.catalog?.initialModel) !== effectiveDraftModel) chooseDraftThinking();
+    setDraftModel(value);
+    setModelRejected(false);
+    try {
+      if (value) sessionStorage.setItem(draftModelKey, JSON.stringify(value));
+      else sessionStorage.removeItem(draftModelKey);
+    } catch { /* Keep the in-memory choice. */ }
+  };
+  const [commandCatalog, setCommandCatalog] = useState<{ owner: string; commands?: NativeChatCommand[] }>();
+  const commandOwner = !scope && choice ? JSON.stringify([principal, choice]) : undefined;
+  const commandsHere = commandCatalog?.owner === commandOwner ? commandCatalog : undefined;
+  const commandDraft = /^\s*\//u.test(preview);
+  const readingCommands = Boolean(commandOwner && commandDraft && !commandsHere && !notice && !waiting);
+  const unsupportedDraftCommand = commandDraft && (files.length > 0 ||
+    !(preview.trim() === '/status' && commandsHere?.commands?.some(isDraftCommand)));
+  // e31bbf0 · chat-welcome.ts · active-agent sessions ordered by recency.
+  const recents = conversations.filter(row => row.agent === (scope?.initialAgent ?? choice) &&
+    !archived.has(row.id) && !row.is_agent_task && !row.is_delegated && !row.is_heartbeat && row.access !== 'admin')
+    .toSorted((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at) || left.id.localeCompare(right.id))
+    .slice(0, 5);
+  const fadeRecents = Boolean(preview.trim() || waiting || scope);
+  const offerSuggestions = !recents.length && conversationsGeneration === generation && Boolean(choice) &&
+    (role === 'owner' || role === 'admin' || role === 'user');
+
+  useEffect(() => () => { preparation.current?.abort(); attachmentUpload.current?.abort(); }, []);
+
+  useEffect(() => {
+    if (!commandOwner || !readingCommands) return;
+    const request = new AbortController();
+    void readNewChatCommands(choice, request.signal).then(commands => {
+      if (!request.signal.aborted) setCommandCatalog({ owner: commandOwner, commands });
+    }).catch(() => {
+      if (!request.signal.aborted) setCommandCatalog({ owner: commandOwner });
+    });
+    return () => request.abort();
+  }, [choice, commandOwner, readingCommands]);
+
+  const updatePreview = (value: string) => {
+    previewText.current = value;
+    setPreview(value);
+    const prepared = attemptRef.current;
+    if (prepared && userId) {
+      const key = chatDraftKey(userId, prepared.conversationId, '');
+      writeChatDraft(key, { ...readChatDraft(key), text: value });
+    } else if (stagedDraftKey) writeChatDraft(stagedDraftKey, { ...readChatDraft(stagedDraftKey), text: value });
+  };
+  const attach = async (add: File[]) => {
+    if (!stagedDraftKey || !choice || preparationControlsLocked || attachmentUpload.current || attemptRef.current || !add.length) return;
+    const request = new AbortController();
+    attachmentUpload.current = request;
+    setUploading(true);
+    setAttachmentNotice(undefined);
+    try {
+      const result = await stageNewChatAttachments(principal, nativeAgent ?? 'default', add, request.signal);
+      if (request.signal.aborted) return;
+      setFiles(readChatDraft(stagedDraftKey).files);
+      if (result.failed) setAttachmentNotice(result.attached ? 'Algunos archivos no se pudieron adjuntar.' : 'No se pudieron adjuntar los archivos.');
+    } finally {
+      attachmentUpload.current = undefined;
+      if (!request.signal.aborted) setUploading(false);
+    }
+  };
+  const slash = useChatComposerSlashMenu({ commands: commandsHere?.commands, draft: preview, setDraft: updatePreview,
+    owner: commandOwner, enabled: Boolean(commandOwner && !waiting && !notice), draftOnly: true,
+    canSelect: isDraftCommand, run: () => {}, runInline: () => false });
+
+  useEffect(() => {
+    if (!saved?.sessionId || !saved.sessionKey) return;
+    const target: ChatSendScope = { principal: saved.principal, conversationId: saved.conversationId,
+      initialAgent: saved.initialAgent, sessionId: saved.sessionId, sessionKey: saved.sessionKey };
+    const abort = new AbortController();
+    preparation.current = abort;
+    // The first development mount may be cleaned up before the read is needed.
+    void Promise.resolve().then(() => {
+      abort.signal.throwIfAborted();
+      return readPreparedChatConfiguration(target, abort.signal);
+    }).then(config => {
+      if (!abort.signal.aborted) {
+        setPreparedConfiguration(config);
+        setScope(target);
+      }
+    }).catch(() => {
+      if (!abort.signal.aborted) setNotice('No se pudo recuperar la sesión preparada. Comprueba su estado antes de volver a abrirla.');
+    }).finally(() => {
+      if (!abort.signal.aborted) setWaiting(false);
+      if (preparation.current === abort) preparation.current = undefined;
+    });
+    return () => abort.abort();
+  }, [readRevision, saved]);
+
+  useEffect(() => {
+    if (scope && delivery?.state === 'admitted') {
+      try {
+        sessionStorage.removeItem(storageKey);
+        sessionStorage.removeItem(draftAgentKey);
+        sessionStorage.removeItem(draftModelKey);
+        sessionStorage.removeItem(draftThinkingKey);
+      } catch { /* active session still selected */ }
+      onCreated(scope.conversationId);
+    }
+  }, [delivery?.state, draftAgentKey, draftModelKey, draftThinkingKey, onCreated, scope, storageKey]);
+
+  useEffect(() => {
+    if (scope && focusEditor.current) {
+      focusEditor.current = false;
+      editor.current?.focus();
+    }
+  }, [scope]);
+
+  const prepare = async (control: StartControl, intent?: 'observe', reviewThinking = false, plusSection?: ChatPlusSection) => {
+    if (dictating || attachmentUpload.current || control === 'send' && unsupportedDraftCommand) return;
+    if (modelRejected) return;
+    if (saved?.sessionId && !scope && !preparation.current) {
+      focusEditor.current = control === 'editor';
+      setInitialControl(composerControl(control));
+      setWaiting(true);
+      setNotice(undefined);
+      setReadRevision(value => value + 1);
+      return;
+    }
+    const existing = attemptRef.current;
+    const target: PreparationRecord = existing ? { ...existing, control, thinking: reviewThinking ? undefined : existing.thinking }
+      : { principal, conversationId: crypto.randomUUID(), initialAgent: choice, control, model: stagedModel, thinking: stagedThinking, plusSection };
+    if (!target.initialAgent || !visibleRoster.some(row => row.name === target.initialAgent) || preparation.current || scope || !userId) return;
+    const prompt = control === 'send' ? previewText.current.trim() : undefined;
+    const context = control === 'send' ? getWorkContext() : undefined;
+    const workContext = context ? captureChatWorkContext(context) : undefined;
+    focusEditor.current = control === 'editor' || control === 'send';
+    const abort = new AbortController();
+    preparation.current = abort;
+    attemptRef.current = target;
+    setAttempt(target);
+    rememberPreparation(storageKey, target);
+    const draftKey = chatDraftKey(userId, target.conversationId, '');
+    const sourceDraft = readChatDraft(existing ? draftKey : stagedDraftKey ?? null);
+    writeChatDraft(draftKey, { ...sourceDraft, text: previewText.current });
+    setWaiting(true);
+    setNotice(undefined);
+    setPreparationAbsent(false);
+    setThinkingUnconfirmed(false);
+    try {
+      const next = await prepareOpenClawChat(target.conversationId, target.initialAgent, abort.signal, intent, target.model, target.thinking);
+      const actor = useAuthStore.getState();
+      if (abort.signal.aborted || `${actor.user?.id}:${actor.sessionGeneration}` !== principal) return;
+      const prepared = { principal, conversationId: target.conversationId, sessionId: next.session_id,
+        sessionKey: next.session_key, initialAgent: target.initialAgent, model: target.model };
+      rememberPreparation(storageKey, prepared);
+      if (reviewThinking) chooseDraftThinking();
+      if (actor.user) {
+        const latest = { ...readChatDraft(draftKey), text: previewText.current };
+        const id = prompt !== undefined && previewText.current.trim() === prompt
+          ? submitNativeTurn(prepared, prompt, () => workContext, latest.files) : undefined;
+        const delivery = id && nativeChatOutbox.snapshot(prepared)?.item;
+        const savedDraft = writeChatDraft(draftKey, delivery && delivery.id === id ? { ...latest, submission: {
+          id, text: latest.text, files: latest.files.map(file => file.id), startedAt: delivery.createdAt, nativeSessionId: next.session_id,
+        } } : latest);
+        if (stagedDraftKey && savedDraft) writeChatDraft(stagedDraftKey, { text: '', files: [] });
+      }
+      setInitialControl(composerControl(control));
+      setInitialPlusSection(control === 'add' ? target.plusSection : undefined);
+      setScope(prepared);
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        if (error instanceof ApiError && error.code === 'CORE_CHAT_INITIAL_MODEL_NOT_AVAILABLE') {
+          if (stagedDraftKey && writeChatDraft(stagedDraftKey, { ...readChatDraft(draftKey), text: previewText.current })) {
+            writeChatDraft(draftKey, { text: '', files: [] });
+          }
+          try { sessionStorage.removeItem(storageKey); } catch { /* Safe to keep checking this untouched attempt. */ }
+          attemptRef.current = undefined;
+          setAttempt(undefined);
+          setModelRejected(true);
+          return;
+        }
+        const absent = error instanceof ApiError && error.code === 'CORE_CHAT_PREPARATION_NOT_OBSERVED';
+        const effort = error instanceof ApiError && error.code === 'CORE_CHAT_INITIAL_THINKING_UNCONFIRMED';
+        setPreparationAbsent(absent);
+        setThinkingUnconfirmed(effort);
+        setNotice(absent ? 'Gateway todavía no muestra la sesión. Tu mensaje sigue en el borrador.'
+          : effort ? 'El nivel de razonamiento no se confirmó. Puedes consultarlo o abrir el borrador para ajustarlo.'
+          : error instanceof ApiError && error.code === 'CORE_CHAT_PREPARATION_READ_TIMEOUT'
+            ? 'Gateway no respondió al consultar la conversación. Puedes volver a comprobarla. El borrador se conserva.'
+          : error instanceof ApiError && error.code === 'CORE_CHAT_INITIAL_MODEL_UNCONFIRMED'
+            ? 'La sesión no confirma el modelo elegido. Tu mensaje sigue en el borrador.'
+          : error instanceof ApiError && error.status === 403 ? 'No tienes acceso a ese agente.'
+            : 'No se pudo confirmar la sesión. Volver a comprobar conserva la misma conversación.');
+      }
+    } finally {
+      if (!abort.signal.aborted) setWaiting(false);
+      if (preparation.current === abort) preparation.current = undefined;
+    }
+  };
+
+  return <section className="chat-new-session" aria-label="Borrador de nueva conversación" data-draft-menu-boundary>
+    <div className="chat-new-session__welcome">
+      <div className="chat-new-session__identity">
+        {selected ? <AgentAvatar avatar={selected.avatar ?? null} name={selected.name} title={selected.display_name} color={selected.color} size={narrow ? 56 : 68} />
+          : <span className="chat-new-session__avatar" aria-hidden="true"><Bot size={38} /></span>}
+        <h2>{canChooseAgent ? <DropdownMenu>
+          <DropdownMenuTrigger asChild><button className="chat-new-session__agent-trigger" type="button" aria-label="Agente"
+            disabled={agentLocked}>
+            <span>{selected?.display_name || 'Nueva conversación'}</span><ChevronDown size={17} aria-hidden />
+          </button></DropdownMenuTrigger>
+          <DropdownMenuContent align="center" className="chat-new-session__agent-menu">
+            {visibleRoster.map(row => <DropdownMenuItem key={row.name} role="menuitemradio"
+              aria-checked={row.name === selected?.name} disabled={Boolean(scope && !row.native_agent_id)} onSelect={() => {
+                if (row.name === selected?.name) return;
+                if (!scope) {
+                  setAgent(row.name);
+                  chooseDraftModel();
+                  try { sessionStorage.setItem(draftAgentKey, row.name); } catch { /* Keep the in-memory choice. */ }
+                } else if (row.native_agent_id) onChooseAgent?.(row.native_agent_id);
+              }}>
+              <AgentAvatar avatar={row.avatar ?? null} name={row.name} color={row.color} size={24} />
+              <span>{row.display_name}</span>{row.name === choice && <Check size={14} aria-hidden />}
+            </DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu> : selected?.display_name || 'Nueva conversación'}</h2>
+        <p>{agentUnavailable ? 'El agente elegido no está disponible con tu cuenta.' : 'Escribe un mensaje para empezar.'}</p>
+      </div>
+      {!scope && choice && <ChatDraftDestinations key={choice} agent={choice} disabled={preparationControlsLocked || dictating} />}
+      {scope ? <ChatPaneComposer scope={scope} editorRef={editor} add={undefined} mobile={narrow}
+        initialControl={initialControl} initialPlusSection={initialPlusSection}
+        preparedConfiguration={preparedConfiguration} onChooseAgent={onChooseAgent} /> :
+        <ChatComposerView scopeKey="new-chat-welcome" editorRef={editor} mobile={narrow} keepMobileToolbar draft={preview} setDraft={slash.onDraftChange}
+          menu={slash.menu} onEditorKeyDown={slash.onKeyDown} onEditorSelect={slash.onEditorSelect}
+          send={() => void prepare('send')} canCompose={Boolean(choice)}
+          dictating={dictating} canSend={Boolean(choice && (preview.trim() || files.length) && !dictating && !waiting && !notice && !modelRejected && !unsupportedDraftCommand)}
+          hasAttachments={files.length > 0} preparingAttachments={uploading}
+          disabledReason={unsupportedDraftCommand ? (files.length ? 'Quita los adjuntos para ejecutar un comando.'
+            : readingCommands ? 'Consultando comandos…' : 'Elige un comando disponible.') : undefined}
+          placeholder="Escribe un mensaje…" sending={waiting}
+          add={<ChatComposerPlusMenu available={!preparationControlsLocked && !dictating} uploading={uploading}
+            onFiles={add => void attach(add)} draftCapability={section => void prepare('add', undefined, false, section)} />}
+          onDropFiles={!preparationControlsLocked ? dropped => void attach(dropped) : undefined}
+          onPaste={event => {
+            const pasted = Array.from(event.clipboardData.files);
+            if (!pasted.length || preparationControlsLocked) return;
+            event.preventDefault();
+            void attach(pasted);
+          }}
+          attachmentPreview={<ChatComposerAttachmentList files={files} locked={() => waiting || Boolean(notice)} onRemove={id => {
+            if (!welcomeDraftKey) return;
+            const latest = readChatDraft(welcomeDraftKey);
+            const remaining = latest.files.filter(file => file.id !== id);
+            if (writeChatDraft(welcomeDraftKey, { ...latest, files: remaining })) setFiles(remaining);
+          }} />}
+          permissions={<button type="button" className="btn btn--ghost btn--icon" aria-label="Permisos"
+            disabled={preparationControlsLocked || modelRejected || dictating} onClick={() => void prepare('permissions')}><ShieldCheck size={16} aria-hidden="true" /></button>}
+          model={<ChatDraftModelPicker key={choice} {...modelCatalog} model={stagedModel} disabled={preparationControlsLocked}
+            onChoose={id => chooseDraftModel(id ? { agent: choice, id } : undefined)} />}
+          reasoning={effectiveDraftModel && effortLevels && effortLevels.length > 0 && <ChatDraftEffortPicker key={effectiveDraftModel}
+            levels={effortLevels} initial={effortOptions?.thinkingDefault}
+            value={stagedThinking?.model === effectiveDraftModel ? stagedThinking?.level : undefined} disabled={preparationControlsLocked}
+            onChoose={level => chooseDraftThinking(level ? { agent: choice, model: effectiveDraftModel, level } : undefined)} />}
+          microphone={userId && choice && <ComposerMicrophone nativePicker actorId={userId} generation={generation}
+            conversationId={null} draftAgent={choice} draftRouteAgent={nativeAgent}
+            canDictate={connected && !preparationControlsLocked} ownsPresentation={() => voiceOwner.current === choice && !preparation.current}
+            onDictationPhase={phase => setVoice({ agent: choice, phase })}
+            onStart={() => {
+              const input = editor.current;
+              dictationSelection.current = input ? { start: input.selectionStart, end: input.selectionEnd, value: input.value } : null;
+              input?.focus({ preventScroll: true });
+            }}
+            onFinal={text => {
+              if (voiceOwner.current !== choice || useAuthStore.getState().sessionGeneration !== generation) return;
+              const input = editor.current;
+              const value = previewText.current;
+              const position = input?.value === value ? { start: input.selectionStart, end: input.selectionEnd } : { start: value.length, end: value.length };
+              const insertion = placeComposerDictation(text, dictationSelection.current, { ...position, value }, true);
+              dictationSelection.current = null;
+              if (!insertion.changed) return;
+              dictationCaret.current = { value: insertion.value, caret: insertion.caret };
+              updatePreview(insertion.value);
+            }} />}
+          notices={<>{waiting && <p role="status">Preparando conversación…</p>}
+            {attachmentNotice && <p role="alert">{attachmentNotice}</p>}{notice ? <p role="alert">{notice} <button type="button" className="btn"
+            onClick={() => void prepare(composerControl(attempt?.control ?? 'editor') ?? 'editor', preparationAbsent ? undefined : 'observe')}>
+            {preparationAbsent ? 'Preparar esta conversación' : 'Volver a comprobar'}
+          </button>{thinkingUnconfirmed && <button type="button" className="btn" onClick={() => void prepare('editor', 'observe', true)}>
+            Abrir borrador</button>}</p> : modelRejected ? <p role="alert">El modelo elegido ya no está disponible para este agente. Elige otro modelo.</p>
+            : commandDraft && commandsHere && !commandsHere.commands ? <p role="status">
+            No se pudieron consultar los comandos de este agente. <button type="button" className="btn"
+              onClick={() => setCommandCatalog(undefined)}>Volver a comprobar</button></p> : undefined}</>} />}
+      {(recents.length > 0 || offerSuggestions) && <div className="chat-new-session__secondary" data-faded={fadeRecents || undefined}
+        aria-hidden={fadeRecents || undefined} inert={fadeRecents}>
+        <div className="chat-new-session__secondary-inner">
+          {recents.length ? <div className="chat-new-session__recents">
+            <h3>Chats recientes</h3>
+            {recents.map(row => <button key={row.id} type="button" onClick={() => onCreated(row.id)}>
+              <span>{stripInternalRuntimeContext(row.first_message) || 'Conversación'}</span>
+              <time dateTime={row.updated_at}>{formatRecentTime(row.updated_at)}</time>
+            </button>)}
+          </div> : <div className="chat-new-session__suggestions" role="group" aria-label="Sugerencias para empezar">
+            {welcomePrompts.map(prompt => <button key={prompt} type="button" className="btn"
+              disabled={preparationControlsLocked || modelRejected || uploading || dictating || !connected}
+              onClick={() => { updatePreview(prompt); void prepare('send'); }}>{prompt}</button>)}
+          </div>}
+        </div>
+      </div>}
+    </div>
+  </section>;
+}

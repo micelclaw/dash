@@ -328,7 +328,7 @@ export function Component() {
     if (!searchQuery.trim()) return [];
     const results = searchSettings(searchQuery).filter(result => result.entry.sectionId !== 'configuration-migration' || configurationAvailability.available);
     // Filter out admin-only results when not admin.
-    return isAdmin ? results : results.filter((r) => r.entry.groupId !== 'admin');
+    return isAdmin ? results : results.filter((r) => r.entry.groupId !== 'admin' && r.entry.sectionId !== 'devices');
   }, [searchQuery, isAdmin, configurationAvailability.available]);
 
   useEffect(() => {
@@ -342,7 +342,7 @@ export function Component() {
     // 'raw' no está en SECTION_REGISTRY (es una página standalone a la que se
     // redirige, ver useEffect de redirectedSection), pero SÍ es un destino de
     // búsqueda válido; lo incluimos para que el checker no lo marque fantasma.
-    if (import.meta.env.DEV) validateSearchIndex([...KNOWN_SECTION_IDS, 'raw']);
+    if (import.meta.env.DEV) validateSearchIndex([...KNOWN_SECTION_IDS, 'raw', 'devices']);
   }, []);
 
   if (loading && !settings) {
@@ -408,7 +408,7 @@ export function Component() {
                   type="button"
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => {
-                    navigate(target, { replace: true });
+                    navigate(target, { replace: r.entry.sectionId !== 'devices' });
                     setSearchQuery('');
                     onPick?.(target);
                   }}

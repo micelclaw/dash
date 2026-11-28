@@ -1,0 +1,310 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · components/chat-files-panel.tsx and chat-session-workspace-desktop.tsx.
+ */
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { FileText, PanelLeft, Paperclip } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import type { ChatArtifactReference, ChatFileEntry, ChatFilePreview, ChatFileScope } from '@/services/openclaw-chat-files.service';
+import { isChatArtifactId } from '@/lib/openclaw-chat-artifact';
+import { ChatSidebarFileView, type ChatFileCloseHandle, type ChatFileReaderMode } from './chat-sidebar-file-view';
+import { WorkspaceCatalog } from './chat-session-workspace-catalog-view';
+import { PanelTabStrip } from './panel-tab-strip';
+import { chatFileDraftKey, readChatFileDraft, retainChatFileDraft } from './chat-file-drafts';
+import { loadChatFileWrap, saveChatFileWrap } from './chat-file-reader';
+import { isWorkspaceFileLine, isWorkspaceRelativePath as relativePath, type WorkspaceFileLocation, type WorkspaceFileTarget } from './chat-workspace-file-link';
+
+export type ReviewFileAction = 'open' | ChatFileReaderMode | 'reveal';
+
+type Props = {
+  principal: string;
+  instance?: string;
+  scope: ChatFileScope;
+  presented: boolean;
+  presentationEpoch?: number;
+  narrow: boolean;
+  requestedFile?: ChatFileEntry;
+  requestedAction?: ReviewFileAction;
+  requestedLine?: number;
+  requestedArtifact?: ChatArtifactReference;
+  requestedCatalog?: number;
+  onAttach?: (file: ChatFilePreview, signal: AbortSignal) => Promise<void>;
+  onDirtyChanged?: (dirty: boolean) => void;
+};
+
+type FileTab = { id: string } & ({ entry: ChatFileEntry; location?: WorkspaceFileLocation;
+  requestedMode?: { mode: ChatFileReaderMode } } | { artifact: ChatArtifactReference });
+type WorkspaceView = { folder: string; tabs: FileTab[]; activeId: string | null; treeVisible: boolean };
+type CloseRequest = { tab: FileTab; resolve: (closed: boolean) => void; saving: boolean };
+const empty: WorkspaceView = { folder: '', tabs: [], activeId: null, treeVisible: true };
+const fileTabName = (tab: FileTab) => 'entry' in tab ? tab.entry.name : tab.artifact.name;
+
+function openFileTab(tabs: FileTab[], next: FileTab) {
+  if (!tabs.some(tab => tab.id === next.id)) return [...tabs, next];
+  return tabs.map(tab => {
+    if (tab.id !== next.id) return tab;
+    if ('artifact' in tab && 'artifact' in next) return { ...tab, artifact: {
+      ...tab.artifact, ...next.artifact,
+      playback: next.artifact.playback ?? tab.artifact.playback,
+      voiceNote: next.artifact.voiceNote ?? tab.artifact.voiceNote,
+    } };
+    return 'entry' in tab && 'entry' in next && (next.location || next.requestedMode)
+      ? { ...tab, location: next.location, requestedMode: next.requestedMode } : tab;
+  });
+}
+
+function readWorkspace(key: string): WorkspaceView {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return empty;
+    const value = JSON.parse(raw) as Partial<WorkspaceView>;
+    const tabs = Array.isArray(value.tabs) ? value.tabs.filter(tab => {
+      if (typeof tab?.id !== 'string') return false;
+      if ('artifact' in tab) return isChatArtifactId(tab.artifact?.id) &&
+        tab.id === `artifact:${tab.artifact.id}` && typeof tab.artifact.name === 'string';
+      return tab.id === tab.entry?.path && relativePath(tab.entry.path) && typeof tab.entry.name === 'string' && tab.entry.kind === 'file';
+    }) : [];
+    const activeId = tabs.some(tab => tab.id === value.activeId) ? value.activeId! : null;
+    return { folder: relativePath(value.folder, true) ? value.folder : '', tabs, activeId,
+      treeVisible: activeId === null || value.treeVisible === true };
+  } catch { return empty; }
+}
+
+function storeWorkspace(key: string, state: WorkspaceView) {
+  try { sessionStorage.setItem(key, JSON.stringify(state)); } catch { /* layout remains usable in memory */ }
+}
+
+export function ChatFilesPanel(props: Props) {
+  const { principal, scope, instance } = props;
+  const key = `micelclaw.chat.files:${JSON.stringify([principal, scope.conversationId, scope.sessionId])}${instance ? `:${instance}` : ''}`;
+  return <FilesForScope key={key} layoutKey={key} {...props} />;
+}
+
+function FilesForScope({ layoutKey, scope, principal, instance, presented, presentationEpoch = 0, narrow, onAttach, onDirtyChanged,
+  requestedFile, requestedAction, requestedLine, requestedArtifact, requestedCatalog }: Props & { layoutKey: string }) {
+  const dom = useId();
+  const [workspace, setWorkspace] = useState(() => readWorkspace(layoutKey));
+  const [mobileWrap, setMobileWrap] = useState(() => loadChatFileWrap(principal));
+  const liveWorkspace = useRef(workspace);
+  const tree = workspace.treeVisible;
+  const [searchRequest, setSearchRequest] = useState(0);
+  const [revealed, setRevealed] = useState<{ path?: string; artifactId?: string; version: number }>({ version: 0 });
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set(workspace.tabs.flatMap(tab =>
+    readChatFileDraft(chatFileDraftKey(scope, principal, instance, tab.id)) ? [tab.id] : [])));
+  const editors = useRef(new Map<string, ChatFileCloseHandle>());
+  const pendingClose = useRef<CloseRequest | undefined>(undefined);
+  const [closeTarget, setCloseTarget] = useState<FileTab>();
+  const [closingSave, setClosingSave] = useState(false);
+  const cancelClose = useRef<HTMLButtonElement>(null);
+  const explorer = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { liveWorkspace.current = workspace; }, [workspace]);
+  useLayoutEffect(() => () => {
+    const request = pendingClose.current;
+    pendingClose.current = undefined;
+    request?.resolve(false);
+    if (request) queueMicrotask(() => {
+      setCloseTarget(current => current === request.tab ? undefined : current);
+      setClosingSave(false);
+    });
+  }, [presented]);
+  useEffect(() => { onDirtyChanged?.(dirty.size > 0); }, [dirty, onDirtyChanged]);
+  const [selectionEpoch, setSelectionEpoch] = useState(0);
+  const [handledRequest, setHandledRequest] = useState<ChatFileEntry | ChatArtifactReference | number>();
+  const incomingFile = requestedFile?.kind === 'file' && relativePath(requestedFile.path) ? requestedFile : undefined;
+  const incomingArtifact = requestedArtifact && isChatArtifactId(requestedArtifact.id) ? requestedArtifact : undefined;
+  const incomingRequest = incomingArtifact ?? incomingFile ?? requestedCatalog;
+  const applyingRequest = incomingRequest !== undefined && handledRequest !== incomingRequest;
+  const focusRequestedFile = useRef<string | undefined>(undefined);
+  const focusCatalog = useRef(false);
+  const catalog = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (presented && tree && focusCatalog.current) {
+      focusCatalog.current = false;
+      catalog.current?.querySelector<HTMLElement>('.chat-workspace-browser__toolbar :is(input,button)')?.focus({ preventScroll: true });
+    }
+    const path = focusRequestedFile.current;
+    if (!presented || !path || workspace.activeId !== path) return;
+    focusRequestedFile.current = undefined;
+    const tab = document.getElementById(`${dom}-${encodeURIComponent(path)}-tab`);
+    if (tab?.getAttribute('aria-selected') === 'true' && !tab.closest('[hidden], [inert]')) tab.focus({ preventScroll: true });
+  }, [dom, presented, tree, workspace]);
+  useEffect(() => {
+    if (!presented || !applyingRequest) return;
+    const reveal = requestedAction === 'reveal' ? incomingFile?.path : undefined;
+    const mode = requestedAction === 'reading' || requestedAction === 'highlighted' || requestedAction === 'plain'
+      ? requestedAction : undefined;
+    const tab: FileTab | undefined = incomingArtifact
+      ? { id: `artifact:${incomingArtifact.id}`, artifact: incomingArtifact }
+      : incomingFile && !reveal
+        ? { id: incomingFile.path, entry: incomingFile, ...(isWorkspaceFileLine(requestedLine) && { location: { line: requestedLine } }),
+          ...(mode && { requestedMode: { mode } }) }
+        : undefined;
+    const frame = requestAnimationFrame(() => {
+      setHandledRequest(incomingRequest);
+      const current = liveWorkspace.current;
+      const next = reveal ? { ...current, folder: reveal.split('/').slice(0, -1).join('/'), treeVisible: true }
+        : tab ? { ...current, tabs: openFileTab(current.tabs, tab), activeId: tab.id,
+          treeVisible: !narrow && current.activeId !== null && current.treeVisible }
+        : { ...current, folder: '', activeId: null, treeVisible: true };
+      if (tab) focusRequestedFile.current = tab.id;
+      else if (!reveal) focusCatalog.current = true;
+      setWorkspace(next);
+      storeWorkspace(layoutKey, next);
+      setSelectionEpoch(value => value + 1);
+      if (reveal) setRevealed(previous => ({ path: reveal, version: previous.version + 1 }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [applyingRequest, incomingArtifact, incomingFile, incomingRequest, layoutKey, narrow, presented, requestedAction, requestedLine]);
+  const domId = (tab: FileTab) => `${dom}-${encodeURIComponent(tab.id)}`;
+  const update = (next: WorkspaceView) => {
+    if (next.activeId !== workspace.activeId) setSelectionEpoch(value => value + 1);
+    setWorkspace(next);
+    storeWorkspace(layoutKey, next);
+  };
+
+  function browse(path: string) {
+    update({ ...workspace, folder: path, treeVisible: true });
+  }
+  function revealFile(path: string) {
+    if (!relativePath(path)) return;
+    browse(path.split('/').slice(0, -1).join('/'));
+    setRevealed(previous => ({ path, version: previous.version + 1 }));
+  }
+  function openFile(entry: ChatFileEntry) {
+    const id = entry.path;
+    const tabs = workspace.tabs.some(tab => tab.id === id) ? workspace.tabs : [...workspace.tabs, { id, entry }];
+    update({ ...workspace, tabs, activeId: id, treeVisible: !narrow && workspace.activeId !== null && tree });
+  }
+  function openLinkedFile(target: WorkspaceFileTarget) {
+    if (!presented || !relativePath(target.path)) return;
+    const location = isWorkspaceFileLine(target.line) ? { line: target.line } : undefined;
+    const tabs = openFileTab(workspace.tabs, { id: target.path, location,
+      entry: { path: target.path, name: target.path.split('/').at(-1)!, kind: 'file' } });
+    focusRequestedFile.current = target.path;
+    update({ ...workspace, tabs, activeId: target.path, treeVisible: !narrow && workspace.activeId !== null && tree });
+  }
+  function openArtifact(artifact: ChatArtifactReference) {
+    const id = `artifact:${artifact.id}`;
+    const tabs = workspace.tabs.some(tab => tab.id === id) ? workspace.tabs : [...workspace.tabs, { id, artifact }];
+    update({ ...workspace, tabs, activeId: id, treeVisible: !narrow && workspace.activeId !== null && tree });
+  }
+  function revealArtifact(artifactId: string) {
+    browse('');
+    setRevealed(previous => ({ artifactId, version: previous.version + 1 }));
+  }
+  function removeFile(id: string) {
+    const current = liveWorkspace.current;
+    const index = current.tabs.findIndex(tab => tab.id === id);
+    if (index < 0) return false;
+    const tabs = current.tabs.filter(tab => tab.id !== id);
+    const activeId = current.activeId === id ? (tabs[index] ?? tabs[index - 1])?.id ?? null : current.activeId;
+    update({ ...current, tabs, activeId, treeVisible: activeId === null || current.treeVisible });
+    retainChatFileDraft(chatFileDraftKey(scope, principal, instance, id));
+    setDirty(previous => new Set([...previous].filter(path => path !== id)));
+    return true;
+  }
+  function closeFile(id: string) {
+    const tab = workspace.tabs.find(tab => tab.id === id);
+    if (!tab || !presented || pendingClose.current || editors.current.get(id)?.busy()) return false;
+    if (!dirty.has(id)) return removeFile(id);
+    if (workspace.activeId !== id || narrow && tree) update({ ...workspace, activeId: id, treeVisible: !narrow && tree });
+    return new Promise<boolean>(resolve => {
+      pendingClose.current = { tab, resolve, saving: false };
+      setCloseTarget(tab);
+    });
+  }
+  async function decideClose(choice: 'save' | 'discard' | 'cancel') {
+    const request = pendingClose.current;
+    if (!request || request.saving) return;
+    const editor = editors.current.get(request.tab.id);
+    if (choice !== 'cancel' && editor?.busy()) return;
+    let close = choice === 'discard';
+    if (choice === 'save') {
+      request.saving = true;
+      setClosingSave(true);
+      close = await editor?.save() === true;
+      if (pendingClose.current !== request) return;
+      if (!close) toast.info('El archivo sigue abierto. Comprueba el estado de la edición.');
+    }
+    pendingClose.current = undefined;
+    const removed = close && removeFile(request.tab.id);
+    setClosingSave(false);
+    setCloseTarget(undefined);
+    request.resolve(removed);
+  }
+
+  return <div className="chat-session-workspace">
+    <div className="chat-session-workspace__tabs" hidden={tree && !workspace.tabs.length}>
+      {(narrow || !workspace.activeId) && <button ref={explorer} type="button" className="btn" aria-pressed={tree} aria-label="Explorador"
+        onClick={() => update({ ...workspace, treeVisible: !tree })}><PanelLeft size={16} aria-hidden="true" /></button>}
+      <PanelTabStrip label="Archivos abiertos" activeId={workspace.activeId}
+        onSelect={id => update({ ...workspace, activeId: id, treeVisible: !narrow && tree })}
+        onClose={closeFile}
+        onReorder={(source, target, placement) => {
+          const selected = workspace.tabs.find(tab => tab.id === source);
+          const remaining = workspace.tabs.filter(tab => tab.id !== source);
+          const index = remaining.findIndex(tab => tab.id === target);
+          if (selected && index >= 0) {
+            remaining.splice(index + (placement === 'after' ? 1 : 0), 0, selected);
+            update({ ...workspace, tabs: remaining });
+          }
+        }}
+        tabs={workspace.tabs.map(tab => ({ id: tab.id, label: fileTabName(tab), domId: `${domId(tab)}-tab`,
+          contentId: `${domId(tab)}-file`, icon: 'artifact' in tab ? <Paperclip size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />,
+          closeLabel: `Cerrar ${fileTabName(tab)}` }))} />
+    </div>
+    <div className="chat-session-workspace__content">
+      <div ref={catalog} hidden={!tree} className="chat-session-workspace__catalog">
+        <WorkspaceCatalog narrow={narrow} key={revealed.version} scope={scope} presented={presented && tree && !applyingRequest} accessEpoch={presentationEpoch}
+          path={workspace.folder} reveal={revealed.path} revealArtifact={revealed.artifactId} onBrowsePath={browse}
+          openFile={openFile} openArtifact={openArtifact} selected={workspace.activeId ?? undefined} searchRequest={searchRequest} />
+      </div>
+      {workspace.tabs.map(tab => {
+        const visible = workspace.activeId === tab.id && (!narrow || !tree);
+        return <div className="chat-session-workspace__reader" key={tab.id} hidden={!visible} inert={!visible || !presented || applyingRequest}
+          role="tabpanel" id={`${domId(tab)}-file`} aria-labelledby={`${domId(tab)}-tab`}>
+          <ChatSidebarFileView scope={scope} path={'entry' in tab ? tab.entry.path : tab.id} artifact={'artifact' in tab ? tab.artifact : undefined}
+            location={'entry' in tab && isWorkspaceFileLine(tab.location?.line) ? tab.location : undefined} openLinkedFile={openLinkedFile}
+            requestedMode={'entry' in tab ? tab.requestedMode : undefined}
+            principal={principal} instance={instance} presented={presented && visible && !applyingRequest} narrow={narrow}
+            workspaceNavigation={!narrow ? {
+              treeVisible: tree,
+              toggleTree: () => update({ ...workspace, treeVisible: !tree }),
+              findFiles: () => { update({ ...workspace, treeVisible: true }); setSearchRequest(value => value + 1); },
+            } : undefined}
+            mobileWrap={mobileWrap} onMobileWrapChange={next => {
+              saveChatFileWrap(principal, next);
+              setMobileWrap(next);
+            }}
+            accessEpoch={`${presentationEpoch}:${selectionEpoch}`} reveal={browse}
+            revealFile={'artifact' in tab ? () => revealArtifact(tab.artifact.id) : revealFile} attach={onAttach}
+            closeHandle={editor => { if (editor) editors.current.set(tab.id, editor); else editors.current.delete(tab.id); }}
+            dirtyChanged={value => setDirty(previous => {
+              const next = new Set(previous);
+              if (value) next.add(tab.id);
+              else next.delete(tab.id);
+              return next;
+            })} />
+        </div>;
+      })}
+    </div>
+    <Dialog open={Boolean(presented && closeTarget)} onOpenChange={open => { if (!open) void decideClose('cancel'); }}>
+      <DialogContent onEscapeKeyDown={event => { if (closingSave) event.preventDefault(); }}
+        onOpenAutoFocus={event => { event.preventDefault(); cancelClose.current?.focus(); }}
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          const target = liveWorkspace.current.tabs.find(tab => tab.id === liveWorkspace.current.activeId);
+          (target ? document.getElementById(`${domId(target)}-tab`) : explorer.current)?.focus();
+        }}>
+        <DialogTitle>Cerrar archivo con cambios</DialogTitle>
+        <DialogDescription>«{closeTarget ? fileTabName(closeTarget) : ''}» tiene cambios sin guardar.</DialogDescription>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button ref={cancelClose} type="button" variant="outline" disabled={closingSave} onClick={() => void decideClose('cancel')}>Cancelar</Button>
+          <Button type="button" variant="ghost" disabled={closingSave} onClick={() => void decideClose('discard')}>Descartar</Button>
+          <Button type="button" disabled={closingSave} onClick={() => void decideClose('save')}>{closingSave ? 'Guardando…' : 'Guardar'}</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  </div>;
+}

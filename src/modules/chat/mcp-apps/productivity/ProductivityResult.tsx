@@ -21,7 +21,12 @@ export default function ProductivityResult({ chat, resource }: { chat: string; r
   const epoch = useChatWorkspaceStore.getState().byConversation[chat]?.epoch;
   if (epoch === undefined || !isProductivityLaunchCurrent(chat, item.reference, epoch, viewEpoch)) return;
   const controller = new AbortController();
-  void mcpAppsService.launchProductivity(chat, item.reference, controller.signal).then(view => {
+  // Start once the pane commit has settled; a visibility cleanup or React's
+  // development effect replay can retire the view before it makes any request.
+  void Promise.resolve().then(() => {
+   controller.signal.throwIfAborted();
+   return mcpAppsService.launchProductivity(chat, item.reference, controller.signal);
+  }).then(view => {
    const context = parseProductivityContext(view.host_context['micelclaw/productivity'], item.reference.area);
    if (controller.signal.aborted || useAuthStore.getState().sessionGeneration !== generation || !isProductivityLaunchCurrent(chat, item.reference, epoch, viewEpoch) || latest.current.reference.id !== referenceId || item.reference.erp_profile_id && useProfileStore.getState().activeProfileId !== item.reference.erp_profile_id) { void mcpAppsService.close(chat, view).catch(() => {}); return; }
    if (!context || context.id !== referenceId || context.conversation_id !== chat || context.erp_profile_id !== item.reference.erp_profile_id) { void mcpAppsService.close(chat, view).catch(() => {}); throw new Error('La referencia de la vista no coincide.'); }

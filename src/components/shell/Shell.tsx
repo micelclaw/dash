@@ -60,14 +60,21 @@ import { useAppAccessStore } from '@/stores/app-access.store';
 import { useUiModulesStore } from '@/stores/ui-modules.store';
 import { useEntityTypesStore } from '@/stores/entity-types.store';
 import { AppAccessGate } from '@/components/shell/AppAccessGate';
-import { NativeChatEntry } from '@/components/openclaw/NativeChatEntry';
 import { useStudioGenerationStreamsSubscription } from '@/modules/studio/streams/studio-generation-streams';
 import { useChatWorkspaceAccess } from '@/hooks/use-chat-workspace-access';
+import '@/lib/chat-workspace-session';
 import { useChatStreamSubscription } from '@/hooks/use-chat-stream-subscription';
 import { useChatReconcile } from '@/hooks/use-chat-reconcile';
 import { useChatLedgerSubscription } from '@/hooks/use-chat-ledger-subscription';
+import { useBrowserSessionSubscription } from '@/hooks/use-browser-session';
+import { useCanvasEvents } from '@/hooks/use-canvas-events';
 import { useDeepLinks } from '@/hooks/use-deep-links';
 import { useCoreWebSocket } from '@/hooks/use-core-websocket';
+
+function ChatResourceSubscriptions() {
+  useCanvasEvents(false);
+  return null;
+}
 
 export function Shell() {
   useSynchronizedUiPreferences();
@@ -89,8 +96,6 @@ export function Shell() {
   const userRole = useAuthStore((s) => s.user?.role);
   const isAdmin = userRole === 'owner' || userRole === 'admin';
   const isChatPage = location.pathname === '/chat';
-  const chatParams = new URLSearchParams(location.search);
-  const nativeConversationId = isChatPage && chatParams.get('view') === 'native' ? chatParams.get('conversation') : null;
 
   // Rutas "inmersivas": interfaces ricas de dibujo (whiteboard/Excalidraw y editor de
   // diagramas/ReactFlow) que necesitan todo el lienzo. En ellas ocultamos TopBar y la
@@ -197,8 +202,9 @@ export function Shell() {
   // + reconciliación desde DB al reconectar/volver-a-pestaña. DB-authoritative.
   useChatWorkspaceAccess();
   useChatStreamSubscription();
-  useChatReconcile();
+  useChatReconcile(isChatPage);
   useChatLedgerSubscription();
+  useBrowserSessionSubscription();
 
   // Fetch services on mount
   const fetchServices = useServicesStore((s) => s.fetchServices);
@@ -492,9 +498,7 @@ export function Shell() {
       tool_calls: toolCalls,
     });
     // Clear the "Esperando…" placeholder if it was for this conversation.
-    if (store.streamingMessage?.conversationId === data.conversation_id) {
-      store.setStreamingMessage(null);
-    }
+    store.clearStream(data.conversation_id);
   }, [postYieldEvent]);
 
   // Sub-agent messages (from the parent's delegation): the mirror
@@ -674,6 +678,7 @@ export function Shell() {
 
   return (
     <TooltipProvider>
+      <ChatResourceSubscriptions />
       <div className="shell-root" style={{ position: 'fixed', inset: 0, display: 'flex', overflow: 'hidden', background: 'var(--bg)', paddingTop: 0 }}>
 
         {/* Desktop sidebar (en móvil se sustituye por la bottom-nav de abajo).
@@ -687,15 +692,14 @@ export function Shell() {
           {!isImmersive && <TopBar onOpenCommandPalette={openPalette} />}
           {!isImmersive && <UiPreferencesNotice />}
 
-          {/* Content + BottomBar */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <div style={{ flex: 1, overflow: 'auto', position: 'relative', display: 'flex', flexDirection: 'column' }}>
-              <AppAccessGate>{nativeConversationId ? <NativeChatEntry conversationId={nativeConversationId} /> : <Outlet />}</AppAccessGate>
+          <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <div data-testid="shell-module-content" className="isolate" style={{ flex: 1, overflow: 'auto', position: 'relative', display: 'flex', flexDirection: 'column' }}>
+              <AppAccessGate>
+                <Outlet />
+              </AppAccessGate>
             </div>
-            {/* Móvil (teléfono, cualquier orientación): nav inferior de 5 slots
-                (Hoy/Chat/+/Buscar/Más). Escritorio: la BottomBar de chat acoplada
-                (salvo en /chat). En rutas inmersivas se ocultan ambas. */}
-            {!isImmersive && (isPhone ? (!keyboardOpen && <MobileBottomNav />) : (!isChatPage && <BottomBar />))}
+            {!isImmersive && isPhone && !keyboardOpen && <MobileBottomNav />}
+            {!isImmersive && !isChatPage && <BottomBar compact={isPhone} aboveNavigation={isPhone && !keyboardOpen} modulePath={location.pathname} />}
           </div>
         </div>
 

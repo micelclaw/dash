@@ -1,0 +1,176 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · chat-outbox-admissions.ts and chat-send-ack.ts.
+ */
+import { matchChatAdmission, sameChatSendScope, type ChatAdmission, type ChatQueueItem, type ChatSendScope } from './chat-send-contract.ts';
+import { readChatAdmissionEvidence } from '../../../lib/chat-composer-draft.ts';
+
+type Delivery = Readonly<{ item: ChatQueueItem; terminal?: boolean } & (
+  { state: 'waiting-ack' | 'unconfirmed' } |
+  { state: 'rejected'; detail?: string } |
+  { state: 'admitted'; admission: ChatAdmission }
+)>;
+type AdmissionDeps = {
+  send: (item: ChatQueueItem) => boolean;
+  readReceipt: (item: ChatQueueItem, signal: AbortSignal) => Promise<unknown>;
+  deadlineMs: number;
+  onAdmitted?: (item: ChatQueueItem) => void;
+  onRejected?: (item: ChatQueueItem) => void;
+  onSettled?: (item: ChatQueueItem) => void;
+};
+
+const scopeKey = (scope: ChatSendScope) => JSON.stringify([scope.principal, scope.conversationId, scope.sessionKey, scope.sessionId]);
+export const runtimeChangedNotice = 'Core se recargó antes de enviar el mensaje. El borrador se conserva.';
+
+export function projectChatReceipt(item: ChatQueueItem,
+  receipt: { id: string; admission?: unknown; terminal?: unknown; rejection?: unknown } | undefined, statusCompleted: boolean) {
+  if (receipt?.id !== item.id) return;
+  const rejection = receipt.rejection as { code?: unknown; sessionId?: unknown; session_id?: unknown } | null | undefined;
+  if (receipt.admission == null && rejection?.code === 'CORE_CHAT_RUNTIME_CHANGED' &&
+      (rejection.sessionId ?? rejection.session_id) === item.scope.sessionId) {
+    return { conversation_id: item.scope.conversationId, client_temp_id: item.id, native_session_id: item.scope.sessionId,
+      rejection_code: rejection.code };
+  }
+  const admitted = readChatAdmissionEvidence(receipt.admission);
+  if (!admitted || admitted.session !== item.scope.sessionId) return;
+  const terminal = receipt.terminal as { sessionId?: unknown; session_id?: unknown; runId?: unknown; run_id?: unknown } | null | undefined;
+  return { conversation_id: item.scope.conversationId, client_temp_id: receipt.id,
+    native_session_id: admitted.session, gateway_run_id: admitted.run,
+    method: admitted.method, status: admitted.status,
+    committed_result: (terminal?.sessionId ?? terminal?.session_id) === admitted.session &&
+      (terminal?.runId ?? terminal?.run_id) === admitted.run ||
+      statusCompleted && admitted.method === 'chat.send' };
+}
+
+/** One admission lane per physical session and actor, with read-only recovery. */
+export function createChatOutboxAdmissions(deps: AdmissionDeps) {
+  const deliveries = new Map<string, Delivery>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const receiptReads = new Map<string, AbortController>();
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+
+  function set(key: string, result: Delivery) {
+    clearTimeout(timers.get(key));
+    timers.delete(key);
+    deliveries.set(key, result);
+    if (result.state === 'rejected' || result.state === 'admitted' && result.terminal) deps.onSettled?.(result.item);
+    notify();
+  }
+
+  function observeReceipt(scope: ChatSendScope, event: unknown): boolean {
+    const key = scopeKey(scope);
+    const current = deliveries.get(key);
+    if (!current || current.state !== 'waiting-ack' && current.state !== 'unconfirmed') return false;
+    const admission = matchChatAdmission(current.item, scope, event);
+    if (!admission) return false;
+    const terminal = current.terminal || (typeof event === 'object' && event !== null && 'committed_result' in event && event.committed_result === true);
+    set(key, { item: current.item, state: 'admitted', admission, terminal });
+    deps.onAdmitted?.(current.item);
+    return true;
+  }
+
+  function observeRejection(scope: ChatSendScope, submissionId: string, detail?: string) {
+    const key = scopeKey(scope);
+    const current = deliveries.get(key);
+    if (current?.item.id !== submissionId || current.state === 'admitted' || current.state === 'rejected') return false;
+    set(key, { item: current.item, state: 'rejected', detail });
+    deps.onRejected?.(current.item);
+    return true;
+  }
+
+  async function reconcile(scope: ChatSendScope): Promise<boolean> {
+    const key = scopeKey(scope);
+    const delivery = deliveries.get(key);
+    if (!delivery || delivery.state !== 'unconfirmed' && !(delivery.state === 'admitted' && !delivery.terminal) || receiptReads.has(key)) return false;
+    const request = new AbortController();
+    receiptReads.set(key, request);
+    try {
+      const evidence = await deps.readReceipt(delivery.item, request.signal);
+      const newest = deliveries.get(key);
+      if (request.signal.aborted || newest?.item !== delivery.item) return false;
+      if (newest.state === 'unconfirmed') {
+        const rejection = evidence as Record<string, unknown> | null | undefined;
+        if (rejection?.rejection_code === 'CORE_CHAT_RUNTIME_CHANGED' && rejection.client_temp_id === newest.item.id &&
+          rejection.conversation_id === scope.conversationId && rejection.native_session_id === scope.sessionId) {
+          return observeRejection(scope, newest.item.id, runtimeChangedNotice);
+        }
+        return observeReceipt(scope, evidence);
+      }
+      if (newest.state !== 'admitted' || newest.terminal || typeof evidence !== 'object' || evidence === null ||
+        !('committed_result' in evidence) || evidence.committed_result !== true ||
+        matchChatAdmission(newest.item, scope, evidence)?.runId !== newest.admission.runId) return false;
+      set(key, { ...newest, terminal: true });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (receiptReads.get(key) === request) receiptReads.delete(key);
+    }
+  }
+
+  return {
+    snapshot(scope: ChatSendScope) { return deliveries.get(scopeKey(scope)); },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    begin(item: ChatQueueItem, scope: ChatSendScope) {
+      const key = scopeKey(scope);
+      const existing = deliveries.get(key);
+      if (!sameChatSendScope(item.scope, scope) || existing && existing.state !== 'rejected' &&
+        !(existing.state === 'admitted' && existing.terminal)) return false;
+      const pending = { item, state: 'waiting-ack' } as const;
+      set(key, pending);
+      if (!deps.send(item)) {
+        set(key, { item, state: 'rejected' });
+        return false;
+      }
+      if (deliveries.get(key) === pending) {
+        timers.set(key, setTimeout(() => {
+          const current = deliveries.get(key);
+          if (current?.item !== item || current.state !== 'waiting-ack') return;
+          set(key, { item, state: 'unconfirmed', terminal: current.terminal });
+          void reconcile(scope);
+        }, deps.deadlineMs));
+      }
+      return true;
+    },
+    restore(item: ChatQueueItem, scope: ChatSendScope) {
+      const key = scopeKey(scope);
+      const before = deliveries.get(key);
+      if (!sameChatSendScope(item.scope, scope) || before && before.state !== 'rejected' &&
+        !(before.state === 'admitted' && before.terminal)) return false;
+      set(key, { item, state: 'unconfirmed' });
+      return true;
+    },
+    reconcile,
+    observeReceipt,
+    observeTerminal(scope: ChatSendScope, submissionId: string) {
+      const key = scopeKey(scope);
+      const current = deliveries.get(key);
+      if (current?.item.id !== submissionId || current.terminal || current.state === 'rejected') return false;
+      deliveries.set(key, { ...current, terminal: true });
+      if (current.state === 'admitted') deps.onSettled?.(current.item);
+      notify();
+      if (current.state === 'unconfirmed' && !receiptReads.has(key)) void reconcile(scope);
+      return true;
+    },
+    observeRejection,
+    retire(scope: ChatSendScope) {
+      const key = scopeKey(scope);
+      clearTimeout(timers.get(key));
+      timers.delete(key);
+      receiptReads.get(key)?.abort();
+      receiptReads.delete(key);
+      if (deliveries.delete(key)) notify();
+    },
+    clear() {
+      for (const timer of timers.values()) clearTimeout(timer);
+      for (const request of receiptReads.values()) request.abort();
+      timers.clear();
+      receiptReads.clear();
+      deliveries.clear();
+      notify();
+    },
+  };
+}

@@ -1,0 +1,99 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · new-session/model-control-view.tsx · chooser before session creation.
+ */
+import { Check, ChevronDown, Cpu, Search } from 'lucide-react';
+import { useRef, useState, type KeyboardEvent } from 'react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { PROVIDER_LABELS } from '@/modules/gateway/tabs/models/constants';
+import type { ChatModelChoice } from '@/services/openclaw-react-chat.service';
+import { ModelProviderIcon } from './chat-composer-session-controls';
+import { draftModelRef, type useChatDraftModelCatalog } from './use-chat-draft-model-catalog';
+
+export function ChatDraftModelPicker({ catalog, failed, retry, model, disabled, onChoose }: ReturnType<typeof useChatDraftModelCatalog> & {
+  model?: string; disabled: boolean; onChoose: (value: string | undefined) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
+  const field = useRef<HTMLInputElement>(null);
+  const initial = catalog?.initialModel;
+  const initialLabel = catalog?.initialModelName ?? initial;
+  const current = model ?? initial;
+  const label = model ? catalog?.models.find(row => draftModelRef(row) === model)?.name ?? model : initialLabel;
+  const provider = current?.split('/')[0];
+  const query = search.trim().toLowerCase();
+  const modelGroups = new Map<string, ChatModelChoice[]>();
+  for (const row of catalog?.models ?? []) {
+    if (!`${row.name} ${draftModelRef(row)}`.toLowerCase().includes(query)) continue;
+    const rows = modelGroups.get(row.provider);
+    if (rows) rows.push(row); else modelGroups.set(row.provider, [row]);
+  }
+  const select = (value: string | undefined) => { onChoose(value); setOpen(false); };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:is([data-picker-choice],[data-picker-provider]):enabled')];
+    if (!rows.length) return;
+    if (event.target === field.current && event.key === 'Enter' && query) {
+      event.preventDefault(); rows.find(row => row.dataset.pickerChoice)?.click(); return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const index = rows.findIndex(row => row === event.target);
+    if (event.target === field.current && (event.key === 'Home' || event.key === 'End')) return;
+    event.preventDefault();
+    if (index === 0 && event.key === 'ArrowUp') { field.current?.focus(); return; }
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
+      : index < 0 ? (event.key === 'ArrowDown' ? 0 : rows.length - 1)
+        : (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+    rows[next]?.focus();
+  };
+
+  return <Popover open={open && !disabled} onOpenChange={value => {
+    setOpen(value);
+    if (value) { setSearch(''); setExpandedProviders({}); }
+  }}>
+    <PopoverTrigger asChild><button type="button" className="chat-new-session__model btn btn--ghost" aria-label="Modelo"
+      title={current ?? 'Modelo'} disabled={disabled}>
+      {provider ? <ModelProviderIcon provider={provider} size={14} /> : <Cpu size={14} aria-hidden="true" />}
+      <span className="chat-composer-picker-label">{label ?? 'Modelo'}</span><ChevronDown size={12} aria-hidden="true" />
+    </button></PopoverTrigger>
+    <PopoverContent aria-label="Modelo" className="chat-session-picker" data-kind="model" side="top" align="end"
+      collisionPadding={12} sideOffset={6} onKeyDown={onKeyDown} onOpenAutoFocus={event => {
+        event.preventDefault(); field.current?.focus();
+      }} style={{ width: 'min(360px, calc(100vw - 24px))', padding: 8, borderRadius: 14, background: 'var(--surface)' }}>
+      <label className="chat-session-picker__search"><Search size={14} aria-hidden="true" />
+        <input ref={field} type="search" aria-label="Buscar modelos" placeholder="Buscar modelos" value={search}
+          onChange={event => { setSearch(event.currentTarget.value); setExpandedProviders({}); }} /></label>
+      {!catalog && !failed && <p role="status">Consultando los modelos…</p>}
+      {failed && <p role="alert">No se pudieron consultar los modelos del agente.
+        <button className="btn" type="button" onClick={() => { retry(); field.current?.focus(); }}>Volver a consultar</button>
+      </p>}
+      {catalog && <div className="chat-session-picker__models">
+        {!query && <button type="button" data-picker-choice="default" className="chat-session-picker__option" aria-pressed={!model}
+          onClick={() => select(undefined)}><span>Usar el modelo inicial</span>{initialLabel && <small>{initialLabel}</small>}
+          {!model && <Check size={14} aria-hidden="true" />}</button>}
+        {[...modelGroups].map(([providerId, rows]) => {
+          const providerLabel = PROVIDER_LABELS[providerId] ?? providerId;
+          const expanded = expandedProviders[providerId] ?? Boolean(query);
+          return <section key={providerId} aria-label={providerLabel}>
+            <div className="chat-session-picker__provider">
+              <button type="button" data-picker-provider={providerId} aria-expanded={expanded}
+                onClick={() => setExpandedProviders(previous => ({ ...previous, [providerId]: !expanded }))}>
+                <ModelProviderIcon provider={providerId} size={14} /><span>{providerLabel}</span>
+                {rows.length}<ChevronDown size={11} aria-hidden="true" />
+              </button>
+            </div>
+            {expanded && rows.map(row => {
+              const id = draftModelRef(row);
+              return <button type="button" key={id} data-picker-choice={id} className="chat-session-picker__option chat-session-picker__model"
+                aria-pressed={id === model} onClick={() => select(id)}>
+                <span className="chat-session-picker__model-title" title={row.name}>{row.name}</span>
+                {id === model && <Check size={14} aria-hidden="true" />}
+              </button>;
+            })}
+          </section>;
+        })}
+        {!modelGroups.size && <p>No hay modelos que coincidan.</p>}
+      </div>}
+    </PopoverContent>
+  </Popover>;
+}

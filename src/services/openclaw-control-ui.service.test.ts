@@ -124,6 +124,32 @@ describe('effective Control UI discovery origin', () => {
 });
 
 describe('real Dash open handoff with popup/HTTP fixtures, no browser window', () => {
+  it('does not discover or bootstrap if the browser blocks the popup', async (t) => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { open: () => null } });
+    t.after(() => { if (original) Object.defineProperty(globalThis, 'window', original); else Reflect.deleteProperty(globalThis, 'window'); });
+    let discovery = 0;
+    afterDiscovery = () => { discovery++; };
+    t.after(() => { afterDiscovery = () => {}; });
+    await assert.rejects(openOpenclawControlUi(), /bloqueó la nueva pestaña/);
+    assert.equal(discovery, 0);
+  });
+
+  it('does not retry if the opener closes the popup while waiting after a 503', async () => {
+    let calls = 0;
+    let closed = false;
+    await assert.rejects(__test__.bootstrapControlUi('https://openclaw.qa.claw/__micelclaw__/control-ui/bootstrap',
+      () => 'synthetic-bootstrap-only', DiscoveryApiError, {
+        isClosed: () => closed,
+        fetcher: async () => {
+          calls++;
+          return new Response(null, { status: 503 });
+        },
+        wait: async () => { closed = true; },
+      }), (error: unknown) => error instanceof DiscoveryApiError && error.code === 'OPENCLAW_CONTROL_UI_CLOSED');
+    assert.equal(calls, 1);
+  });
+
   for (const port of [18666, undefined]) it(`bootstraps and navigates only after success with discovered port ${port ?? 'legacy443'}`, async (t) => {
     fixtureDiscovery = { data: { host: 'openclaw.qa107.claw', bootstrap_path: '/__micelclaw__/control-ui/bootstrap', ready: true, https_port: port } };
     const original = Object.getOwnPropertyDescriptor(globalThis, 'window');

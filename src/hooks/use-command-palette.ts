@@ -10,24 +10,46 @@
  * https://micelclaw.com
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
+
+export const COMMAND_PALETTE_OPEN_EVENT = 'micelclaw:command-palette-open';
 
 export function useCommandPalette() {
   const [open, setOpen] = useState(false);
+  const returnFocus = useRef<{ source: HTMLElement; href: string } | null>(null);
+  const openPalette = useCallback(() => setOpen(true), []);
+  const closePalette = useCallback(() => {
+    const previous = returnFocus.current;
+    returnFocus.current = null;
+    setOpen(false);
+    if (previous) requestAnimationFrame(() => {
+      if (window.location.href === previous.href && previous.source.isConnected && !previous.source.closest('[inert], [hidden]')) {
+        previous.source.focus({ preventScroll: true });
+      }
+    });
+  }, []);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
-        setOpen((prev) => !prev);
+        if (open) closePalette();
+        else openPalette();
       }
     }
+    function handleOpen(event: Event) {
+      if (event instanceof CustomEvent && event.detail instanceof HTMLElement && event.detail.isConnected) {
+        returnFocus.current = { source: event.detail, href: window.location.href };
+      }
+      setOpen(true);
+    }
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  const openPalette = useCallback(() => setOpen(true), []);
-  const closePalette = useCallback(() => setOpen(false), []);
+    window.addEventListener(COMMAND_PALETTE_OPEN_EVENT, handleOpen);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener(COMMAND_PALETTE_OPEN_EVENT, handleOpen);
+    };
+  }, [open, closePalette, openPalette]);
 
   return { open, setOpen, openPalette, closePalette };
 }

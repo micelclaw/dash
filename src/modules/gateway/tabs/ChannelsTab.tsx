@@ -1,412 +1,281 @@
 /**
  * Copyright (c) 2026 Micelclaw (Víctor García Valdunciel)
- * All rights reserved.
- *
- * This file is part of Micelclaw OS and is proprietary software.
- * Unauthorized copying, modification, distribution, or use of this
- * file, via any medium, is strictly prohibited.
- *
- * See LICENSE in the root of this repository for full terms.
- * https://micelclaw.com
+ * All rights reserved. See LICENSE in the root of this repository.
  */
 
-import { useEffect, useState } from 'react';
-import {
-  Plus, LogIn, LogOut, Trash2, RefreshCw, Settings2,
-  MessageCircle, Hash, Send, Phone, Shield,
-} from 'lucide-react';
-import { toast } from 'sonner';
-import { useIsMobile } from '@/hooks/use-media-query';
-import { useGatewayStore } from '@/stores/gateway.store';
-import * as gwService from '@/services/gateway.service';
-import { StatusPill } from '../components/StatusPill';
-import { AddChannelDialog } from '../components/AddChannelDialog';
-import { ChannelConfigPanel } from '../components/ChannelConfigPanel';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import type { GatewayChannel } from '../types';
-import { useI18n } from '@/i18n';
-import { useSearchParams } from 'react-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ChevronRight, Grid2X2, RefreshCw, X } from 'lucide-react';
+import { useBlocker, useSearchParams } from 'react-router';
 import { useAuthStore } from '@/stores/auth.store';
-import { NativeOpenclawHost } from '@/components/openclaw/NativeOpenclawHost';
-import { api } from '@/services/api';
-import { NATIVE_HOST_ADAPTER_DIGEST, type NativeChannelWrite, type NativeHostTarget } from '@/services/openclaw-host-bridge';
+import { ChannelDiagnostics, ChannelDocs, ChannelIcon, ChannelState, channelIsActive, channelStatusIssues, resolveChannelAccount } from './channels/ChannelPresentation';
+import { ChannelSetup, WhatsAppLink } from './channels/ChannelSetup';
+import { WhatsAppAgent } from './channels/WhatsAppAgent';
+import { ChannelEditor, type EditorControl } from './channels/ChannelEditor';
+import { DmRequests, type PairingFilter } from './channels/DmRequests';
+import { mergeChannelCheck, readChannels, readDmRequests, type ChannelEntry } from './channels/channel-api';
+import { useChannelSnapshot } from './channels/use-channel-snapshot';
+import './channels/channels.css';
 
-const CHANNEL_ICONS: Record<string, typeof MessageCircle> = {
-  telegram: Send,
-  discord: Hash,
-  whatsapp: Phone,
-  signal: Shield,
-  slack: MessageCircle,
-  mattermost: MessageCircle,
-  googlechat: MessageCircle,
-  imessage: MessageCircle,
-  msteams: MessageCircle,
-  webchat: MessageCircle,
-  rest: MessageCircle,
-};
-
-const CHANNEL_COLORS: Record<string, string> = {
-  telegram: '#26A5E4',
-  discord: '#5865F2',
-  whatsapp: '#25D366',
-  signal: '#3A76F0',
-  slack: '#E01E5A',
-  mattermost: '#0058CC',
-};
-
-const nativeChannelTarget = async (): Promise<NativeHostTarget> => ({ surface: 'channels' });
-async function saveNativeChannel({ channelId, ...draft }: NativeChannelWrite, signal: AbortSignal) {
-  if (draft.method === 'wizard.confirm') {
-    const { accountId, baseHash, sessionId, stepId } = draft;
-    const { data } = await api.post<{ data: {
-      done: true;
-      status: 'done';
-      scoped_channel_commit: {
-        base_hash: string;
-        hash: string;
-        accounts: { channel: string; account_id: string }[];
-      };
-    } }>(
-      `/gateway/channels/${encodeURIComponent(channelId)}/wizard-commit`,
-      { accountId, baseHash, sessionId, stepId }, { timeout: 68_000, signal });
-    const receipt = data.scoped_channel_commit;
-    return {
-      done: data.done,
-      status: data.status,
-      scopedChannelCommit: {
-        baseHash: receipt.base_hash,
-        hash: receipt.hash,
-        accounts: receipt.accounts.map(account => ({ channel: account.channel, accountId: account.account_id })),
-      },
-    };
-  }
-  const { data } = await api.post<{ data: unknown }>(`/gateway/channels/${encodeURIComponent(channelId)}/native-config`,
-    draft, { timeout: 68_000, signal });
-  return data;
-}
+// React port of ChannelsView and ChannelCapability from OpenClaw 2026.11.7, e31bbf0.
+// Native protocol results own catalogue, runtime state, accounts and DM requests.
+const recommendations = [
+  ['whatsapp', 'WhatsApp'], ['telegram', 'Telegram'], ['discord', 'Discord'],
+  ['googlechat', 'Google Chat'], ['slack', 'Slack'], ['signal', 'Signal'],
+  ['imessage', 'iMessage'], ['nostr', 'Nostr'],
+] as const;
+const supportsRemoval = new Set(['telegram', 'discord', 'slack', 'line', 'signal', 'imessage', 'mattermost', 'googlechat', 'irc']);
+const channelStatusFreshForMs = 120_000;
+type ChannelDetailPanel = { kind: 'detail'; channel: string; account?: string };
+type Panel = ChannelDetailPanel | { kind: 'setup'; channel?: string; returnTo?: ChannelDetailPanel };
 
 export function ChannelsTab() {
-  const [route] = useSearchParams();
-  const role = useAuthStore((state) => state.user?.role);
-  const useNative = import.meta.env.DEV && route.get('native') === '1';
-  if (useNative && (role === 'admin' || role === 'owner')) {
-    return <NativeOpenclawHost artifactDigest={NATIVE_HOST_ADAPTER_DIGEST}
-      title="Canales nativos de Gateway" resolveTarget={nativeChannelTarget} onChannelDraft={saveNativeChannel} />;
-  }
-  return <ExistingChannelsTab />;
+  const user = useAuthStore(state => state.user);
+  const generation = useAuthStore(state => state.sessionGeneration);
+  const logout = useAuthStore(state => state.logoutState);
+  if (logout !== 'idle' || (user?.role !== 'owner' && user?.role !== 'admin')) return null;
+  const owner = `${user.id}:${generation}:${user.role}`;
+  return <ChannelsWorkspace key={owner} owner={owner} />;
 }
 
-function ExistingChannelsTab() {
-  const { t } = useI18n();
-  const isMobile = useIsMobile();
-  const { channels, channelsLoading, channelsError, fetchChannels } = useGatewayStore();
-  const [showAdd, setShowAdd] = useState(false);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [hoveredRow, setHoveredRow] = useState<string | null>(null);
-  const [refreshHover, setRefreshHover] = useState(false);
-  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
+function ChannelsWorkspace({ owner }: { owner: string }) {
+  const [searchParams] = useSearchParams();
+  const status = useChannelSnapshot(owner, readChannels, undefined, mergeChannelCheck);
+  const pairing = useChannelSnapshot(owner, readDmRequests, 30_000);
+  const { refresh } = status;
+  const [panel, setPanel] = useState<Panel | undefined>(() => {
+    const channel = searchParams.get('channel');
+    const account = searchParams.get('account');
+    if (channel && account && /^[a-z][a-z0-9_-]{0,63}$/u.test(channel) && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(account)) {
+      return { kind: 'detail', channel, account };
+    }
+  });
+  const [filter, setFilter] = useState<PairingFilter>({ channel: '' });
+  const [moving, setMoving] = useState(false);
+  const transition = useRef(false);
+  const editor = useRef<EditorControl | undefined>(undefined);
+  const lastTrigger = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const focusSetupOnReturn = useRef(false);
+  const setupTrigger = useRef<HTMLButtonElement>(null);
+  const available: ChannelEntry[] = status.snapshot?.channels ?? [];
+  const catalogue: ChannelEntry[] = status.snapshot ? [
+    ...available,
+    ...recommendations.filter(([id]) => !available.some(entry => entry.id === id)).map(([id, label]) => ({
+      id, label, detail_label: 'Configuración guiada paso a paso', accounts: [], status: {},
+    })),
+  ] : [];
+  const connected = catalogue.filter(channelIsActive);
+  const notConnected = catalogue.filter(entry => !channelIsActive(entry));
+  const selected = panel?.kind === 'detail' ? catalogue.find(entry => entry.id === panel.channel) : undefined;
+  const account = selected && panel?.kind === 'detail' ? resolveChannelAccount(selected, panel.account) : undefined;
+  const selectedOffline = !!status.error && (!status.errorChannel || status.errorChannel === selected?.id);
+  const selectedPartial = selected?.diagnostics_partial ?? status.snapshot?.partial ?? false;
+  const selectedObservedAt = selected?.observed_at ?? status.snapshot?.observed_at;
+  const [, markStatusAged] = useState(0);
+  const expiresAt = selectedObservedAt ? Date.parse(selectedObservedAt) + channelStatusFreshForMs : undefined;
+  const selectedStale = selectedOffline || expiresAt !== undefined && Date.now() >= expiresAt;
+  useEffect(() => {
+    if (expiresAt === undefined || expiresAt <= Date.now() || !Number.isFinite(expiresAt)) return;
+    const timer = window.setTimeout(() => markStatusAged(generation => generation + 1), expiresAt - Date.now() + 1);
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+  const register = useCallback((value: EditorControl | undefined) => { editor.current = value; }, []);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    !!editor.current?.hasPending() && (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
+  const blockedNavigation = useRef<object | undefined>(undefined);
+  useEffect(() => {
+    if (blocker.state !== 'blocked' || blockedNavigation.current === blocker.location) return;
+    blockedNavigation.current = blocker.location;
+    const control = editor.current;
+    void (async () => {
+      try {
+        if (!control || await control.leave()) blocker.proceed();
+        else blocker.reset();
+      } finally { blockedNavigation.current = undefined; }
+    })();
+  }, [blocker]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!editor.current?.hasPending()) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+
+  async function go(next?: Panel, trigger?: HTMLElement) {
+    if (transition.current) return false;
+    transition.current = true;
+    try {
+      if (editor.current) {
+        setMoving(true);
+        if (!await editor.current.leave()) return false;
+      }
+      if (trigger && !panel) lastTrigger.current = trigger;
+      setPanel(next);
+      if (!next) requestAnimationFrame(() => lastTrigger.current?.focus());
+      return true;
+    } finally { transition.current = false; setMoving(false); }
+  }
 
   useEffect(() => {
-    if (channels.length === 0) fetchChannels();
-  }, [channels.length, fetchChannels]);
+    if (!panel) return;
+    const target = panel.kind === 'detail' && focusSetupOnReturn.current ? setupTrigger.current : panelRef.current;
+    focusSetupOnReturn.current = false;
+    target?.focus({ preventScroll: true });
+  }, [panel]);
 
-  const handleLogin = async (ch: GatewayChannel) => {
-    const key = `login-${ch.type}-${ch.account}`;
-    setActionLoading(key);
-    try {
-      await gwService.loginChannel(ch.type, ch.account);
-      toast.success(t('gateway.channels.loggedIn', { channel: ch.type }));
-      fetchChannels();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('gateway.channels.loginFailed'));
-    } finally {
-      setActionLoading(null);
-    }
+  const editorChanged = useCallback((removed: boolean) => {
+    void refresh({ invalidate: true });
+    if (!removed) return;
+    setPanel(undefined);
+    requestAnimationFrame(() => lastTrigger.current?.focus());
+  }, [refresh]);
+  const finishSetup = (target?: { channel: string; accountId: string }) => {
+    void refresh({ invalidate: true }).then(() => {
+      if (target) setPanel(current => current === panel
+        ? { kind: 'detail', channel: target.channel, account: target.accountId } : current);
+    });
   };
 
-  const handleLogout = async (ch: GatewayChannel) => {
-    const key = `logout-${ch.type}-${ch.account}`;
-    setActionLoading(key);
-    try {
-      await gwService.logoutChannel(ch.type, ch.account);
-      toast.success(t('gateway.channels.loggedOut', { channel: ch.type }));
-      fetchChannels();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('gateway.channels.logoutFailed'));
-    } finally {
-      setActionLoading(null);
-    }
+  const openDetail = (channel: ChannelEntry, trigger: HTMLElement) => {
+    const entry = resolveChannelAccount(channel);
+    void go({ kind: 'detail', channel: channel.id, account: entry?.account_id }, trigger);
+  };
+  const openSetup = (channel: string | undefined, trigger: HTMLElement) => { void go({ kind: 'setup', channel }, trigger); };
+  const label = selected?.label ?? 'Canales';
+  const close = () => { void go(); };
+  const closeSetup = () => {
+    const detail = panel?.kind === 'setup' ? panel.returnTo : undefined;
+    focusSetupOnReturn.current = !!detail;
+    void go(detail).then(moved => { if (!moved) focusSetupOnReturn.current = false; });
   };
 
-  const handleRemove = async (ch: GatewayChannel) => {
-    if (!confirm(t('gateway.channels.confirmRemove', { channel: ch.name || ch.type }))) return;
-    setActionLoading(`remove-${ch.type}-${ch.account}`);
-    try {
-      await gwService.removeChannel(ch.type, ch.account);
-      toast.success(t('gateway.channels.removed', { channel: ch.type }));
-      fetchChannels();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('gateway.channels.removeFailed'));
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  if (channelsLoading && channels.length === 0) {
-    return (
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        height: '100%', color: 'var(--text-dim)', fontSize: '0.875rem',
-      }}>
-        {t('gateway.channels.loading')}
-      </div>
-    );
-  }
-
-  if (channelsError) {
-    return (
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        height: '100%', color: 'var(--error)', fontSize: '0.875rem',
-      }}>
-        {channelsError}
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
-      {/* Left: Channel list */}
-      <div style={{ flex: selectedChannel ? '0 0 50%' : '1 1 100%', overflow: 'hidden', transition: 'flex 0.2s' }}>
-        <ScrollArea style={{ height: '100%' }}>
-          <div style={{ padding: isMobile ? 12 : 20, maxWidth: selectedChannel ? undefined : 1100 }}>
-            {/* Header */}
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              marginBottom: 16,
-            }}>
-              <span style={{
-                fontSize: '0.8125rem', color: 'var(--text-dim)',
-                fontFamily: 'var(--font-sans)',
-              }}>
-                {t('gateway.channels.count', { count: channels.length })}
-              </span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  onClick={() => fetchChannels()}
-                  onMouseEnter={() => setRefreshHover(true)}
-                  onMouseLeave={() => setRefreshHover(false)}
-                  style={{
-                    background: refreshHover ? 'var(--surface-hover)' : 'transparent',
-                    border: '1px solid var(--border)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '6px 8px',
-                    cursor: 'pointer',
-                    color: 'var(--text-dim)',
-                    transition: 'var(--transition-fast)',
-                    display: 'flex', alignItems: 'center',
-                  }}
-                >
-                  <RefreshCw size={14} aria-label={t('gateway.common.refresh')} />
-                </button>
-                <button
-                  onClick={() => setShowAdd(true)}
-                  style={{
-                    background: 'var(--amber)',
-                    color: '#000',
-                    border: 'none',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '6px 14px',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-sans)',
-                    display: 'flex', alignItems: 'center', gap: 6,
-                  }}
-                >
-                  <Plus size={14} />
-                  {t('gateway.channels.add')}
-                </button>
-              </div>
-            </div>
-
-            {/* Channel list */}
-            {channels.length === 0 ? (
-              <div style={{
-                display: 'flex', flexDirection: 'column', alignItems: 'center',
-                justifyContent: 'center', padding: 60, gap: 12,
-              }}>
-                <MessageCircle size={40} style={{ color: 'var(--text-dim)', opacity: 0.4 }} />
-                <span style={{ color: 'var(--text-dim)', fontSize: '0.875rem' }}>
-                  {t('gateway.channels.empty')}
+  return <div className="channels-shell"><div className={`channels-workspace ${panel ? 'split' : ''}`}>
+    <section className="channels-list" aria-label="Listado de Canales">
+      <div className="channels-list-content">
+        <header className="channels-page-head"><h1>Canales</h1><p>Canales y ajustes.{' '}
+          <a href="https://docs.openclaw.ai/channels" target="_blank" rel="noreferrer">Más información</a></p></header>
+        {status.error && <p className="channel-notice warn" role="status">{status.error}{status.snapshot && ' Se conserva la última lectura.'}</p>}
+        {status.snapshot?.partial && <p className="channel-notice warn" role="status">Gateway sólo pudo comprobar parte de los canales.</p>}
+        <section className="channel-section">
+          <header className="channel-section-head"><h2>Canales conectados {status.snapshot && <span className="channel-count">{connected.length}</span>}</h2>
+            <button className="channel-button icon" type="button" aria-label="Actualizar canales" disabled={status.loading}
+              onClick={() => void status.refresh({ invalidate: true })}><RefreshCw size={15} /></button>
+          </header>
+          <div className="channel-card">
+            {connected.map(entry => <div className="channel-row" key={entry.id}>
+              <button type="button" className="channel-item" aria-pressed={selected?.id === entry.id}
+                onClick={event => openDetail(entry, event.currentTarget)} disabled={moving}>
+                <ChannelIcon id={entry.id} />
+                <span className="channel-row-copy"><strong>{entry.label}</strong>
+                  <small>{entry.detail_label !== entry.label ? entry.detail_label : undefined}
+                    {entry.accounts.length > 1 && ` · ${entry.accounts.length} cuentas`}</small>
                 </span>
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', textAlign: 'center', maxWidth: 300 }}>
-                  {t('gateway.channels.emptyHelp')}
-                </span>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {channels.map((ch) => {
-                  const key = `${ch.type}-${ch.account}`;
-                  const Icon = CHANNEL_ICONS[ch.type] ?? MessageCircle;
-                  const channelColor = CHANNEL_COLORS[ch.type] ?? 'var(--text-dim)';
-                  const isHovered = hoveredRow === key;
-                  const isSelected = selectedChannel === ch.type;
-
-                  return (
-                    <div
-                      key={key}
-                      onClick={() => setSelectedChannel(isSelected ? null : ch.type)}
-                      onMouseEnter={() => setHoveredRow(key)}
-                      onMouseLeave={() => setHoveredRow(null)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 14,
-                        padding: '12px 14px',
-                        background: isSelected ? 'var(--surface-hover)' : isHovered ? 'var(--surface-hover)' : 'var(--card)',
-                        border: isSelected ? '1px solid var(--amber-dim)' : '1px solid var(--border)',
-                        borderRadius: 'var(--radius-md)',
-                        transition: 'var(--transition-fast)',
-                        cursor: 'pointer',
-                        flexWrap: isMobile ? 'wrap' : undefined,
-                      }}
-                    >
-                      {/* Channel icon */}
-                      <div style={{
-                        width: 34, height: 34,
-                        borderRadius: 'var(--radius-sm)',
-                        background: `${channelColor}15`,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        flexShrink: 0,
-                      }}>
-                        <Icon size={16} style={{ color: channelColor }} />
-                      </div>
-
-                      {/* Info */}
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{
-                            fontSize: '0.875rem', fontWeight: 500,
-                            color: 'var(--text)', fontFamily: 'var(--font-sans)',
-                            textTransform: 'capitalize',
-                          }}>
-                            {ch.name || ch.type}
-                          </span>
-                          <StatusPill status={ch.status} />
-                        </div>
-                        <div style={{
-                          fontSize: '0.75rem', color: 'var(--text-dim)',
-                          fontFamily: 'var(--font-sans)', marginTop: 2,
-                        }}>
-                          {ch.account && <span>{ch.account}</span>}
-                        </div>
-                      </div>
-
-                      {/* Actions */}
-                      <div
-                        style={{
-                          display: 'flex', gap: 4,
-                          ...(isMobile ? { width: '100%', justifyContent: 'flex-end', marginTop: 4 } : {}),
-                        }}
-                        onClick={e => e.stopPropagation()}
-                      >
-                        <SmallButton
-                          icon={Settings2}
-                          label={t('gateway.channels.configShort')}
-                          onClick={() => setSelectedChannel(ch.type)}
-                        />
-                        {ch.status === 'login_required' || ch.status === 'disconnected' ? (
-                          <SmallButton
-                            icon={LogIn}
-                            label={t('gateway.channels.loginShort')}
-                            onClick={() => handleLogin(ch)}
-                            loading={actionLoading === `login-${ch.type}-${ch.account}`}
-                          />
-                        ) : ch.status === 'connected' ? (
-                          <SmallButton
-                            icon={LogOut}
-                            label={t('gateway.channels.logoutShort')}
-                            onClick={() => handleLogout(ch)}
-                            loading={actionLoading === `logout-${ch.type}-${ch.account}`}
-                          />
-                        ) : null}
-                        <SmallButton
-                          icon={Trash2}
-                          label={t('gateway.channels.removeShort')}
-                          onClick={() => handleRemove(ch)}
-                          loading={actionLoading === `remove-${ch.type}-${ch.account}`}
-                          danger
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                <ChannelState account={entry.status} />
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+            </div>)}
+            {!connected.length && <p className="channel-empty">{status.loading ? 'Consultando canales…'
+              : status.snapshot ? 'Todavía no hay canales configurados.' : 'Inventario de canales no disponible.'}</p>}
           </div>
-
-          {showAdd && (
-            <AddChannelDialog
-              onClose={() => setShowAdd(false)}
-              onAdded={() => {
-                fetchChannels();
-                setShowAdd(false);
-              }}
-            />
-          )}
-        </ScrollArea>
+          {status.snapshot && <p className="channel-muted">Última lectura {new Date(status.snapshot.observed_at).toLocaleTimeString('es-ES')}</p>}
+        </section>
+        <section className="channel-section">
+          <header className="channel-section-head"><h2>Añadir un canal</h2></header>
+          <p className="channel-muted">Elige un servicio y sigue la configuración guiada.</p>
+          <div className="channel-card">
+            {notConnected.map(entry => <div key={entry.id} className="channel-row">
+              <button type="button" className="channel-item" onClick={event => openDetail(entry, event.currentTarget)} disabled={moving}>
+                <ChannelIcon id={entry.id} /><span className="channel-row-copy"><strong>{entry.label}</strong>
+                  <small>{entry.detail_label !== entry.label ? entry.detail_label : undefined}</small></span>
+              </button>
+              <button className="channel-button" type="button" aria-label={`Configurar ${entry.label}`}
+                disabled={!!status.error || moving} onClick={event => openSetup(entry.id, event.currentTarget)}>Configurar</button>
+            </div>)}
+            <div className="channel-row">
+              <button type="button" className="channel-item" disabled={!status.snapshot || !!status.error || moving}
+                onClick={event => openSetup(undefined, event.currentTarget)}>
+                <span className="channel-icon" aria-hidden="true"><Grid2X2 size={17} /></span>
+                <span className="channel-row-copy"><strong>Explorar todos los canales</strong><small>Más servicios y plugins disponibles</small></span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </section>
+        <DmRequests owner={owner} snapshot={pairing.snapshot} loading={pairing.loading} error={pairing.error}
+          refresh={pairing.refresh} filter={filter} onFilter={setFilter} />
       </div>
-
-      {/* Right: Config panel (50% when open) */}
-      {selectedChannel && (
-        <div style={{ flex: '0 0 50%', overflow: 'hidden' }}>
-          <ChannelConfigPanel
-            key={selectedChannel}
-            channelType={selectedChannel}
-            onClose={() => setSelectedChannel(null)}
-          />
+    </section>
+    {panel && <aside className="channels-panel" ref={panelRef} tabIndex={-1} aria-label="Configuración de canal">
+      {panel.kind === 'setup' ? <ChannelSetup key={panel.channel ?? 'catalogue'} initialChannel={panel.channel}
+        catalogue={catalogue} onClose={closeSetup} onFinished={finishSetup} register={register} /> : <>
+        <header className="channels-panel-head">
+          <button className="channel-button icon back" type="button" onClick={close} disabled={moving}
+            aria-label="Volver al listado"><ArrowLeft size={18} /></button>
+          <h2>Configuración del canal</h2>
+          <button className="channel-button icon" type="button" onClick={close} disabled={moving}
+            aria-label="Cerrar detalle"><X size={18} /></button>
+        </header>
+        <div className="channels-panel-body">
+          {selected ? <>
+            <div className="channel-hero"><ChannelIcon id={selected.id} cover />
+              <div><h3>{label}</h3><p>{selected.detail_label !== label ? selected.detail_label : undefined}</p></div>
+              <ChannelState account={account ?? selected.status} stale={selectedStale}
+                hasIssues={channelStatusIssues(selected, account?.account_id ?? selected.default_account_id).current.size > 0} />
+            </div>
+            {!!selected.accounts.length && <div className="channel-account-selector">
+              <label htmlFor="channel-current-account">Cuenta</label>
+              <select id="channel-current-account" value={account?.account_id ?? panel.account ?? ''} disabled={moving}
+                onChange={event => void go({ kind: 'detail', channel: selected.id, account: event.target.value })}>
+                {!account && <option value={panel.account ?? ''}>Cuenta no disponible</option>}
+                {selected.accounts.map(entry => <option value={entry.account_id} key={entry.account_id}>{entry.name ?? entry.account_id}
+                  {entry.account_id === selected.default_account_id ? ' · Predeterminada' : ''}</option>)}
+              </select>
+            </div>}
+            {panel.account && !account ? <div className="channel-notice warn">
+              <p role="status">{selectedPartial || selectedOffline ? 'Gateway no pudo confirmar el estado de esta cuenta.' : 'La cuenta seleccionada ya no está disponible.'}</p>
+              {(selectedPartial || selectedOffline) && <button type="button" className="channel-button" disabled={status.loading}
+                onClick={() => void status.refresh({ probe: true, channel: selected.id })}>Comprobar canal</button>}
+            </div> : <>
+              <section className="channel-section">
+                <header className="channel-section-head"><h3>Estado</h3>
+                  <button type="button" className="channel-button" disabled={status.loading}
+                    onClick={() => void status.refresh({ probe: true, channel: selected.id })}>
+                    Comprobar canal
+                  </button>
+                </header>
+                <ChannelDiagnostics entry={selected} account={account} stale={selectedStale}
+                  partial={selectedPartial}
+                  observedAt={selectedObservedAt} />
+                {account && pairing.snapshot?.accounts.some(item => item.channel === selected.id && item.account_id === account.account_id)
+                  && <button className="channel-button" type="button" onClick={() => {
+                    void go().then(closed => {
+                      if (!closed) return;
+                      setFilter({ channel: selected.id, accountId: account.account_id });
+                      requestAnimationFrame(() => document.getElementById('channel-dm-requests')?.scrollIntoView({ block: 'start' }));
+                    });
+                  }}>Revisar solicitudes de esta cuenta</button>}
+              </section>
+              {selected.id === 'whatsapp' && account?.configured === true &&
+                <WhatsAppAgent accountId={account.account_id} key={account.account_id} />}
+              {(channelIsActive(selected) || account?.enabled === false || selected.status.enabled === false) &&
+                <ChannelEditor key={JSON.stringify([selected.id, account?.account_id])} owner={owner}
+                channel={selected.id} account={account?.account_id} canRemove={supportsRemoval.has(selected.id) && account?.enabled !== false}
+                offline={selectedOffline} register={register} onChanged={editorChanged} />}
+              {selected.id === 'whatsapp' && account?.configured === true && account.enabled === true &&
+                account.linked === false && !selectedOffline && <WhatsAppLink key={account.account_id}
+                  accountId={account.account_id} onLinked={() => void refresh({ invalidate: true })} />}
+            </>}
+          </> : <p className="channel-muted" role="status">Gateway no ofrece el detalle de este canal.</p>}
         </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Small Action Button ────────────────────────────────────────────
-
-function SmallButton({ icon: Icon, label, onClick, loading, danger }: {
-  icon: typeof Plus;
-  label: string;
-  onClick: () => void;
-  loading?: boolean;
-  danger?: boolean;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const color = danger ? 'var(--error)' : 'var(--text-dim)';
-
-  return (
-    <button
-      onClick={onClick}
-      disabled={loading}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      title={label}
-      style={{
-        background: hovered ? (danger ? '#f43f5e15' : 'var(--surface-hover)') : 'transparent',
-        color,
-        border: '1px solid transparent',
-        borderRadius: 'var(--radius-sm)',
-        padding: '4px 8px',
-        fontSize: '0.75rem',
-        cursor: loading ? 'wait' : 'pointer',
-        transition: 'var(--transition-fast)',
-        fontFamily: 'var(--font-sans)',
-        display: 'flex', alignItems: 'center', gap: 4,
-        opacity: loading ? 0.5 : 1,
-      }}
-    >
-      <Icon size={12} />
-      {!loading ? label : '...'}
-    </button>
-  );
+        {selected && <footer className="channels-panel-footer">
+          <ChannelDocs id={selected.id} />
+          <button ref={setupTrigger} type="button" className="channel-button primary" disabled={moving || selectedOffline}
+            onClick={() => void go({ kind: 'setup', channel: selected.id, returnTo: panel })}>Ejecutar configuración</button>
+        </footer>}
+      </>}
+    </aside>}
+  </div></div>;
 }

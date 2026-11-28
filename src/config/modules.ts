@@ -15,7 +15,7 @@ import {
   BookOpen, FolderOpen, Image, Bot, HardDrive, Database,
   Settings, Puzzle, Activity, Wrench, LineChart,
   Shapes, Kanban, Rss, Container, FileText, Cable,
-  Wallet, Receipt, Bitcoin, Antenna, Globe, Orbit,
+  Wallet, Bitcoin, Antenna, Globe, Orbit,
   Terminal, Radio, Server, Hammer, Boxes, Bookmark, Music, Clapperboard, Library,
 } from 'lucide-react';
 import type { ModuleConfig } from '@/types/modules';
@@ -43,8 +43,6 @@ export const MODULES: ModuleConfig[] = [
   { id: 'office',   label: 'Office',       icon: FileText,      color: 'var(--mod-office)',   path: '/office',   group: 'Productivity' },
   // Finance
   { id: 'finance',      label: 'Finance',        icon: Wallet,   color: 'var(--mod-finance)', path: '/finance',              group: 'Finance' },
-  { id: 'firefly',      label: 'Firefly III',    icon: Wallet,   color: 'var(--mod-finance)', path: '/finance/firefly',      group: 'Finance' },
-  { id: 'solidinvoice', label: 'SolidInvoice',    icon: Receipt,  color: 'var(--mod-finance)', path: '/finance/solidinvoice', group: 'Finance' },
   { id: 'crypto',       label: 'Crypto Stack',    icon: Bitcoin,      color: '#f7931a',              path: '/crypto',              group: 'Finance' },
   // Multimedia
   { id: 'photos',   label: 'Photos',        icon: Image,         color: 'var(--mod-photos)',   path: '/photos',   group: 'Multimedia' },

@@ -11,22 +11,23 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
 import { toast } from 'sonner';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { AppIcon, resolveManifestIcon } from '@/components/shared/AppIcon';
+import type { CommonCatalogEntry } from './common-catalog.types';
+import { PackageDetail } from './PackageDetail';
+import { PackageIcon } from './PackageIcon';
 import { getApp } from '@/services/apps.service';
 import { api } from '@/services/api';
 import * as gwService from '@/services/gateway.service';
 import { useAuthStore } from '@/stores/auth.store';
-import type { InstalledApp, AppManifest, AppRuntimeStatus } from '@/types/apps';
+import type { AppRuntimeStatus } from '@/types/apps';
+import type { CatalogEntry, CatalogPresentation } from '@/types/catalog';
 import { useI18n } from '@/i18n';
-import { AppActionProgress, AppBadges, AppCatalogAction, InstallationSize, type AppPrimaryAction, type CatalogView } from './AppCatalogPresentation';
+import { AppActionProgress, AppBadges, AppLevelBadge, AppCatalogAction, InstallationSize, type AppPrimaryAction, type CatalogView } from './AppCatalogPresentation';
 
 // Markdown components for README and SKILL.md tabs — handles overflow properly
 const mdComponents: Record<string, React.ComponentType<Record<string, unknown>>> = {
@@ -117,7 +118,8 @@ function formatSize(bytes: number): string {
 }
 
 interface AppDetailProps {
-  app: InstalledApp;
+  app: CatalogEntry;
+  releaseEntry?: CommonCatalogEntry;
   onBack: () => void;
   onRefresh: () => void;
   onEditFiles?: () => void;
@@ -126,27 +128,18 @@ interface AppDetailProps {
   primaryAction?: AppPrimaryAction;
 }
 
-type DetailTab = 'readme' | 'skill' | 'config';
-
-const LEVEL_STYLES: Record<string, { border: string; color: string }> = {
-  '1': { border: 'var(--text-dim)', color: 'var(--text-dim)' },
-  '2': { border: '#3b82f6', color: '#3b82f6' },
-  '3': { border: '#a855f7', color: '#a855f7' },
-};
-
 const currentPrincipal = () => {
   const { user, sessionGeneration } = useAuthStore.getState();
   return `${user?.id ?? ''}:${sessionGeneration}:${user?.role ?? ''}`;
 };
 
-export function AppDetail({ app, onBack, onRefresh, origin, catalogView = app.status === 'active' ? 'installed' : 'available', primaryAction }: AppDetailProps) {
+export function AppDetail({ app, releaseEntry, onBack, onRefresh, origin, catalogView = app.local_state.status === 'active' ? 'installed' : 'available', primaryAction }: AppDetailProps) {
   const { t } = useI18n();
   const principal = useAuthStore((state) => `${state.user?.id ?? ''}:${state.sessionGeneration}:${state.user?.role ?? ''}`);
-  const selectionKey = `${principal}:${app.id}:${app.app_name}:${app.version}`;
+  const selectionKey = `${principal}:${app.entry_id}:${app.app_name}:${app.version}`;
   const activeSelection = useRef(selectionKey);
 
-  const [activeTab, setActiveTab] = useState<DetailTab>('readme');
-  const [manifest, setManifest] = useState<AppManifest>(app.manifest);
+  const [manifest, setManifest] = useState<CatalogPresentation>(app.presentation);
   const [runtime, setRuntime] = useState<AppRuntimeStatus | null>(null);
 
   // SKILL.md and README.md content (loaded from backend)
@@ -157,9 +150,13 @@ export function AppDetail({ app, onBack, onRefresh, origin, catalogView = app.st
   // GET /apps/registry/:name. Es la info que antes vivía en el panel propio de RegistryBrowser
   // (ahora hay UN solo panel: este). `registryAvailable` = paquete del store NO instalado.
   const isRegistry = app.source === 'registry';
+  const nativeSkill = app.resource.kind === 'native-skill' ? app.resource.skill : null;
   const canManage = useAuthStore(s => s.user?.role === 'admin' || s.user?.role === 'owner');
-  const registryAvailable = isRegistry && (app.manifest?.tags ?? []).includes('registry-available');
-  const registryPublic = isRegistry && (app.manifest?.tags ?? []).includes('registry-public');
+  const registryAvailable = app.resource.kind === 'registry-package';
+  const registryPublic = app.resource.kind === 'registry-package' && !app.resource.local?.claw_file;
+  const [readAttempt,retryRead]=useState(0);
+  const [fileErrors,setFileErrors]=useState<Record<string,boolean>>({});
+  const [registryError,setRegistryError]=useState(false);
   const [packageFiles, setPackageFiles] = useState<Array<{ path: string; size: number }> | null>(null);
   const [registryReadme, setRegistryReadme] = useState<string | null>(null);
 
@@ -177,58 +174,57 @@ export function AppDetail({ app, onBack, onRefresh, origin, catalogView = app.st
   useEffect(() => {
     let active = true;
     activeSelection.current = selectionKey;
-    setManifest(app.manifest);
+    setManifest(app.presentation);
     setRuntime(null);
-    if (!registryAvailable && canManage) {
+    if (app.resource.kind === 'installed-app' && canManage) {
       void getApp(app.app_name).then((detail) => {
         if (!active || currentPrincipal() !== principal || activeSelection.current !== selectionKey || detail.version !== app.version) return;
         setManifest({ ...detail.manifest, tags: [...new Set([
           ...(detail.manifest.tags ?? []),
-          ...(app.manifest?.tags ?? []).filter(tag => tag === 'verified' || tag === 'featured'),
+          ...(app.presentation?.tags ?? []).filter(tag => tag === 'verified' || tag === 'featured'),
         ])] });
         setRuntime(detail.runtime);
       }).catch(() => { /* keep the catalogue manifest */ });
     }
     return () => { active = false; if (activeSelection.current === selectionKey) activeSelection.current = ''; };
-  }, [selectionKey, app.app_name, app.version, app.manifest, registryAvailable, canManage, principal]);
+  }, [selectionKey, app.app_name, app.version, app.presentation, app.resource.kind, registryAvailable, canManage, principal]);
 
   useEffect(() => {
     let active = true;
     const current = () => active && currentPrincipal() === principal && activeSelection.current === selectionKey;
     setSkillContent(null);
     setReadmeContent(null);
-    setSkillStatus(null);
+    setSkillStatus(nativeSkill);
     if (!registryAvailable && canManage) {
-      void Promise.all([
-        api.get<{ data: { content: string | null } }>(`/gateway/skill-file/${app.app_name}/SKILL.md`).catch(() => ({ data: { content: null } })),
-        api.get<{ data: { content: string | null } }>(`/gateway/skill-file/${app.app_name}/README.md`).catch(() => ({ data: { content: null } })),
-        gwService.getSkillsStatus().catch(() => []),
-      ]).then(([skillRes, readmeRes, allStatuses]) => {
-        if (!current()) return;
-        setSkillContent(skillRes.data.content);
-        setReadmeContent(readmeRes.data.content);
-        const bareId = app.app_name.replace(/^claw-/, '');
-        const found = allStatuses.find((item) => item.name === app.app_name || item.name === bareId || item.skill_key === app.app_name || item.skill_key === bareId);
-        setSkillStatus(found ?? null);
-      });
+      setFileErrors({});
+      for(const filename of ['SKILL.md','README.md']){
+        void api.get<{data:{content:string|null}}>(`/gateway/skill-file/${encodeURIComponent(app.app_name)}/${filename}`).then(result=>{
+          if(current())(filename==='SKILL.md'?setSkillContent:setReadmeContent)(result.data.content);
+        }).catch(()=>{if(current())setFileErrors(previous=>({...previous,[filename]:true}));});
+      }
+      if(!nativeSkill)void gwService.getSkillsStatus().then(rows=>{
+        if(current())setSkillStatus(rows.find(item=>item.skill_key===app.app_name && item.source==='openclaw-extra')??null);
+      }).catch(()=>{});
     }
     return () => { active = false; };
-  }, [selectionKey, app.app_name, app.version, registryAvailable, canManage, principal]);
+  }, [readAttempt, selectionKey, app.app_name, app.version, nativeSkill, registryAvailable, canManage, principal]);
 
   // Registry detail is explicitly versioned and must never populate another selection.
   useEffect(() => {
     let active = true;
     setPackageFiles(null);
     setRegistryReadme(null);
+    setRegistryError(false);
     if (isRegistry && !registryPublic && canManage) {
-      void api.get<{ data: { version: string; readme?: string; files?: Array<{ path: string; size: number }> } }>(`/apps/registry/${app.app_name}`, { version: app.version }).then((res) => {
+      void api.get<{ data: { version: string; readme?: string; readme_filename?: string; files?: Array<{ path: string; size: number }> } }>(`/apps/registry/${app.app_name}`, { version: app.version }).then((res) => {
         if (!active || currentPrincipal() !== principal || activeSelection.current !== selectionKey || res.data.version !== app.version) return;
         setPackageFiles(res.data.files ?? []);
-        setRegistryReadme(res.data.readme ?? null);
-      }).catch(() => { /* package details are optional */ });
+        setRegistryReadme(res.data.readme_filename?.toLowerCase()==='readme.md' ? res.data.readme ?? null : null);
+        if(res.data.readme_filename==='SKILL.md')setSkillContent(res.data.readme??null);
+      }).catch(() => { if(active && currentPrincipal()===principal)setRegistryError(true); });
     }
     return () => { active = false; };
-  }, [selectionKey, app.app_name, app.version, isRegistry, registryPublic, canManage, principal]);
+  }, [readAttempt, selectionKey, app.app_name, app.version, isRegistry, registryPublic, canManage, principal]);
 
   // Configuration drafts cannot carry over to another actor, app or version.
   useEffect(() => {
@@ -269,121 +265,21 @@ export function AppDetail({ app, onBack, onRefresh, origin, catalogView = app.st
     finally { if (current()) setConfigSaving(false); }
   };
 
-  const levelStyle = LEVEL_STYLES[String(app.app_level)] ?? LEVEL_STYLES['1'];
-
-  return (
-    <div role="region" aria-label={manifest?.name || app.app_name} data-app-name={app.app_name} data-app-version={app.version} data-catalog-view={catalogView} style={{ display: 'flex', flexDirection: 'column', height: '100%', fontFamily: 'var(--font-sans)', minWidth: 0, overflow: 'hidden' }}>
-      {/* Header */}
-      <div style={{
-        padding: '12px 16px', borderBottom: '1px solid var(--border)',
-        display: 'flex', flexDirection: 'column', gap: 8,
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button
-            onClick={onBack}
-            aria-label={t('micelhub.back')}
-            style={{
-              background: 'none', border: 'none', cursor: 'pointer',
-              color: 'var(--text-dim)', padding: 2, display: 'flex',
-            }}
-          >
-            <ArrowLeft size={16} />
-          </button>
-          <span style={{ display: 'inline-flex', flexShrink: 0 }}><AppIcon {...resolveManifestIcon(manifest)} size={18} /></span>
-          <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text)', flex: 1 }}>
-            {manifest?.name || app.app_name}
-          </span>
-          <Badge
-            variant="outline"
-            className="text-[10px] px-1.5 py-0"
-            style={{ borderColor: levelStyle?.border, color: levelStyle?.color }}
-          >
-            L{app.app_level}
-          </Badge>
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-dim)]">
-          {manifest?.author && <span className="min-w-0 truncate">{manifest.author}</span>}
-          <span>v{app.version}</span>
-          {catalogView === 'installed' && <span className="ml-auto"><InstallationSize app={app} /></span>}
-        </div>
-        <AppBadges app={{ ...app, manifest }} origin={origin} />
-      </div>
-
-      {/* Tab bar */}
-      <div style={{
-        display: 'flex', gap: 0,
-        borderBottom: '1px solid var(--border)',
-      }}>
-        {(['readme', 'skill', 'config'] as DetailTab[]).map((t) => (
-          <button
-            key={t}
-            onClick={() => setActiveTab(t)}
-            style={{
-              padding: '8px 14px',
-              background: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === t ? '2px solid var(--amber)' : '2px solid transparent',
-              color: activeTab === t ? 'var(--text)' : 'var(--text-dim)',
-              fontSize: '0.8125rem',
-              cursor: 'pointer',
-              fontFamily: 'var(--font-sans)',
-              fontWeight: activeTab === t ? 500 : 400,
-            }}
-          >
-            {t === 'readme' && 'README'}
-            {t === 'skill' && 'SKILL.md'}
-            {t === 'config' && 'Config'}
-          </button>
-        ))}
-      </div>
-
-      {/* Tab content */}
-      <ScrollArea className="flex-1 app-detail-scroll">
-        <div className="app-detail-content">
-          {activeTab === 'readme' && (
-            <div className="app-detail-md">
-              <MarkdownRenderer
-                content={readmeContent || registryReadme || manifest?.description || `# ${manifest?.name || app.app_name}\n\nNo README available.`}
-                components={mdComponents}
-              />
-
-              {/* Ficheros del paquete (.claw) — solo apps del registry. Fundido aquí desde el
-                  panel propio de RegistryBrowser (ahora hay un único panel de detalles). */}
-              {packageFiles && packageFiles.length > 0 && (
-                <div style={{ marginTop: 18 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.7rem', fontWeight: 600, textTransform: 'uppercase', color: 'var(--text-dim)', marginBottom: 6, letterSpacing: '0.04em' }}>
-                    Archivos del paquete ({packageFiles.length})
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    {packageFiles.map((f) => (
-                      <div key={f.path} style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-                        fontSize: '0.72rem', padding: '3px 6px', borderRadius: 'var(--radius-sm)',
-                        fontFamily: 'var(--font-mono)', color: 'var(--text-dim)',
-                      }}>
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.path}</span>
-                        <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>{formatSize(f.size)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeTab === 'skill' && (
-            <div className="app-detail-md">
-              <MarkdownRenderer
-                content={(skillContent?.replace(/^---\n[\s\S]*?\n---\s*/, '')
-                  ?? (registryAvailable ? '_El SKILL.md estará disponible al instalar el paquete (ver README)._' : '_Loading SKILL.md..._')).trim()}
-                components={mdComponents}
-              />
-            </div>
-          )}
-
-          {activeTab === 'config' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+  const readme = releaseEntry?.release?.readme ?? registryReadme ?? readmeContent;
+  const skill = releaseEntry?.release?.card?.content ?? skillContent;
+  const files = releaseEntry?.release?.files ?? packageFiles;
+  const restricted = !canManage && !registryPublic;
+  const missingDoc = (file:string,key:string) => restricted ? t('micelhub.restrictedDocument') :
+    fileErrors[file] || registryError ? <div role="alert">{t('micelhub.common.readError')} <Button size="sm" variant="outline" onClick={()=>retryRead(n=>n+1)}>{t('micelhub.retry')}</Button></div> : t(key);
+  const requirements = releaseEntry?.native;
+  return <PackageDetail name={app.app_name} title={manifest?.name || app.app_name} version={app.version}
+    description={manifest?.description} publisher={manifest?.author} view={catalogView} onBack={onBack}
+    icon={<PackageIcon manifest={manifest} size={27}/>} level={<AppLevelBadge level={app.app_level}/>}
+    badges={<AppBadges app={{ ...app, presentation: manifest }} origin={origin??app.origin}/>} groups={releaseEntry?.components ?? app.components}
+    readme={readme ? <MarkdownRenderer content={readme} components={mdComponents}/> : missingDoc('README.md','micelhub.common.noReadme')}
+    skill={skill ? <MarkdownRenderer content={skill.replace(/^---\n[\s\S]*?\n---\s*/, '')} components={mdComponents}/> : missingDoc('SKILL.md','micelhub.common.noSkillCard')}
+    content={files?.length ? <details><summary>{t('micelhub.common.files')} ({files.length})</summary>{files.map(f => <p key={f.path}>{f.path}{f.size !== undefined && ' · '+formatSize(f.size)}</p>)}</details> : null}
+    config={skillStatus || app.source === 'openclaw' ? (<div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {/* OS not supported */}
               {(skillStatus?.missing?.os?.length ?? 0) > 0 && (
                 <div style={{ padding: '12px 14px', background: '#ef444410', border: '1px solid #ef444425', borderRadius: 'var(--radius-md)' }}>
@@ -523,11 +419,12 @@ export function AppDetail({ app, onBack, onRefresh, origin, catalogView = app.st
                   <Save size={14} /> {configSaving ? t('micelhub.saving') : t('micelhub.save')}
                 </button>
               )}
-            </div>
-          )}
-        </div>
-
-        {/* Permissions section */}
+            </div>) : typeof requirements?.min_core_version==='string' ? <div className="space-y-2"><p>Core ≥ {requirements.min_core_version}</p>{Array.isArray(requirements.permissions) && <p>{t('micelhub.permissions')} · {requirements.permissions.join(', ') || '0'}</p>}</div> : undefined}
+    facts={<>{registryPublic && app.resource.kind === 'registry-package' && <dl className="space-y-2">
+      <div><dt>{t('micelhub.origin')}</dt><dd>Registry Micelclaw</dd></div>
+      <div><dt>Repositorio</dt><dd><a href={app.resource.remote?.repository.url}>{app.resource.remote?.repository.url.replace('https://github.com/','')}</a></dd></div>
+      {app.resource.remote?.license && <div><dt>Licencia</dt><dd>{app.resource.remote.license}</dd></div>}
+    </dl>}{catalogView === 'installed' && <InstallationSize app={app}/>}        {/* Permissions section */}
         {manifest?.permissions && manifest.permissions.length > 0 && (
           <div style={{
             padding: '12px 16px', borderTop: '1px solid var(--border)',
@@ -562,16 +459,8 @@ export function AppDetail({ app, onBack, onRefresh, origin, catalogView = app.st
             {runtime.containers_running !== undefined && <span>{t('micelhub.containers')}: {runtime.containers_running}</span>}
           </div>
         )}
-      </ScrollArea>
-
-      <div className="flex flex-col gap-2 border-t border-[var(--border)] px-4 py-3">
-        <AppActionProgress action={primaryAction} />
-        <div className="flex justify-end">
-          {primaryAction ? <AppCatalogAction view={catalogView} action={primaryAction} /> : !canManage && <span className="text-xs text-[var(--text-muted)]">{t('micelhub.registryAdminRequired')}</span>}
-        </div>
-      </div>
-    </div>
-  );
+</>}
+    actions={<><AppActionProgress action={primaryAction}/>{primaryAction ? <AppCatalogAction view={catalogView} action={primaryAction}/> : !canManage && t('micelhub.registryAdminRequired')}</>}/>;
 }
 
 // ─── Fork Name Dialog ───────────────────────────────────────────────

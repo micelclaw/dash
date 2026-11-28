@@ -6,11 +6,9 @@ import { useWebSocketStore } from '@/stores/websocket.store';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 
 /** Consume every frame, including same-tick bursts; never attribute an unscoped frame to the active chat. */
-export function useBrowserSession() {
+export function useBrowserSessionSubscription() {
   const generation = useAuthStore(s => s.sessionGeneration);
   const client = useWebSocketStore(s => s.client);
-  const activeConvId = useChatStore(s => s.activeConversationId);
-  const sessions = useCanvasStore(s => s.browserSessions);
   useEffect(() => {
     if (!client) return;
     return client.on('browser.*', event => {
@@ -33,6 +31,11 @@ export function useBrowserSession() {
       useChatWorkspaceStore.getState().upsert(chat, { id: `browser:${chat}`, kind: 'browser', title: 'Navegación', sourceConversationId: chat });
     });
   }, [client, generation]);
+}
+
+export function useBrowserSession() {
+  const activeConvId = useChatStore(s => s.activeConversationId);
+  const sessions = useCanvasStore(s => s.browserSessions);
   const matching = [...sessions.values()].filter(s => s.conversationId === activeConvId);
   const session = matching.find(s => s.status === 'active') ?? matching.at(-1);
   return { session, isActive: session?.status === 'active', actions: session?.actions ?? [], currentUrl: session?.currentUrl ?? null, humanizedAction: session?.humanizedAction ?? null, snapshot: session?.snapshot ?? null };

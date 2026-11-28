@@ -14,17 +14,17 @@ import {RefreshCw,Loader2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {useI18n} from '@/i18n';
 import {AppCard} from './AppCard';
-import {AppListHeader,AppListRow} from './AppListRow';
+import {AppListRow} from './AppListRow';
 import type {AppPrimaryAction} from './AppCatalogPresentation';
 import {appOrigin} from './catalog';
-import type {InstalledApp} from '@/types/apps';
+import type {CatalogEntry} from '@/types/catalog';
 
 interface RegistryBrowserProps {
-  apps: InstalledApp[];
-  onSelect(app: InstalledApp): void;
+  apps: CatalogEntry[];
+  onSelect(app: CatalogEntry): void;
   selectedId: string | null;
   onRefresh(): void;
-  getAction(app: InstalledApp): AppPrimaryAction;
+  getAction(app: CatalogEntry): AppPrimaryAction;
   viewMode: 'grid' | 'list';
   loading: boolean;
   error: string | null;
@@ -42,7 +42,7 @@ export function RegistryBrowser({apps,onSelect,selectedId,onRefresh,getAction,vi
     {loading&&<p role="status" className="flex items-center gap-2 text-sm text-[var(--text-dim)]"><Loader2 size={14} className="animate-spin"/>{t('micelhub.registryLoading')}</p>}
     {error&&<div role="alert" className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 text-sm"><p>{t('micelhub.registryOffline')}</p><Button variant="outline" size="sm" onClick={onRefresh}>{t('micelhub.retry')}</Button></div>}
     {!loading&&!error&&!apps.length&&<p className="p-8 text-center text-sm text-[var(--text-dim)]">{t(hasQuery?'micelhub.noSearchResults':'micelhub.registryEmpty')}</p>}
-    {viewMode==='list'?<><AppListHeader catalogView="registry"/>{apps.map(app=><AppListRow key={app.id} app={app} origin={appOrigin(app)} catalogView="registry" primaryAction={getAction(app)} selected={app.id===selectedId} onClick={()=>onSelect(app)}/>)}</>
-      :<div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,280px),1fr))'}}>{apps.map(app=><AppCard key={app.id} app={app} origin={appOrigin(app)} catalogView="registry" primaryAction={getAction(app)} selected={app.id===selectedId} onClick={()=>onSelect(app)}/>)}</div>}
+    {viewMode==='list'?<>{apps.map(app=><AppListRow key={app.entry_id} app={app} origin={appOrigin(app)} catalogView="registry" primaryAction={getAction(app)} selected={app.entry_id===selectedId} onClick={()=>onSelect(app)}/>)}</>
+      :<div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,280px),1fr))'}}>{apps.map(app=><AppCard key={app.entry_id} app={app} origin={appOrigin(app)} catalogView="registry" primaryAction={getAction(app)} selected={app.entry_id===selectedId} onClick={()=>onSelect(app)}/>)}</div>}
   </section>;
 }

@@ -1,0 +1,62 @@
+/* OpenClaw Foundation · MIT · e31bbf0, ui/src/styles/chat/details-goal.css. */
+[data-openclaw-chat-composer] .agent-chat__goal {
+  margin-block: 0 0.4rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface, var(--card));
+  min-width: 0;
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal-row,
+[data-openclaw-chat-composer] .agent-chat__goal-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+  padding-inline: 0.6rem;
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal-row {
+  padding: 0.35rem 0.5rem;
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal-copy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal-objective {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal-detail {
+  max-height: min(32dvh, 16rem);
+  overflow: auto;
+  padding: 0.55rem;
+  border-block-start: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal-detail textarea {
+  width: 100%;
+  min-height: 3.5rem;
+}
+
+[data-openclaw-chat-composer] .agent-chat__goal-detail-meta,
+[data-openclaw-chat-composer] .agent-chat__goal-detail-note {
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+}

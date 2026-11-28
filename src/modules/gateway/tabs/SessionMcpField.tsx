@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { useI18n } from '@/i18n';
+import type { ObservedSession, SessionTarget } from '../lib/personal-sessions';
+import { readSessionMcpCatalog, rediscoverSessionMcpCatalog, type SessionMcpCatalog, type SessionMcpChange } from './personal-session-api';
+
+export type EditMcpPolicy = (target: ObservedSession, change: SessionMcpChange, label: string) => void;
+
+const selectClass = 'h-8 max-w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-sm';
+
+export function SessionMcpField({ target, disabled, writeDisabled = false, onChange }: {
+  target: SessionTarget;
+  disabled: boolean;
+  writeDisabled?: boolean;
+  onChange: (target: ObservedSession, change: SessionMcpChange) => void;
+}) {
+  const { t } = useI18n();
+  const [attempt, setAttempt] = useState({ id: 0, discover: false });
+  const [result, setResult] = useState<{ attempt: number; catalog?: SessionMcpCatalog }>();
+  const [selected, setSelected] = useState({ server: '', tool: '' });
+  const { key, agentId, sessionId } = target;
+  useEffect(() => {
+    if (!attempt.id) return;
+    const controller = new AbortController();
+    const read = attempt.discover ? rediscoverSessionMcpCatalog : readSessionMcpCatalog;
+    read({ key, agentId, sessionId }, controller.signal).then(catalog => {
+      if (!controller.signal.aborted) setResult({ attempt: attempt.id, catalog });
+    }, () => {
+      if (!controller.signal.aborted) setResult({ attempt: attempt.id });
+    });
+    return () => controller.abort();
+  }, [attempt, key, agentId, sessionId]);
+  const current = result?.attempt === attempt.id ? result : undefined;
+  const catalog = current?.catalog;
+  const server = catalog?.servers.find(entry => entry.server === selected.server);
+  const tool = server?.tools.find(entry => entry.tool === selected.tool);
+  const serverUnapplied = server?.override === false && server.tools.some(entry => entry.offered);
+  const toolUnapplied = tool?.blocked && tool.offered;
+  return <section className="mt-3 space-y-2" aria-label={t('gateway.sessionEdit.mcp')}>
+    <div className="flex flex-wrap items-center gap-2">
+      <span>{t('gateway.sessionEdit.mcp')}</span>
+      {catalog ? catalog.servers.length > 0
+        ? <select aria-label={t('gateway.sessionEdit.mcpServer')} className={selectClass} value={selected.server}
+          onChange={event => setSelected({ server: event.currentTarget.value, tool: '' })} disabled={disabled}>
+          <option value="">{t('gateway.sessionEdit.mcpServer')}</option>
+          {catalog.servers.map(entry => <option key={entry.server} value={entry.server}>{entry.server}</option>)}
+        </select>
+        : <span className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpEmpty')}</span>
+        : attempt.id > 0 && !current ? <span role="status">{t('gateway.sessions.loading')}</span> : <>
+          {current && <span role="alert">{t('gateway.sessionEdit.mcpReadFailed')}</span>}
+          <Button type="button" size="sm" variant="outline" disabled={disabled}
+            onClick={() => setAttempt(previous => ({ id: previous.id + 1, discover: previous.discover }))}>{t('gateway.sessionEdit.mcpRead')}</Button>
+        </>}
+      {catalog && server && <>
+        <span role={serverUnapplied ? 'alert' : undefined} className="text-xs text-muted-foreground">{t(serverUnapplied
+          ? 'gateway.sessionEdit.mcpUnapplied' : server.override === false
+          ? 'gateway.sessionEdit.mcpServerBlocked' : server.configured
+            ? 'gateway.sessionEdit.mcpServerKnown' : 'gateway.sessionEdit.mcpServerUnavailable')}</span>
+        {server.configured && server.override !== false &&
+          <Button type="button" size="sm" variant="outline" disabled={disabled || writeDisabled}
+            onClick={() => onChange(catalog.target, { kind: 'server', server: server.server, expected: server.override, blocked: true })}>
+            {t('gateway.sessionEdit.mcpBlockServer')}
+          </Button>}
+        {server.override !== null &&
+          <Button type="button" size="sm" variant="outline" disabled={disabled || writeDisabled}
+            onClick={() => onChange(catalog.target, { kind: 'server', server: server.server, expected: server.override, blocked: false })}>
+            {t('gateway.sessionEdit.mcpRestoreServer')}
+          </Button>}
+      </>}
+    </div>
+    {catalog && server && <div className="flex flex-wrap items-center gap-2">
+      {server.catalogIssue && <span role={server.catalogIssue === 'error' ? 'alert' : 'status'}
+        className="text-xs text-muted-foreground">{t(`gateway.sessionEdit.mcpCatalog.${server.catalogIssue}`)}</span>}
+      {server.tools.length ? <select aria-label={t('gateway.sessionEdit.mcpTool')} className={selectClass}
+        value={selected.tool} disabled={disabled}
+        onChange={event => setSelected({ server: server.server, tool: event.currentTarget.value })}>
+        <option value="">{t('gateway.sessionEdit.mcpTool')}</option>
+        {server.tools.map(entry => <option key={entry.tool} value={entry.tool}>{entry.tool}</option>)}
+      </select> : !server.catalogIssue && <span className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpNoTools')}</span>}
+      {server.catalogIssue && <Button type="button" size="sm" variant="outline" disabled={disabled}
+        onClick={() => setAttempt(previous => ({ id: previous.id + 1, discover: true }))}>{t('gateway.sessionEdit.mcpDiscover')}</Button>}
+      {tool && <span role={toolUnapplied ? 'alert' : undefined} className="text-xs text-muted-foreground">{t(toolUnapplied
+        ? 'gateway.sessionEdit.mcpUnapplied' : tool.blocked
+        ? 'gateway.sessionEdit.mcpToolBlocked' : tool.offered
+          ? 'gateway.sessionEdit.mcpToolOffered' : 'gateway.sessionEdit.mcpToolUnavailable')}</span>}
+      {tool && ((tool.offered && server.override !== false) || tool.blocked) &&
+        <Button type="button" size="sm" variant="outline" disabled={disabled || writeDisabled}
+          onClick={() => onChange(catalog.target, {
+            kind: 'tool', server: server.server, tool: tool.tool, expected: tool.blocked, blocked: !tool.blocked,
+          })}>{t(tool.blocked ? 'gateway.sessionEdit.mcpRestoreTool' : 'gateway.sessionEdit.mcpBlockTool')}</Button>}
+    </div>}
+  </section>;
+}

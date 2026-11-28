@@ -243,7 +243,7 @@ function PluginCard({ p, busy, focused, onInstall, onToggle, onUninstall, instal
 }) {
   const { t } = useI18n();
   return (
-    <div style={{
+    <div data-plugin-id={p.id} data-plugin-focused={focused?'true':undefined} style={{
       padding: 12, background: 'var(--card)', borderRadius: 'var(--radius-md)',
       border: `1px solid ${focused ? 'var(--amber)' : 'var(--border)'}`,
       display: 'flex', flexDirection: 'column', gap: 6,

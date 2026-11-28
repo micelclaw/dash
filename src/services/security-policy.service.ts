@@ -479,17 +479,6 @@ export async function revokeAgentSecurityRule(agentId: string, ruleId: string): 
   await api.delete(`/managed-agents/${agentId}/security/rules/${ruleId}`);
 }
 
-export async function requestAgentBreakGlass(
-  agentId: string,
-  input: { duration_minutes: 5 | 15 | 30 | 60; reason: string; pin: string; adapter_id?: string },
-): Promise<void> {
-  await api.post(`/managed-agents/${agentId}/security/break-glass`, input);
-}
-
-export async function revokeAgentBreakGlass(agentId: string, leaseId: string): Promise<void> {
-  await api.delete(`/managed-agents/${agentId}/security/break-glass/${leaseId}`);
-}
-
 export async function listSecurityAudit(input: {
   agent_id?: string;
   limit?: number;

@@ -37,6 +37,11 @@ export interface EntityRefDef {
   route: (id: string) => string;
 }
 
+export function resolveEntityReference(type: string, id: string) {
+  const definition = Object.hasOwn(ENTITY_REF_MAP, type) ? ENTITY_REF_MAP[type] : undefined;
+  return definition ? { ...definition, href: definition.route(id) } : undefined;
+}
+
 export const ENTITY_REF_MAP: Record<string, EntityRefDef> = {
   note: {
     Icon: StickyNote,
@@ -268,25 +273,25 @@ export const ENTITY_REF_MAP: Record<string, EntityRefDef> = {
     Icon: ArrowLeftRight,
     color: 'var(--mod-finance)',
     label: 'Transacción',
-    route: () => `/finance/firefly`,
+    route: () => '/finance?tab=personal',
   },
   firefly_account: {
     Icon: Wallet,
     color: 'var(--mod-finance)',
     label: 'Cuenta',
-    route: () => `/finance/firefly`,
+    route: () => '/finance?tab=personal',
   },
   firefly_budget: {
     Icon: PieChart,
     color: 'var(--mod-finance)',
     label: 'Presupuesto',
-    route: () => `/finance/firefly`,
+    route: () => '/finance?tab=personal',
   },
   firefly_bill: {
     Icon: Receipt,
     color: 'var(--mod-finance)',
     label: 'Factura',
-    route: () => `/finance/firefly`,
+    route: () => '/finance?tab=personal',
   },
   // Finance — Personal NATIVO. Chips → la lente Personal (/finance?tab=personal).
   finance_account: {
@@ -339,19 +344,19 @@ export const ENTITY_REF_MAP: Record<string, EntityRefDef> = {
     Icon: Users,
     color: 'var(--mod-finance)',
     label: 'Cliente',
-    route: () => `/finance/solidinvoice`,
+    route: () => '/finance?tab=facturacion',
   },
   solidinvoice_invoice: {
     Icon: Receipt,
     color: 'var(--mod-finance)',
     label: 'Factura',
-    route: () => `/finance/solidinvoice`,
+    route: () => '/finance?tab=facturacion',
   },
   solidinvoice_quote: {
     Icon: FileText,
     color: 'var(--mod-finance)',
     label: 'Presupuesto',
-    route: () => `/finance/solidinvoice`,
+    route: () => '/finance?tab=facturacion',
   },
 };
 
@@ -397,4 +402,13 @@ export function registerAppEntityTypes(entries: AppEntityType[]): void {
       MENTION_DOMAINS.push(entry.type);
     }
   }
+}
+
+export function clearAppEntityTypes(): void {
+  for (const type of appEntityOwner.keys()) {
+    delete ENTITY_REF_MAP[type];
+    const index = MENTION_DOMAINS.indexOf(type);
+    if (index >= 0) MENTION_DOMAINS.splice(index, 1);
+  }
+  appEntityOwner.clear();
 }

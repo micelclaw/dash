@@ -6,14 +6,14 @@ import { ApiError } from '@/services/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { useVisibleSecurityPolling } from '@/hooks/useVisibleSecurityPolling';
 import {
-  addAgentSecurityRule, getAgentSecurity, getAgentSecurityRuntime, getSecuritySettings, listCommandProfiles, listProtectedCategories,
-  previewAgentSecurity, reconcileAgentSecurity, requestAgentBreakGlass, revokeAgentBreakGlass, revokeAgentSecurityRule, updateAgentSecurity,
+  addAgentSecurityRule, getAgentSecurity, getAgentSecurityRuntime, listCommandProfiles, listProtectedCategories,
+  previewAgentSecurity, reconcileAgentSecurity, revokeAgentSecurityRule, updateAgentSecurity,
   type AgentSecurity as SecurityData, type AgentSecurityRuntime, type AgentSecurityPreview, type AgentSecurityPolicyInput,
-  type CommandProfileSummary, type ProtectedSecurityCategory, type SecurityExecMode, type SecurityPolicySettings, type SecurityRuleEffect,
+  type CommandProfileSummary, type ProtectedSecurityCategory, type SecurityExecMode, type SecurityRuleEffect,
 } from '@/services/security-policy.service';
 import { AgentSandboxConfig, type SandboxViewState } from './AgentSandboxConfig';
 import { SecurityHelpProvider, SecurityHelp, SecuritySection, SecurityFacts, SecurityButton, StatusDot, StatusText, InlineReview, RadioChoice, focusSecurity, settingClass, inputClass, type AspectStatus } from './security/SecurityUi';
-import { commandStatus, displayTime, effectiveLease, effectCopy, fallbackCopy, freshTime, isExecMode, leaseOpen, leaseStatus, modeCopy, modeRank, safeSecurityText, sourceCopy, verifiedCommands } from './security/security-state';
+import { commandStatus, displayTime, effectCopy, fallbackCopy, freshTime, isExecMode, modeCopy, modeRank, safeSecurityText, sourceCopy, verifiedCommands } from './security/security-state';
 
 interface AgentSecurityProps {
   agentId: string;
@@ -26,8 +26,7 @@ interface AgentSecurityProps {
 }
 type Fallback = keyof typeof fallbackCopy;
 type PolicyDraft = { mode: SecurityExecMode; profileId: string; fallback: Fallback };
-type Confirmation = { kind: 'reconcile'; agentId: string; revision: number; mode: SecurityExecMode } | { kind: 'tighten'; fingerprint: string; effect: 'prompt' | 'block'; revision: number } | { kind: 'remove'; id: string; revision: number } | { kind: 'add'; revision: number } | { kind: 'revoke'; id: string; revision: number };
-const durations = [5, 15, 30, 60] as const;
+type Confirmation = { kind: 'reconcile'; agentId: string; revision: number; mode: SecurityExecMode } | { kind: 'tighten'; fingerprint: string; effect: 'prompt' | 'block'; revision: number } | { kind: 'remove'; id: string; revision: number } | { kind: 'add'; revision: number };
 const profileSignature = (profile?: CommandProfileSummary) => JSON.stringify(profile ? [profile.id, profile.published_version, profile.extension_policy, profile.max_exec_mode, profile.updated_at] : null);
 const savedDraft = (data: SecurityData): PolicyDraft => ({ mode: data.desired.mode ?? 'deny', profileId: data.desired.profile_id ?? '', fallback: data.desired.unattended_fallback ?? 'deny_and_notify' });
 const message = (error: unknown) => safeSecurityText(error instanceof Error ? error.message : 'No se pudo completar la operación');
@@ -61,14 +60,6 @@ function ReadableFacts({ value, depth = 0 }: { value: unknown; depth?: number })
   if (Array.isArray(value)) return <ul className="m-0 space-y-1 pl-4">{value.slice(0, 20).map((item, index) => <li key={index}><ReadableFacts value={item} depth={depth + 1} /></li>)}</ul>;
   return <dl className="m-0 space-y-1">{Object.entries(value).slice(0, 20).map(([key, item]) => <div key={key} className="min-w-0 [overflow-wrap:anywhere]"><dt className="inline text-[var(--text-muted)]">{key.replaceAll('_', ' ')}: </dt><dd className="m-0 inline">{/(?:authorization|cookie|credential|password|private.?key|api.?key|secret|token)/i.test(key) ? '[oculto]' : <ReadableFacts value={item} depth={depth + 1} />}</dd></div>)}</dl>;
 }
-function leaseErrorMessage(error: unknown) {
-  if (error instanceof ApiError) {
-    if (error.code === 'INVALID_SECURITY_PIN') return 'El PIN de seguridad es incorrecto. No se creó un acceso temporal.';
-    if (error.code === 'SECURITY_PIN_REQUIRED') return 'Configura primero un PIN de seguridad en tu cuenta; no se creó un acceso.';
-    if (error.code === 'BREAK_GLASS_REQUIRES_INTERACTIVE_BASE_MODE') return 'La base compilada debe permitir Consultar o Revisión automática.';
-  }
-  return message(error);
-}
 export function AgentSecurity(props: AgentSecurityProps) {
   const identity = useAuthStore(state => `${state.user?.id ?? 'anonymous'}:${state.user?.role ?? 'user'}`);
   return <SecurityHelpProvider key={`${props.agentId}:${identity}`}><SecurityEditor {...props} /></SecurityHelpProvider>;
@@ -86,7 +77,6 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
   const securityRef = useRef<SecurityData | null>(null);
   const [security, setSecurity] = useState<SecurityData | null>(null);
   const [runtime, setRuntime] = useState<AgentSecurityRuntime | null>(null);
-  const [settings, setSettings] = useState<SecurityPolicySettings | null>(null);
   const [profiles, setProfiles] = useState<CommandProfileSummary[]>([]);
   const [categories, setCategories] = useState<ProtectedSecurityCategory[]>([]);
   const [metadataError, setMetadataError] = useState<string | null>(null);
@@ -111,14 +101,6 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
   const [newEffect, setNewEffect] = useState<SecurityRuleEffect>('block');
   const [newExecutable, setNewExecutable] = useState('');
   const [newArguments, setNewArguments] = useState('');
-  const [leaseForm, setLeaseForm] = useState(false);
-  const [duration, setDuration] = useState<(typeof durations)[number]>(5);
-  const [reason, setReason] = useState('');
-  const [pin, setPin] = useState('');
-  const [leaseReview, setLeaseReview] = useState(false);
-  const [leaseError, setLeaseError] = useState<string | null>(null);
-  const [revokeError, setRevokeError] = useState<string | null>(null);
-
   const discardPrivateState = useCallback((cause: unknown) => {
     // Invalidate callbacks before releasing the UI for a new authorized read.
     authority.current++;
@@ -128,8 +110,6 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
     setDraft({ mode: 'deny', profileId: '', fallback: 'deny_and_notify' });
     setPreview(null); setConfirmation(null); setNotice(null); setActionError(null); setViewNotice(false);
     setAddOpen(false); setNewEffect('block'); setNewExecutable(''); setNewArguments('');
-    setLeaseForm(false); setLeaseReview(false); setDuration(5); setReason(''); setPin('');
-    setLeaseError(null); setRevokeError(null);
     setSandbox({ status: { color: 'orange', text: 'Aislamiento sin comprobar' }, pending: false, busy: false });
     setError(message(cause)); setBusy(false); setLoading(false); setMetadataLoading(false); setChecking(false);
   }, []);
@@ -153,7 +133,7 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
     if (policy.status === 'fulfilled') {
       const next = policy.value;
       if (securityRef.current && JSON.stringify({ desired: securityRef.current.desired, rules: securityRef.current.rules }) !== JSON.stringify({ desired: next.desired, rules: next.rules })) {
-        setPreview(null); setConfirmation(null); setLeaseReview(false);
+        setPreview(null); setConfirmation(null);
         setNotice('La configuración guardada ha cambiado. El borrador se conserva; vuelve a revisar antes de guardar.');
       }
       const previous = securityRef.current;
@@ -164,10 +144,10 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
       });
       initialized.current = true; securityRef.current = next; setSecurity(next); setError(null);
     } else {
-      setError(message(policy.reason)); setPreview(null); setConfirmation(null); setLeaseReview(false);
+      setError(message(policy.reason)); setPreview(null); setConfirmation(null);
     }
     if (observed.status === 'fulfilled') { setRuntime(observed.value); setRuntimeError(null); }
-    else { setRuntime(null); setRuntimeError(message(observed.reason)); setLeaseReview(false); }
+    else { setRuntime(null); setRuntimeError(message(observed.reason)); }
     setReceivedAt(policy.status === 'fulfilled' && observed.status === 'fulfilled' ? new Date().toISOString() : null);
     setLoading(false); setChecking(false); setNow(Date.now());
   }, [agentId, discardPrivateState]);
@@ -175,13 +155,12 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
   const loadMetadata = useCallback(async () => {
     const sequence = ++metadataSequence.current;
     setMetadataLoading(true);
-    const [ps, global, protectedList] = await Promise.allSettled([listCommandProfiles(), getSecuritySettings(), listProtectedCategories()]);
+    const [ps, protectedList] = await Promise.allSettled([listCommandProfiles(), listProtectedCategories()]);
     if (!alive.current || sequence !== metadataSequence.current) return;
     setMetadataLoading(false);
     if (ps.status === 'fulfilled') setProfiles(ps.value.filter(profile => profile.status === 'published')); else setProfiles([]);
-    if (global.status === 'fulfilled') setSettings(global.value); else setSettings(null);
     if (protectedList.status === 'fulfilled') setCategories(protectedList.value); else setCategories([]);
-    setMetadataError([ps, global, protectedList].some(result => result.status === 'rejected') ? 'No se pudieron leer todos los perfiles, límites o protecciones globales. Los controles que dependen de ellos permanecen limitados.' : null);
+    setMetadataError([ps, protectedList].some(result => result.status === 'rejected') ? 'No se pudieron leer todos los perfiles o protecciones globales. Los controles que dependen de ellos permanecen limitados.' : null);
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => { void loadMetadata(); }, [loadMetadata, profileCatalogRevision]);
@@ -201,21 +180,14 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
   const canAllow = security?.inherited.profile?.extension_policy === 'allow_unprotected';
   const baseReady = !!security && verifiedCommands(security, runtime, fresh);
   const compiledMode = isExecMode(runtime?.requested_mode) ? runtime.requested_mode : null;
-  const requestLeaseReason = !['owner', 'admin'].includes(actor?.role ?? '') ? 'Solo el owner o un administrador habilitado puede solicitar acceso temporal.'
-    : !settings ? 'No se pudo leer el máximo y la autorización global.'
-    : actor?.role === 'admin' && !settings.allow_admin_break_glass ? 'El owner no ha habilitado solicitudes de administradores.'
-    : security?.break_glass.some(leaseOpen) ? 'Ya hay un acceso temporal abierto para este agente.'
-    : !baseReady ? 'Se requiere una base aplicada y una comprobación vigente del control de comandos.'
-    : !compiledMode || !['ask', 'auto'].includes(compiledMode) ? 'La base compilada debe ser Consultar o Revisión automática.'
-    : !durations.some(value => value <= settings.break_glass_max_minutes) ? 'El máximo global no permite ninguna duración disponible.' : null;
   const advancedPending = sandbox.pending ? 'isolation' : preview || draft.fallback !== (security?.desired.unattended_fallback ?? 'deny_and_notify') || confirmation?.kind === 'reconcile' ? 'commands'
-    : addOpen || ['tighten', 'remove', 'add'].includes(confirmation?.kind ?? '') ? 'rules' : leaseForm || confirmation?.kind === 'revoke' ? 'temporary' : null;
-  const jump = (name: string) => { if (['rules', 'temporary', 'diagnostics'].includes(name)) setAdvanced(true); focusSecurity(sectionId(name)); };
+    : addOpen || ['tighten', 'remove', 'add'].includes(confirmation?.kind ?? '') ? 'rules' : null;
+  const jump = (name: string) => { if (['rules', 'diagnostics'].includes(name)) setAdvanced(true); focusSecurity(sectionId(name)); };
   const edit = (patch: Partial<PolicyDraft>) => { setDraft(current => ({ ...current, ...patch })); setPreview(null); setActionError(null); };
   const beginWrite = () => { if (mutationLock.current || sandbox.busy) return false; mutationLock.current = true; requestSequence.current++; setChecking(false); setBusy(true); setReceivedAt(null); return true; };
   const isAuthorizedOperation = (epoch: number) => alive.current && epoch === authority.current;
   const endWrite = (epoch: number) => { if (!isAuthorizedOperation(epoch)) return; mutationLock.current = false; setBusy(false); };
-  const afterWrite = async (text: string, epoch: number) => { if (!isAuthorizedOperation(epoch)) return; setPreview(null); setConfirmation(null); setLeaseReview(false); setNotice(text); toast.success(text); mutationLock.current = false; await refresh(); if (isAuthorizedOperation(epoch)) onChanged?.(); };
+  const afterWrite = async (text: string, epoch: number) => { if (!isAuthorizedOperation(epoch)) return; setPreview(null); setConfirmation(null); setNotice(text); toast.success(text); mutationLock.current = false; await refresh(); if (isAuthorizedOperation(epoch)) onChanged?.(); };
   const checkNow = () => { if (busy || sandbox.busy) return; void refresh(); void loadMetadata(); setSandboxRefresh(value => value + 1); };
   const reviewPolicy = async () => {
     if (!input || invalidPolicy || !dirty || mutationLock.current) return;
@@ -258,48 +230,34 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
       if (action.kind === 'tighten') await addAgentSecurityRule(agentId, { effect: action.effect, base_rule_fingerprint: action.fingerprint });
       if (action.kind === 'remove') await revokeAgentSecurityRule(agentId, action.id);
       if (action.kind === 'add') await addAgentSecurityRule(agentId, { effect: newEffect, rule: { effect: newEffect, target: 'gateway', executable_pattern: newExecutable.trim(), argument_matcher: { kind: newArguments.trim() ? 'prefix' : 'exact', value: newArguments.trim() }, cwd_scope: 'agent_workspace', cwd_path: null, description: `Local override for ${agentName}` } });
-      if (action.kind === 'revoke') await revokeAgentBreakGlass(agentId, action.id);
       if (!isAuthorizedOperation(epoch)) return;
       if (action.kind === 'add') { setAddOpen(false); setNewExecutable(''); setNewArguments(''); }
-      if (action.kind === 'revoke') setRevokeError(null);
-      await afterWrite(action.kind === 'revoke' ? 'Revocación solicitada. El registro se refresca; el cierre efectivo requiere comprobación del runtime.' : action.kind === 'reconcile' ? 'Reaplicación solicitada. Comprueba el estado efectivo tras la nueva lectura.' : 'Cambio guardado o solicitado. Comprueba su aplicación.', epoch);
+      await afterWrite(action.kind === 'reconcile' ? 'Reaplicación solicitada. Comprueba el estado efectivo tras la nueva lectura.' : 'Cambio guardado o solicitado. Comprueba su aplicación.', epoch);
     } catch (cause) {
       if (!isAuthorizedOperation(epoch)) return;
       if (forbidden(cause)) { discardPrivateState(cause); return; }
       const text = message(cause);
-      if (action.kind === 'revoke') setRevokeError(`No se pudo confirmar la revocación. ${text}`);
-      else setActionError(`${text}. El formulario y el borrador se conservan.`);
+      setActionError(`${text}. El formulario y el borrador se conservan.`);
       setConfirmation(null); toast.error('No se pudo completar la operación');
       if (action.kind === 'reconcile' && cause instanceof ApiError && cause.status === 409) {
         mutationLock.current = false;
         await refresh();
       }
-    } finally { endWrite(epoch); if (isAuthorizedOperation(epoch)) focusSecurity(sectionId(action.kind === 'revoke' ? 'temporary' : action.kind === 'reconcile' ? 'commands' : 'rules')); }
+    } finally { endWrite(epoch); if (isAuthorizedOperation(epoch)) focusSecurity(sectionId(action.kind === 'reconcile' ? 'commands' : 'rules')); }
   };
-  const submitLease = async () => {
-    if (!leaseReview || requestLeaseReason || !settings || duration > settings.break_glass_max_minutes || reason.trim().length < 8 || !pin || !beginWrite()) return;
-    const epoch = authority.current;
-    setLeaseError(null);
-    try { await requestAgentBreakGlass(agentId, { duration_minutes: duration, reason: reason.trim(), pin }); if (!isAuthorizedOperation(epoch)) return; setLeaseForm(false); setLeaseReview(false); setReason(''); await afterWrite('Acceso temporal solicitado; su aplicación debe comprobarse.', epoch); }
-    catch (cause) { if (isAuthorizedOperation(epoch)) { const pinRejection = cause instanceof ApiError && ['INVALID_SECURITY_PIN', 'SECURITY_PIN_REQUIRED', 'BREAK_GLASS_REQUIRES_INTERACTIVE_BASE_MODE'].includes(cause.code); if (forbidden(cause) && !pinRejection) { discardPrivateState(cause); return; } setLeaseError(leaseErrorMessage(cause)); setLeaseReview(false); toast.error('Solicitud temporal rechazada o sin confirmar'); } }
-    finally { if (isAuthorizedOperation(epoch)) { setPin(''); focusSecurity(sectionId('temporary')); } endWrite(epoch); }
-  };
-
   const commands = security ? commandStatus(security, runtime, fresh) : { color: 'orange', text: 'Cargando estado de comandos' } as AspectStatus;
   const registry = registryData(runtime?.guard.tool_registry);
   const rulesStatus: AspectStatus = !fresh || !registry ? { color: 'orange', text: 'Registro sin comprobar ahora' } : !registry.enforced ? { color: 'red', text: 'Control del registro no aplicado' }
     : registry.pending > 0 ? { color: 'orange', text: `${registry.pending} contratos pendientes`, detail: 'Del servidor; asignación al agente sin comprobar.' } : { color: 'green', text: 'Registro del servidor comprobado', detail: 'Sin contratos pendientes en la lectura vigente.' };
-  const temporal = security ? leaseStatus(security, fresh, revokeError) : { color: 'orange', text: 'Acceso temporal sin comprobar' } as AspectStatus;
   const environments: AspectStatus = fresh && runtime?.guard.health === 'unhealthy' ? { color: 'red', text: 'Fallo del control de comandos' } : { color: 'orange', text: 'Comprobación parcial', detail: fresh ? 'Cada proveedor requiere sus propias evidencias.' : 'No hay una observación vigente.' };
   const canReconcile = !!security && isExecMode(security.desired.mode) && fresh && runtime?.drift.recovery === 'reconcile' && !baseReady;
   const rows = [
     ...(showSandbox ? [['isolation', 'Aislamiento', sandbox.status, 'isolation'] as const] : []),
     ['commands', 'Comandos', commands, 'commands'] as const,
-    ['temporary', 'Acceso temporal', temporal, 'temporary'] as const,
   ];
   const policyChanged = (value: Partial<PolicyDraft>) => edit(value);
   const startConfirmation = (value: Confirmation) => { confirmationReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setConfirmation(value); setActionError(null); focusSecurity(id(`${value.kind}-review`)); };
-  const confirmationPanel = (kind: Confirmation['kind'], title: string, body: ReactNode) => confirmation?.kind === kind ? <InlineReview id={id(`${kind}-review`)} title={title} onCancel={() => { setConfirmation(null); requestAnimationFrame(() => { if (confirmationReturn.current?.isConnected) confirmationReturn.current.focus(); else focusSecurity(sectionId(kind === 'revoke' ? 'temporary' : kind === 'reconcile' ? 'commands' : 'rules')); }); }} cancelLabel="Cancelar" actions={<SecurityButton variant={kind === 'revoke' || kind === 'remove' ? 'destructive' : 'default'} disabled={busy || !!error || confirmation.revision !== security?.desired.revision || (confirmation.kind === 'reconcile' && (confirmation.agentId !== agentId || confirmation.mode !== security?.desired.mode))} onClick={() => void confirmAction()}>Confirmar {kind === 'revoke' ? 'revocación' : kind === 'remove' ? 'retirada' : kind === 'reconcile' ? 'reaplicación' : 'regla'}</SecurityButton>}>{body}</InlineReview> : null;
+  const confirmationPanel = (kind: Confirmation['kind'], title: string, body: ReactNode) => confirmation?.kind === kind ? <InlineReview id={id(`${kind}-review`)} title={title} onCancel={() => { setConfirmation(null); requestAnimationFrame(() => { if (confirmationReturn.current?.isConnected) confirmationReturn.current.focus(); else focusSecurity(sectionId(kind === 'reconcile' ? 'commands' : 'rules')); }); }} cancelLabel="Cancelar" actions={<SecurityButton variant={kind === 'remove' ? 'destructive' : 'default'} disabled={busy || !!error || confirmation.revision !== security?.desired.revision || (confirmation.kind === 'reconcile' && (confirmation.agentId !== agentId || confirmation.mode !== security?.desired.mode))} onClick={() => void confirmAction()}>Confirmar {kind === 'remove' ? 'retirada' : kind === 'reconcile' ? 'reaplicación' : 'regla'}</SecurityButton>}>{body}</InlineReview> : null;
 
   return <div ref={root} data-testid="agent-security" data-agent-id={agentId} className="@container flex min-w-0 max-w-full flex-col gap-5 [overflow-wrap:anywhere] text-[var(--text)]" aria-busy={busy || loading || metadataLoading}>
     <header>
@@ -307,12 +265,12 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
       <div className="flex flex-wrap items-center justify-between gap-2"><p className="m-0 text-xs text-[var(--text-muted)]">{checking ? 'Comprobando…' : `Última comprobación: ${displayTime(security?.effective.observed_at)}`}{receivedAt && !fresh ? ' · histórica o sin verificar' : ''}</p><SecurityButton variant="outline" onClick={checkNow} disabled={busy || checking || sandbox.busy}><RefreshCw size={12} />Comprobar ahora</SecurityButton></div>
     </header>
     {error && <p role="alert" className="m-0 text-xs text-[var(--error)]">{error}. {security ? 'El borrador se conserva; la observación no está verificada.' : 'No se muestran valores de una visita anterior.'}</p>}
-    {runtimeError && <p role="alert" className="m-0 text-xs text-[var(--amber)]">No se pudo comprobar el runtime. {runtimeError}. Los registros de acceso no demuestran efectividad actual.</p>}
+    {runtimeError && <p role="alert" className="m-0 text-xs text-[var(--amber)]">No se pudo comprobar el runtime. {runtimeError}.</p>}
     {loading && !security && <p role="status" className="text-xs text-[var(--text-muted)]">Cargando seguridad y permisos…</p>}
     {security && <>
       {viewNotice && advancedPending && <p role="status" className="m-0 border-l-2 border-[var(--amber)] pl-3 text-xs text-[var(--text-dim)]">Hay cambios o una revisión abierta en Avanzado. Revisa o cancela antes de cerrarlo. <SecurityButton variant="link" onClick={() => jump(advancedPending)}>Ir a los cambios pendientes</SecurityButton></p>}
       <ul aria-label="Resumen de seguridad" className="m-0 list-none divide-y divide-[var(--border)] border-y border-[var(--border)] p-0">{rows.map(([target, label, status, topic]) => <li key={target} className="grid min-w-0 grid-cols-[minmax(0,1fr)_36px] items-start gap-1">
-        <button type="button" onClick={() => jump(target)} className="flex min-w-0 flex-1 gap-2 border-0 bg-transparent px-0 py-2 text-left text-xs leading-relaxed text-[var(--text)] hover:bg-[var(--card)]"><StatusDot status={status} /><span className="min-w-0"><strong className="text-[13px]">{label}</strong> — <StatusText status={status} />{status.detail && <span className="block text-[var(--text-muted)]">{status.detail}</span>}{target === 'temporary' && security.break_glass.some(leaseOpen) && <span className="block text-[var(--amber)]">Ver y revocar →</span>}</span></button><SecurityHelp topic={topic} />
+        <button type="button" onClick={() => jump(target)} className="flex min-w-0 flex-1 gap-2 border-0 bg-transparent px-0 py-2 text-left text-xs leading-relaxed text-[var(--text)] hover:bg-[var(--card)]"><StatusDot status={status} /><span className="min-w-0"><strong className="text-[13px]">{label}</strong> — <StatusText status={status} />{status.detail && <span className="block text-[var(--text-muted)]">{status.detail}</span>}</span></button><SecurityHelp topic={topic} />
       </li>)}</ul>
       {notice && <p role="status" className="m-0 text-xs leading-relaxed text-[var(--text-dim)]">{notice}</p>}
       {registry && (!registry.enforced || registry.pending > 0) && <p className="m-0 text-xs text-[var(--amber)]"><StatusText status={rulesStatus} /> · <SecurityButton variant="link" onClick={() => jump('diagnostics')}>Ver estado del registro de herramientas</SecurityButton></p>}
@@ -373,25 +331,6 @@ function SecurityEditor({ agentId, agentName, showSandbox = true, onChanged, emb
           {!canRules && <p className="text-xs text-[var(--text-muted)]">Hace falta un perfil gestionado y acceso de escritura para añadir o endurecer reglas.</p>}
           {addOpen && <div className="mt-3 border-l-2 border-[var(--border)] pl-3" onKeyDown={event => { if (event.key === 'Escape' && !confirmation && !busy) { event.preventDefault(); setAddOpen(false); focusSecurity(id('add-rule-trigger')); } }}><h4 id={id('new-rule')} tabIndex={-1}>Nueva regla de este agente<SecurityHelp topic="rule" /></h4><fieldset className={settingClass} disabled={busy || !canRules}><legend>Efecto</legend>{(['block', 'prompt', 'allow'] as const).map(effect => <RadioChoice key={effect} name={id('new-effect')} value={effect} label={effectCopy[effect]} checked={newEffect === effect} disabled={effect === 'allow' && !canAllow} description={effect === 'allow' && !canAllow ? 'El perfil no admite permisos locales.' : undefined} onChange={() => { setNewEffect(effect); setConfirmation(null); }} />)}</fieldset><label className="block text-xs">Ejecutable<input className={inputClass} value={newExecutable} disabled={busy} maxLength={160} onChange={event => { setNewExecutable(event.target.value); setConfirmation(null); }} /></label><label className="mt-3 block text-xs">Prefijo de argumentos<input className={inputClass} value={newArguments} disabled={busy} maxLength={500} onChange={event => { setNewArguments(event.target.value); setConfirmation(null); }} /></label><p className="text-xs text-[var(--text-muted)]">Target: Gateway · carpeta de este agente. Argumentos vacíos: coincidencia exacta; con texto: prefijo. El servidor valida categoría y protecciones.</p><div className="flex flex-wrap gap-2"><SecurityButton variant="outline" disabled={busy} onClick={() => { setAddOpen(false); setConfirmation(null); focusSecurity(id('add-rule-trigger')); }}>Cancelar regla</SecurityButton><SecurityButton disabled={!canRules || !newExecutable.trim() || busy || (newEffect === 'allow' && !canAllow)} onClick={() => startConfirmation({ kind: 'add', revision: security.desired.revision })}>Revisar regla</SecurityButton></div>{confirmationPanel('add', 'Revisar nueva regla', <p>{effectCopy[newEffect]}: {safeSecurityText(newExecutable)} {safeSecurityText(newArguments)}. No puede eludir una protección o una regla heredada.</p>)}</div>}
           {actionError && <p role="alert" className="text-xs text-[var(--error)]">{actionError}</p>}
-        </SecuritySection>
-        <SecuritySection nested id={sectionId('temporary')} title="Acceso temporal" topic="temporary">
-          <SecurityFacts rows={[
-            ['Registros devueltos', `${security.break_glass.length} · ${security.break_glass.some(lease => effectiveLease(lease, runtime, fresh, now)) ? 'hay efectividad atestada en la lectura vigente' : 'efectividad o ausencia sin comprobar'}`],
-            ['Máximo global', settings ? `${settings.break_glass_max_minutes} minutos · servidor` : 'Sin dato'],
-            ['Administradores', settings ? settings.allow_admin_break_glass ? 'Habilitados por owner · global' : 'No habilitados por owner · global' : 'Sin dato'],
-            ['Base compilada', fresh && compiledMode ? modeCopy[compiledMode] : 'Sin comprobación vigente'],
-          ]} />
-          {requestLeaseReason && <p className="text-xs text-[var(--text-muted)]">{requestLeaseReason}</p>}
-          <SecurityButton id={id('request-lease-trigger')} variant="outline" disabled={!!requestLeaseReason || busy || leaseForm} onClick={() => { setLeaseForm(true); setLeaseReview(false); setLeaseError(null); setDuration(durations.find(value => value <= (settings?.break_glass_max_minutes ?? 0)) ?? 5); focusSecurity(id('lease-form')); }}>Solicitar acceso temporal</SecurityButton>
-          {security.break_glass.map(lease => <div key={lease.id} className="my-3 border-t border-[var(--border)] pt-3"><SecurityFacts rows={[
-            ['Estado del registro', ({ active: 'Activo', pending_application: 'Aplicación pendiente', application_failed: 'Falló aplicación', expired: 'Caducado', revoked: 'Revocado' })[lease.status]],
-            ['Alcance', `${lease.adapter_id} · comandos elegibles; no concede herramientas`], ['Motivo', safeSecurityText(lease.reason)], ['Vencimiento', displayTime(lease.expires_at)],
-            ['Efectividad', effectiveLease(lease, runtime, fresh, now) ? 'Atestada por Core y vigente para el control de esta lectura' : 'Sin comprobar ahora. Registro y reloj no demuestran aplicación ni cierre'],
-            ['Aplicación del proveedor', `${lease.provider_application} · guard ${lease.guard_policy_version ?? 'sin versión'}`],
-          ]} />{leaseOpen(lease) && <SecurityButton variant="destructive" disabled={busy || !!error} onClick={() => startConfirmation({ kind: 'revoke', id: lease.id, revision: security.desired.revision })}>Revocar acceso temporal</SecurityButton>}</div>)}
-          {confirmationPanel('revoke', 'Confirmar revocación', <p>{confirmation?.kind === 'revoke' && <><strong>{confirmation.id}</strong> · {security.break_glass.find(lease => lease.id === confirmation.id)?.adapter_id} · vence {displayTime(security.break_glass.find(lease => lease.id === confirmation.id)?.expires_at)} → revocar. </>}Se conserva la política base. Se puede intentar aunque el runtime esté desconectado. El cierre efectivo no se deduce de la respuesta ni del reloj.</p>)}
-          {leaseForm && <div className="mt-3 border-l-2 border-[var(--amber)] pl-3" onKeyDown={event => { if (event.key === 'Escape' && !leaseReview && !busy) { event.preventDefault(); setLeaseForm(false); setPin(''); focusSecurity(id('request-lease-trigger')); } }}><h4 id={id('lease-form')} tabIndex={-1}>Solicitar para este agente</h4><fieldset className={settingClass} disabled={busy}><legend>Duración<SecurityHelp topic="duration" /></legend>{durations.map(value => <RadioChoice key={value} name={id('duration')} value={String(value)} label={`${value} minutos`} checked={duration === value} disabled={value > (settings?.break_glass_max_minutes ?? 0)} description={value > (settings?.break_glass_max_minutes ?? 0) ? 'Supera el máximo global.' : undefined} onChange={() => { setDuration(value); setLeaseReview(false); }} />)}</fieldset><label className="block text-xs">Motivo<textarea className={inputClass} minLength={8} maxLength={500} value={reason} disabled={busy} onChange={event => { setReason(event.target.value); setLeaseReview(false); }} /><span className="text-[var(--text-muted)]">Entre 8 y 500 caracteres.</span></label><label className="mt-3 block text-xs">PIN de seguridad<input type="password" autoComplete="off" inputMode="numeric" maxLength={128} className={inputClass} value={pin} disabled={busy} onChange={event => { setPin(event.target.value); setLeaseReview(false); }} /></label><p className="text-xs text-[var(--text-muted)]">Se verifica el PIN propio en el servidor. No se guarda en esta vista ni en el navegador.</p>{leaseError && <p role="alert" className="text-xs text-[var(--error)]">{leaseError}</p>}<div className="flex flex-wrap gap-2"><SecurityButton variant="outline" disabled={busy} onClick={() => { setLeaseForm(false); setLeaseReview(false); setPin(''); setLeaseError(null); focusSecurity(id('request-lease-trigger')); }}>Cancelar solicitud</SecurityButton><SecurityButton id={id('lease-preview')} disabled={!!requestLeaseReason || busy || reason.trim().length < 8 || !pin} onClick={() => { setLeaseReview(true); focusSecurity(id('lease-review')); }}>Revisar acceso temporal</SecurityButton></div>{leaseReview && <InlineReview id={id('lease-review')} title="Confirmar acceso temporal" onCancel={() => { setLeaseReview(false); focusSecurity(id('lease-preview')); }} actions={<SecurityButton variant="destructive" disabled={!!requestLeaseReason || busy || !pin} onClick={() => void submitLease()}>Confirmar con PIN</SecurityButton>}><p>{duration} minutos · {safeSecurityText(reason)}. Amplía comandos elegibles y mantiene protecciones. La solicitud no demuestra aplicación; el estado se comprobará después.</p></InlineReview>}</div>}
-          {revokeError && <p role="alert" className="text-xs text-[var(--error)]">{revokeError}</p>}
         </SecuritySection>
         </div>
       </SecuritySection>

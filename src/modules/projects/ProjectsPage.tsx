@@ -226,7 +226,7 @@ export function Component() {
   // donde BoardView abre el CardDetailPanel. Si no aparece en ninguno, se dice.
   useEffect(() => {
     const cardId = searchParams.get('card');
-    if (!cardId || loading || boards.length === 0) return;
+    if (!cardId || loading) return;
     let cancelled = false;
     (async () => {
       for (const board of boards) {

@@ -73,9 +73,9 @@ export interface SessionContext {
   pct: number | null;
 }
 
-export async function getConversationContext(conversationId: string): Promise<SessionContext> {
+export async function getConversationContext(conversationId: string, signal?: AbortSignal): Promise<SessionContext> {
   const res = await api.get<{ data: SessionContext }>(
-    `/conversations/threads/${encodeURIComponent(conversationId)}/context`,
+    `/conversations/threads/${encodeURIComponent(conversationId)}/context`, undefined, { signal },
   );
   return res.data;
 }
@@ -269,7 +269,7 @@ export async function updateMessagesConfig(
 // ─── Models ─────────────────────────────────────────────────────────
 
 export async function getModels(): Promise<GatewayModel[]> {
-  const res = await api.get<{ data: GatewayModel[] | { models: GatewayModel[] } }>('/gateway/models');
+  const res = await api.get<{ data: GatewayModel[] | { models: GatewayModel[] } }>('/gateway/models', undefined, { timeout: 22_000 });
   const d = res.data;
   if (Array.isArray(d)) return d;
   if (d && typeof d === 'object' && 'models' in d) return (d as { models: GatewayModel[] }).models;
@@ -737,18 +737,6 @@ export async function rescueProviderKey(provider: string): Promise<{ rescued: bo
     { timeout: CREDENTIAL_WRITE_TIMEOUT_MS },
   );
   return { rescued: res.data?.rescued ?? false, donor: res.data?.donor ?? null };
-}
-
-// ─── Sessions ───────────────────────────────────────────────────────
-
-export async function getSessions(verbose = false): Promise<GatewaySession[]> {
-  const res = await api.get<{ data: GatewaySession[] | { sessions: GatewaySession[] } }>(
-    '/gateway/sessions',
-    { verbose: verbose ? 'true' : undefined },
-  );
-  if (Array.isArray(res.data)) return res.data;
-  if (Array.isArray(res.data?.sessions)) return res.data.sessions;
-  throw new Error('El inventario de sesiones no está disponible.');
 }
 
 // ─── Usage ──────────────────────────────────────────────────────────
@@ -1788,4 +1776,141 @@ export interface TokenUsageSummary {
 export async function getTokenUsageSummary(window: TokenUsageWindow = '24h'): Promise<TokenUsageSummary> {
   const res = await api.get<{ data: TokenUsageSummary }>(`/token-usage/summary?window=${window}`);
   return res.data;
+}
+
+// ── Gateway Devices workspace (OpenClaw 11.7) ────────────────────────
+
+export interface DeviceIdentity {
+  name?: string;
+  platform?: string;
+  client_id?: string;
+  mode?: string;
+  version?: string;
+  roles: string[];
+  scopes: string[];
+}
+export interface DeviceCredential {
+  role: string;
+  scopes: string[];
+  revision: number;
+  created_at_ms: number;
+  revoked_at_ms?: number;
+  last_used_at_ms?: number;
+}
+export interface GatewayDeviceEntry extends DeviceIdentity {
+  device_id: string;
+  connected: boolean | null;
+  protected?: boolean;
+  operator_label?: string;
+  remote_ip?: string;
+  commands?: string[];
+  approved_at_ms?: number;
+  approved_via?: string;
+  last_seen_at_ms?: number;
+  tokens: DeviceCredential[];
+}
+export interface GatewayDeviceNode {
+  node_id: string;
+  name?: string;
+  platform?: string;
+  version?: string;
+  paired: boolean;
+  connected: boolean;
+  remote_ip?: string;
+  caps: string[];
+  commands: string[];
+  approved_at_ms?: number;
+}
+export interface GatewayDevicesWorkspace {
+  observed_at_ms: number;
+  presence_available: boolean;
+  nodes_available: boolean;
+  linking_available: boolean;
+  host?: DeviceIdentity & { uptime_ms?: number; cpu_count?: number; memory_total_bytes?: number; memory_free_bytes?: number; disk_total_bytes?: number; disk_available_bytes?: number; load_average?: number[] };
+  pending: Array<DeviceIdentity & { kind: 'device' | 'node'; request_id: string; device_id: string; requested_at_ms: number }>;
+  paired: GatewayDeviceEntry[];
+  nodes: GatewayDeviceNode[];
+  connections: Array<DeviceIdentity & { connection_id: string }>;
+}
+export type DeviceOperation =
+  | { action: 'approve' | 'reject'; kind: 'device' | 'node'; requestId: string; deviceId: string; requestedAtMs: number }
+  | { action: 'rename'; deviceId: string; approvedAtMs: number; previousLabel: string | null; label: string }
+  | { action: 'remove'; kind: 'device' | 'node'; deviceId: string; approvedAtMs: number }
+  | { action: 'rotate' | 'revoke'; deviceId: string; role: string; tokenRevision: number }
+  | { action: 'link'; access: 'limited' | 'node' | 'voice-node' };
+export interface DeviceOperationReceipt {
+  token?: string;
+  token_delivery?: 'in-band' | 'withheld-cross-device';
+  revision?: number;
+  setup_id?: string;
+  setup_code?: string;
+  qr_data_url?: string;
+  expires_at_ms?: number;
+  access?: string;
+  access_downgraded?: boolean;
+}
+export async function getDevicesWorkspace() {
+  return (await api.get<{ data: GatewayDevicesWorkspace }>('/gateway/devices/workspace')).data;
+}
+export async function operateGatewayDevice(operation: DeviceOperation) {
+  const payload = operation.action === 'link' ? operation : {
+    action: operation.action, device_id: operation.deviceId,
+    ...('kind' in operation && { kind: operation.kind }),
+    ...('requestId' in operation && { request_id: operation.requestId, requested_at_ms: operation.requestedAtMs }),
+    ...('approvedAtMs' in operation && { approved_at_ms: operation.approvedAtMs }),
+    ...(operation.action === 'rename' && { label: operation.label, previous_label: operation.previousLabel }),
+    ...('role' in operation && { role: operation.role, token_revision: operation.tokenRevision }),
+  };
+  return (await api.post<{ data: DeviceOperationReceipt }>('/gateway/devices/operation', payload)).data;
+}
+export async function getDeviceLinkStatus(id: string) {
+  return (await api.get<{ data: { completed: boolean; delivery_uncertain: boolean } }>(
+    `/gateway/devices/link-status/${encodeURIComponent(id)}`,
+  )).data;
+}
+
+export interface ExecPolicyFields {
+  security?: string;
+  ask?: string;
+  ask_fallback?: string;
+  auto_allow_skills?: boolean;
+}
+export type ExecPolicyRule = { index: number; pattern?: string; last_used_at?: number };
+export type ExecPolicySnapshot =
+  | { read_only: true; enabled: boolean; default_action?: string; rules: { action?: string; pattern?: string; description?: string; shells?: string[]; enabled?: boolean }[]; constraints?: { key: string; enabled: boolean }[] }
+  | { read_only: false; hash: string; defaults: ExecPolicyFields; resolved_defaults: ExecPolicyFields;
+      agents: Array<ExecPolicyFields & { agent_id: string; allowlist: ExecPolicyRule[] }> };
+export interface ExecPolicyDraft {
+  baseHash: string;
+  nodeId?: string;
+  scope?: string;
+  fields: { security?: string | null; ask?: string | null; askFallback?: string | null; autoAllowSkills?: boolean | null };
+  allowlist?: Array<{ index: number } | { pattern: string }>;
+}
+export async function getDeviceExecPolicy(nodeId?: string) {
+  const query = nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : '';
+  return (await api.get<{ data: ExecPolicySnapshot }>(`/gateway/devices/exec-policy${query}`)).data;
+}
+export async function saveDeviceExecPolicy(draft: ExecPolicyDraft) {
+  const { askFallback, autoAllowSkills, ...fields } = draft.fields;
+  return (await api.put<{ data: ExecPolicySnapshot }>('/gateway/devices/exec-policy', {
+    base_hash: draft.baseHash, node_id: draft.nodeId, scope: draft.scope,
+    fields: { ...fields, ask_fallback: askFallback, auto_allow_skills: autoAllowSkills }, allowlist: draft.allowlist,
+  })).data;
+}
+
+export interface ExecNodeBindingsSnapshot {
+  hash: string;
+  default_node: string | null;
+  writable: boolean;
+  agents: Array<{ id: string; name: string; avatar?: string; node: string | null }>;
+  applied: boolean | null;
+}
+export async function getDeviceExecBindings() {
+  return (await api.get<{ data: ExecNodeBindingsSnapshot }>('/gateway/devices/exec-node')).data;
+}
+export async function saveDeviceExecBindings(baseHash: string, changes: Array<{ agentId?: string; nodeId: string | null }>) {
+  return (await api.put<{ data: ExecNodeBindingsSnapshot }>('/gateway/devices/exec-node', {
+    base_hash: baseHash, changes: changes.map(change => ({ agent_id: change.agentId, node_id: change.nodeId })),
+  })).data;
 }

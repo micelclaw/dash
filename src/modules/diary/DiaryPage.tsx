@@ -22,11 +22,17 @@ import { BookOpen } from 'lucide-react';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { useI18n } from '@/i18n';
 
+import { api } from '@/services/api';
+import { useAuthStore } from '@/stores/auth.store';
+import { toast } from 'sonner';
+import type { DiaryEntry } from './types';
+
 export function Component() {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [linkedEntry, setLinkedEntry] = useState<DiaryEntry | null>(null);
   const isMobile = useIsMobile();
 
   const { entries, loading, error, fetchEntries, updateEntry, openToday } = useDiary({ search: search || undefined });
@@ -38,17 +44,42 @@ export function Component() {
   useEffect(() => {
     const targetId = searchParams.get('id');
     const targetDate = searchParams.get('date');
-    if (targetId) {
-      setSelectedId(targetId);
-      setSearchParams({}, { replace: true });
-    } else if (targetDate) {
+    if (!targetId && targetDate) {
       const entry = entries.find(e => e.entry_date === targetDate);
       if (entry) setSelectedId(entry.id);
       setSearchParams({}, { replace: true });
     }
   }, [searchParams, setSearchParams, entries]);
 
-  const selectedEntry = entries.find(e => e.id === selectedId) ?? null;
+  const linkedEntryId = searchParams.get('id');
+  useEffect(() => {
+    if (!linkedEntryId) return;
+    const request = new AbortController();
+    const generation = useAuthStore.getState().sessionGeneration;
+    const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === generation;
+    setSelectedId(null);
+    setLinkedEntry(null);
+    void api.get<{ data: DiaryEntry }>(
+      `/diary/${encodeURIComponent(linkedEntryId)}`, undefined, { signal: request.signal },
+    ).then(({ data }) => {
+      if (!current()) return;
+      setLinkedEntry(data);
+      setSelectedId(data.id);
+    }).catch(() => {
+      if (current()) toast.error('La entrada del diario ya no está disponible.');
+    }).finally(() => {
+      if (current()) setSearchParams({}, { replace: true });
+    });
+    return () => request.abort();
+  }, [linkedEntryId, setSearchParams]);
+
+  const selectedEntry = entries.find(e => e.id === selectedId)
+    ?? (linkedEntry?.id === selectedId ? linkedEntry : null);
+  const saveEntry = async (id: string, changes: Partial<DiaryEntry>) => {
+    const updated = await updateEntry(id, changes);
+    if (linkedEntry?.id === updated.id) setLinkedEntry(updated);
+    return updated;
+  };
 
   const handleCreateToday = useCallback(async () => {
     const entry = await openToday();
@@ -66,7 +97,7 @@ export function Component() {
         <div style={{ height: '100%' }}>
           <DiaryEditor
             entry={selectedEntry}
-            onUpdate={updateEntry}
+            onUpdate={saveEntry}
             onBack={() => setSelectedId(null)}
           />
         </div>
@@ -106,7 +137,7 @@ export function Component() {
       {selectedEntry ? (
         <DiaryEditor
           entry={selectedEntry}
-          onUpdate={updateEntry}
+          onUpdate={saveEntry}
         />
       ) : (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: 'var(--bg)' }}>

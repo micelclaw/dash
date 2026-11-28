@@ -14,9 +14,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { Settings } from 'lucide-react';
 import { useChatStore } from '@/stores/chat.store';
-import { api } from '@/services/api';
 import { getMockAgents } from '@/services/mock';
-import type { Agent } from '@/types/chat';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -29,23 +27,13 @@ interface AgentSelectorProps {
   compact?: boolean;
 }
 
-interface ManagedAgentResponse {
-  id: string;
-  name: string;
-  display_name: string;
-  role: string;
-  model: string;
-  avatar: string | null;
-  color: string;
-  skills: string[];
-}
-
 export function AgentSelector({ compact }: AgentSelectorProps) {
   const agents = useChatStore((s) => s.agents);
   const selectedAgent = useChatStore((s) => s.selectedAgent);
   const selectAgent = useChatStore((s) => s.selectAgent);
   const startNewConversation = useChatStore((s) => s.startNewConversation);
   const setAgents = useChatStore((s) => s.setAgents);
+  const refreshAgents = useChatStore((s) => s.refreshAgents);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -55,22 +43,8 @@ export function AgentSelector({ compact }: AgentSelectorProps) {
       setAgents(getMockAgents());
       return;
     }
-    // Load real agents from API
-    api.get<{ data: ManagedAgentResponse[] }>('/managed-agents')
-      .then(res => {
-        const mapped: Agent[] = res.data.map(a => ({
-          name: a.name,
-          display_name: a.display_name,
-          role: a.role,
-          model: a.model,
-          skills_count: Array.isArray(a.skills) ? a.skills.length : 0,
-          avatar: a.avatar ?? undefined,
-          color: a.color,
-        }));
-        if (mapped.length > 0) setAgents(mapped);
-      })
-      .catch(() => { /* silently fall back to empty */ });
-  }, [agents.length, setAgents]);
+    void refreshAgents(false);
+  }, [agents.length, refreshAgents, setAgents]);
 
   const current = agents.find((a) => a.name === selectedAgent) ?? agents[0];
 
@@ -85,6 +59,8 @@ export function AgentSelector({ compact }: AgentSelectorProps) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
+          type="button"
+          aria-label={`Agente · ${current?.display_name ?? 'Francis'}`}
           style={{
             display: 'flex',
             alignItems: 'center',

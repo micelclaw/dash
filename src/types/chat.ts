@@ -55,12 +55,16 @@ export type ToolFieldFormat = 'text' | 'date' | 'datetime' | 'duration' | 'money
 
 export type ToolRunState = 'pending' | 'running' | 'approval' | 'success' | 'empty' | 'error';
 
+export type ToolAppDisplay = { icon: string; icon_kind: 'emoji' | 'lucide'; color?: string };
+
 export interface ToolPresentationPayload {
   version: 1;
   definition_version: 1;
   tool_name: string;
   origin?: 'openclaw_native' | 'micelclaw_system' | 'micelclaw_app' | 'external_mcp' | 'openclaw_plugin' | 'unknown';
   canonical_name?: string;
+  dispatched_tool?: { canonical_name: string; origin: NonNullable<ToolPresentationPayload['origin']>; domain: string; label?: string; state?: 'error'; display?: ToolAppDisplay };
+  display?: ToolAppDisplay;
   alias_of?: string;
   plugin_id?: string;
   fallback_reason?: 'openclaw_native' | 'external_mcp' | 'openclaw_plugin' | 'unknown';
@@ -137,6 +141,7 @@ export interface ToolCallRecord {
 
 export interface Message {
   id: string;
+  client_temp_id?: string;
   conversation_id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -217,6 +222,8 @@ export interface Conversation {
 export type BackgroundRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 export interface Agent {
+  id?: string;
+  native_agent_id?: string;
   name: string;
   display_name: string;
   role: string;
@@ -252,6 +259,10 @@ export interface ToolExecution {
 export interface StreamingState {
   conversationId: string;
   runId?: string;
+  gatewayRunId?: string;
+  nativeSessionId?: string;
+  statusSubmissionId?: string;
+  cancellationPending?: boolean;
   capturedAt?: string;
   tokens: string;
   thinking: string;

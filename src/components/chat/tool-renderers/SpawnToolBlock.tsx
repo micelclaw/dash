@@ -1,5 +1,6 @@
 import { classify } from '@/config/tool-rendering';
-import { TechnicalDetails, getToolPresentation } from './ProgressiveToolBlock';
+import { TechnicalDetails } from './ProgressiveToolBlock';
+import { getToolPresentation } from './tool-presentation';
 /**
  * Copyright (c) 2026 Micelclaw (Víctor García Valdunciel)
  * All rights reserved.

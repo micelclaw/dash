@@ -167,6 +167,11 @@ export default defineConfig({
   resolve: {
     alias: { '@': path.resolve(__dirname, './src') },
   },
+  optimizeDeps: {
+    // Photos is lazy-loaded. Prebundle its selection dependency before the
+    // first navigation so Vite can serve one consistent dependency graph.
+    include: ['react-selecto'],
+  },
   build: {
     rollupOptions: {
       output: {

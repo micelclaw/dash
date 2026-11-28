@@ -291,7 +291,7 @@ export function DashSection() {
         <SettingSelect
           label="Default Module"
           description="Module to show when you open Claw Dash"
-          value={d.default_module}
+          value={d.default_module === 'firefly' || d.default_module === 'solidinvoice' ? 'finance' : d.default_module}
           options={moduleOptions}
           onChange={(v) => setLocalValue('dash.default_module', v)}
         />

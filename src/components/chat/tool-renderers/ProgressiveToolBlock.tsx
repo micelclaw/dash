@@ -10,8 +10,9 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import type { ToolCallRecord, ToolPresentationPayload, ToolRunState } from '@/types/chat';
-import { classify } from '@/config/tool-rendering';
-import { truncateLine } from './shared';
+import { shouldRenderPresentedTool } from '@/config/tool-rendering';
+import { useToolVisibility } from '@/hooks/use-tool-visibility';
+import { getToolPresentation } from './tool-presentation';
 import { ToolDomainIcon } from './ToolDomainIcon';
 
 interface Props {
@@ -24,45 +25,6 @@ const MAX_INITIAL_ITEMS = 3;
 const MAX_EXPANDED_ITEMS = 20;
 const MAX_FACTS = 5;
 
-function normalizedState(tool: ToolCallRecord): ToolRunState {
-  if (tool.presentation?.state) return tool.presentation.state;
-  return tool.status ?? 'success';
-}
-
-function legacyPresentation(tool: ToolCallRecord): ToolPresentationPayload {
-  const def = classify(tool.tool);
-  const mcp = /^([a-z0-9][a-z0-9_-]*)__(.+)$/i.exec(tool.tool);
-  const externalMcp = mcp && !tool.tool.startsWith('claw-os__');
-  const title = externalMcp ? `${mcp[1]} · ${mcp[2]}` : (def.label || tool.tool);
-  const state = normalizedState(tool);
-  const fallback = state === 'running' || state === 'pending'
-    ? `Ejecutando ${title}…`
-    : state === 'error' ? `${title} no se pudo completar` : `${title} completada`;
-  return {
-    version: 1,
-    definition_version: 1,
-    tool_name: tool.tool,
-    domain: externalMcp ? mcp[1]! : 'legacy',
-    result_kind: 'generic',
-    operation: 'execute',
-    title,
-    action_label: 'Ejecutar tool',
-    summary: truncateLine(tool.summary, 90) || fallback,
-    state,
-    visibility: 'normal',
-    approval_level: 0,
-    facts: [],
-    items: [],
-    technical: { input: null, output: null, metadata: {}, truncated: false },
-    // Historical/MCP raw input and output are intentionally not promoted to
-    // technical details. Only Core's sanitized snapshot may be mounted.
-  };
-}
-
-export function getToolPresentation(tool: ToolCallRecord): ToolPresentationPayload {
-  return tool.presentation ?? legacyPresentation(tool);
-}
-
 function StateIcon({ state }: { state: ToolRunState }) {
   if (state === 'running' || state === 'pending') {
     return <Loader2 size={14} aria-hidden className="animate-spin" style={{ color: 'var(--amber)', flexShrink: 0 }} />;
@@ -70,6 +32,15 @@ function StateIcon({ state }: { state: ToolRunState }) {
   if (state === 'approval') return <AlertTriangle size={14} aria-hidden style={{ color: 'var(--amber)', flexShrink: 0 }} />;
   if (state === 'error') return <XCircle size={14} aria-hidden style={{ color: 'var(--error)', flexShrink: 0 }} />;
   return <Check size={14} aria-hidden style={{ color: 'var(--success)', flexShrink: 0 }} />;
+}
+
+function HideToolButton({ tool }: { tool: ToolCallRecord }) {
+  const { toggleTool } = useToolVisibility();
+  const name = tool.presentation?.dispatched_tool?.canonical_name ?? tool.presentation?.canonical_name ?? tool.tool;
+  // An approval or actionable error stays visible even under an explicit hide.
+  if (shouldRenderPresentedTool(tool, { preset: 'custom', disabledOverrides: [tool.tool.toLowerCase()] })) return null;
+  return <button type="button" className="mt-2 block text-xs text-[var(--text-muted)] underline-offset-2 hover:underline"
+    onClick={() => toggleTool(name, false)}>Ocultar esta herramienta</button>;
 }
 
 function safeJson(value: unknown): string {
@@ -205,7 +176,7 @@ export function ProgressiveToolBlock({ tool, onOpenTechnicalCanvas, nested = fal
   };
 
   return (
-    <article aria-label={`${displayTitle}: ${payload.summary}`} style={{
+    <article data-tool-card={payload.dispatched_tool?.canonical_name ?? payload.canonical_name ?? tool.tool} aria-label={`${displayTitle}: ${payload.summary}`} style={{
       border: '1px solid var(--border)', borderRadius: 9, overflow: 'hidden',
       background: 'color-mix(in srgb, var(--surface) 88%, transparent)',
     }}>
@@ -222,9 +193,9 @@ export function ProgressiveToolBlock({ tool, onOpenTechnicalCanvas, nested = fal
         <span role="status" aria-live="polite" style={{ position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clip: 'rect(0,0,0,0)', whiteSpace: 'nowrap', border: 0 }}>
           {payload.state === 'running' || payload.state === 'pending' ? 'Tool en ejecución' : payload.state === 'approval' ? 'Tool pendiente de aprobación' : payload.state === 'error' ? 'Tool con error' : 'Tool completada'}
         </span>
-        <ToolDomainIcon payload={payload} toolName={tool.tool} />
+        <ToolDomainIcon payload={payload} />
         <span style={{ minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.79rem' }}>
-          <strong style={{ fontWeight: 600 }}>{displayTitle}</strong>
+          <strong style={{ fontWeight: 600 }}>{displayTitle}{payload.dispatched_tool && ` → ${payload.dispatched_tool.canonical_name}`}</strong>
           {payload.action_label && <span style={{ color: 'var(--text-dim)' }}> · {payload.action_label}</span>}
           {payload.context_label && <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '0.72rem' }}> · {payload.context_label}</span>}
           <span style={{ color: 'var(--text-dim)' }}> · {payload.summary}</span>
@@ -266,6 +237,7 @@ export function ProgressiveToolBlock({ tool, onOpenTechnicalCanvas, nested = fal
             } : undefined}
           />}
           {hasTechnical && payload.technical.truncated && <p style={{ margin: '6px 0 0', color: 'var(--text-muted)', fontSize: '0.68rem' }}>Vista truncada de forma segura.</p>}
+          <HideToolButton tool={tool} />
         </div>
       )}
     </article>

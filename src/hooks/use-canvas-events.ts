@@ -9,7 +9,7 @@ import { nativeCanvasService } from '@/services/native-canvas.service';
 import { chatWorkspaceService } from '@/services/chat-workspace.service';
 import { useProductivityEvents } from './use-productivity-events';
 
-export function useCanvasEvents() {
+export function useCanvasEvents(discover = true) {
   useProductivityEvents();
   const activeConvId = useChatStore(s => s.activeConversationId);
   const messages = useChatStore(s => activeConvId ? s.messages.get(activeConvId) : undefined);
@@ -61,7 +61,7 @@ export function useCanvasEvents() {
       switch (event.event) {
         case 'canvas.board_changed': {
           useNativeCanvasBoardStore.getState().invalidate(chat, typeof event.data.revision === 'number' ? event.data.revision : undefined);
-          if (useChatStore.getState().activeConversationId === chat) void discoverNativeBoard(chat, generation);
+          if (discover && useChatStore.getState().activeConversationId === chat) void discoverNativeBoard(chat, generation);
           // A board mutation can change the bytes behind a document too.
           const current = store.byConversation[chat];
           const resource = current?.resources[`board:${chat}`]; if (resource) store.upsert(chat, resource);
@@ -89,41 +89,59 @@ export function useCanvasEvents() {
 
     });
     return () => { unsub(); unsubChat(); };
-  }, [client, generation]);
+  }, [client, discover, generation]);
 
   useEffect(() => {
-    if (!activeConvId || revoked) return;
+    if (!discover || !activeConvId || revoked) return;
     let active = true; const chat = activeConvId; const epoch = workspaceEpoch;
     const current = () => active && useAuthStore.getState().sessionGeneration === generation && !useChatWorkspaceStore.getState().byConversation[chat]?.revoked && (useChatWorkspaceStore.getState().byConversation[chat]?.epoch ?? 0) === epoch;
     void chatWorkspaceService.screenshots(chat).then(items => {
       if (current() && items.length) useChatWorkspaceStore.getState().upsert(chat, { id: `browser:${chat}`, kind: 'browser', title: 'Capturas de navegación', sourceConversationId: chat });
     }).catch(() => { /* Browser errors are visible when its result is explicitly opened. */ });
     return () => { active = false; };
-  }, [activeConvId, generation, workspaceEpoch, revoked]);
+  }, [activeConvId, discover, generation, workspaceEpoch, revoked]);
 
   useEffect(() => {
-    if (activeConvId && !revoked) void discoverNativeBoard(activeConvId, generation);
-  }, [activeConvId, generation, workspaceEpoch, nativeEpoch, revoked]);
+    if (discover && activeConvId && !revoked) void discoverNativeBoard(activeConvId, generation);
+  }, [activeConvId, discover, generation, workspaceEpoch, nativeEpoch, revoked]);
 
   useEffect(() => {
     const recover = () => {
       const chat = useChatStore.getState().activeConversationId;
       if (!chat || useChatWorkspaceStore.getState().byConversation[chat]?.revoked) return;
-      liveVersions.current.delete(chat); useChatWorkspaceStore.getState().revalidate(chat); useNativeCanvasBoardStore.getState().invalidate(chat); void discoverNativeBoard(chat, useAuthStore.getState().sessionGeneration);
+      liveVersions.current.delete(chat); useChatWorkspaceStore.getState().revalidate(chat); useNativeCanvasBoardStore.getState().invalidate(chat);
+      if (discover) void discoverNativeBoard(chat, useAuthStore.getState().sessionGeneration);
     };
     const unsub = useWebSocketStore.subscribe((s, old) => { if (s.status === 'connected' && old.status !== 'connected' && old.status !== 'offline') recover(); });
     let wasHidden = document.visibilityState === 'hidden';
     const visible = () => { if (document.visibilityState === 'hidden') wasHidden = true; else if (wasHidden) { wasHidden = false; recover(); } };
     document.addEventListener('visibilitychange', visible);
     return () => { unsub(); document.removeEventListener('visibilitychange', visible); };
-  }, []);
+  }, [discover]);
+}
+
+export function useCanvasWorkspaceStatus() {
+  const activeConvId = useChatStore(s => s.activeConversationId);
+  const board = useNativeCanvasBoardStore(s => activeConvId ? s.byConversation.get(activeConvId) : undefined);
+  const workspace = useChatWorkspaceStore(s => activeConvId ? s.byConversation[activeConvId] : undefined);
   const legacy = useCanvasStore(s => activeConvId ? s.canvasStates.get(activeConvId) : undefined);
   return { hasContent: Boolean(workspace && Object.keys(workspace.resources).length) || Boolean(legacy?.hasContent), hasNativeCanvas: Boolean(board?.board), canvasType: legacy?.type ?? null };
 }
 
+export function useChatBoardPresence(conversationId: string | null) {
+  const generation = useAuthStore(state => state.sessionGeneration);
+  const revoked = useChatWorkspaceStore(state => Boolean(conversationId && state.byConversation[conversationId]?.revoked));
+  const state = useNativeCanvasBoardStore(store => conversationId ? store.byConversation.get(conversationId) : undefined);
+  const epoch = state?.epoch;
+  useEffect(() => {
+    if (conversationId && !revoked) void discoverNativeBoard(conversationId, generation, false);
+  }, [conversationId, epoch, generation, revoked]);
+  return !revoked && Boolean(state?.board?.tabs?.length || state?.board?.widgets?.length);
+}
+
 
 /** Request ownership lives in the stores, so unrelated renders cannot cancel discovery. */
-async function discoverNativeBoard(chat: string, generation: number): Promise<void> {
+async function discoverNativeBoard(chat: string, generation: number, autoOpen = true): Promise<void> {
   const workspace = useChatWorkspaceStore.getState().byConversation[chat];
   const state = useNativeCanvasBoardStore.getState().byConversation.get(chat);
   if (workspace?.revoked || state?.board || state?.loading || state?.error) return;
@@ -137,7 +155,8 @@ async function discoverNativeBoard(chat: string, generation: number): Promise<vo
     const value = await nativeCanvasService.board(chat);
     if (!current()) return;
     useNativeCanvasBoardStore.getState().setBoard(chat, value, nativeEpoch);
-    if (value.widgets?.length || value.tabs?.length) useChatWorkspaceStore.getState().upsert(chat, { id: `board:${chat}`, kind: 'board', title: 'Tablero', sourceConversationId: chat });
+    if (value.widgets?.length || value.tabs?.length) useChatWorkspaceStore.getState().upsert(chat,
+      { id: `board:${chat}`, kind: 'board', title: 'Tablero', sourceConversationId: chat }, autoOpen ? false : 'remember');
   } catch (error) {
     if (current()) useNativeCanvasBoardStore.getState().setError(chat, error instanceof Error ? error.message : 'No se pudo cargar el tablero', nativeEpoch);
   }

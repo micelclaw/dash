@@ -10,18 +10,31 @@
  * https://micelclaw.com
  */
 
-import { useEffect, useMemo, useState, useRef } from 'react';
-import { Plus, Search, Pencil, Trash2, PanelLeftClose, PanelLeftOpen, Info, Copy, Check, GitBranch, Clock3, CircleCheck, CircleX, Paperclip, X, Loader2 } from 'lucide-react';
+import { useEffect, useMemo, useState, useRef, type ReactNode } from 'react';
+import { Plus, Search, Pencil, Trash2, PanelLeftClose, Info, Copy, Check, GitBranch, Clock3, CircleCheck, CircleX, Paperclip, X, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '@/stores/chat.store';
+import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 import { getMockConversations, getMockMessages } from '@/services/mock';
 import { Input } from '@/components/ui/input';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { ContextMenu } from '@/components/shared/ContextMenu';
+import { AgentAvatar } from '@/components/shared/AgentAvatar';
+import { getAgentColor } from '@/modules/agents/agent-colors';
 import type { ContextMenuItem } from '@/components/shared/ContextMenu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import type { ChatAttachment, Conversation } from '@/types/chat';
 import { api } from '@/services/api';
+import { stripInternalRuntimeContext } from './openclaw/chat-display-text';
+import { SESSION_DRAG_MIME } from './openclaw/split-drop-zone';
+import { isLedgerConversation } from './openclaw/use-chat-conversation-summary';
+import { ChatSessionAttentionBadge, isCurrentAttention, useAttentionClock } from './openclaw/chat-session-attention';
+import type { NativeSessionAttention } from '@/services/openclaw-react-chat.service';
+import type { ChatCollection } from '@/modules/gateway/tabs/personal-session-api';
+import type { ChatSessionDisplay } from './openclaw/chat-session-appearance';
+import type { ChatSessionPlacement } from './openclaw/chat-session-organization';
+import { SessionAppearanceMark } from '@/modules/gateway/tabs/SessionAppearanceMenu';
+import { useChatAgentRoster } from './openclaw/use-chat-agent-roster';
 
 function formatRelativeDate(dateStr: string): string {
   const date = new Date(dateStr);
@@ -81,10 +94,16 @@ function groupByDate<T extends { id: string; created_at: string; updated_at?: st
 interface ConversationsSidebarProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  headerAccessory?: ReactNode;
+  chatPage?: { selected?: string; pinned?: readonly string[]; archived?: ReadonlySet<string>; unread?: ReadonlySet<string>;
+    placements?: ReadonlyMap<string, ChatSessionPlacement>; collections?: ChatCollection[]; appearance?: ReadonlyMap<string, ChatSessionDisplay>;
+    involvement?: { enabled: boolean; ids?: ReadonlySet<string> | null; choose: (value: boolean) => void; retry: () => void };
+    attention?: Readonly<Record<string, NativeSessionAttention>>; dragSessions?: boolean; onSelect: (id: string) => void; onRename?: (id: string) => void; onNew: () => void };
 }
 
-export function ConversationsSidebar({ collapsed, onToggleCollapse }: ConversationsSidebarProps) {
+export function ConversationsSidebar({ collapsed, onToggleCollapse, chatPage, headerAccessory }: ConversationsSidebarProps) {
   const conversations = useChatStore((s) => s.conversations);
+  const nativeTitles = useChatStore((s) => s.nativeTitles);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
   const selectConversation = useChatStore((s) => s.selectConversation);
   const startNewConversation = useChatStore((s) => s.startNewConversation);
@@ -93,10 +112,13 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
   const setConversations = useChatStore((s) => s.setConversations);
   const addMessage = useChatStore((s) => s.addMessage);
   const unreadByConv = useChatStore((s) => s.unreadByConv);
+  const attentionTime = useAttentionClock(Object.values(chatPage?.attention ?? {}));
   const backgroundRuns = useChatStore((s) => s.backgroundRuns);
   const startBackgroundConversation = useChatStore((s) => s.startBackgroundConversation);
   const cancelBackgroundConversation = useChatStore((s) => s.cancelBackgroundConversation);
-  const agents = useChatStore((s) => s.agents);
+  const legacyAgents = useChatStore((s) => s.agents);
+  const personalRoster = useChatAgentRoster(Boolean(chatPage));
+  const agents = chatPage ? personalRoster.agents : legacyAgents;
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -132,16 +154,16 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
 
   // Build agent color/name lookup
   const agentLookup = useMemo(() => {
-    const map: Record<string, { color: string; avatar: string; display_name: string }> = {};
+    const map = new Map<string, { color: string; avatar: string; display_name: string }>();
     for (const a of agents) {
-      map[a.name] = {
-        color: a.color ?? 'var(--text-muted)',
+      map.set(a.name, {
+        color: chatPage ? getAgentColor(a.name, a.color) : a.color ?? 'var(--text-muted)',
         avatar: a.avatar ?? '🤖',
         display_name: a.display_name,
-      };
+      });
     }
     return map;
-  }, [agents]);
+  }, [agents, chatPage]);
 
   const loadConversations = useChatStore((s) => s.loadConversations);
   const loadMessages = useChatStore((s) => s.loadMessages);
@@ -165,11 +187,24 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const preferNativeTitles = Boolean(chatPage);
+  const pinnedIds = chatPage?.pinned;
+  const archivedIds = chatPage?.archived;
+  const placements = chatPage?.placements;
+  const collections = chatPage?.collections;
+  const involvement = chatPage?.involvement;
+  const involvingOnly = involvement?.enabled;
+  const involvedIds = involvement?.ids;
+  const revoked = useChatWorkspaceStore(useShallow(state =>
+    preferNativeTitles ? Object.keys(state.byConversation).filter(id => state.byConversation[id]?.revoked) : []));
   const filtered = useMemo(() => {
-    if (!searchQuery.trim()) return conversations;
-    const q = searchQuery.toLowerCase();
-    return conversations.filter((c) => c.first_message.toLowerCase().includes(q));
-  }, [conversations, searchQuery]);
+    const visible = revoked.length || involvingOnly ? conversations.filter(conversation =>
+      !revoked.includes(conversation.id) && (!involvingOnly || involvedIds?.has(conversation.id))) : conversations;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return visible;
+    return visible.filter((c) => c.first_message.toLowerCase().includes(q) ||
+      preferNativeTitles && nativeTitles.get(c.id)?.toLowerCase().includes(q));
+  }, [conversations, involvingOnly, involvedIds, nativeTitles, preferNativeTitles, revoked, searchQuery]);
 
   // Los hilos delegados son transcripciones hijas, no chats principales.
   // Conservamos los huérfanos (por ejemplo, si el padre ya no está en la
@@ -178,69 +213,60 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
     const visibleIds = new Set(filtered.map((conversation) => conversation.id));
     const next = new Map<string, Conversation[]>();
     for (const conversation of filtered) {
-      if (!conversation.is_delegated || !conversation.parent_conversation_id || !visibleIds.has(conversation.parent_conversation_id)) continue;
+      if (placements?.get(conversation.id)?.topLevel || !conversation.is_delegated ||
+          !conversation.parent_conversation_id || !visibleIds.has(conversation.parent_conversation_id)) continue;
       const current = next.get(conversation.parent_conversation_id) ?? [];
       current.push(conversation);
       next.set(conversation.parent_conversation_id, current);
     }
     for (const children of next.values()) children.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     return next;
-  }, [filtered]);
+  }, [filtered, placements]);
   const groups = useMemo(() => {
     const childIds = new Set(Array.from(childrenByParent.values()).flatMap((children) => children.map((child) => child.id)));
-    return groupByDate(filtered.filter((conversation) => !childIds.has(conversation.id) && !conversation.is_background));
-  }, [filtered, childrenByParent]);
+    const roots = filtered.filter(conversation => !childIds.has(conversation.id) && (preferNativeTitles || !conversation.is_background));
+    const archived = roots.filter(conversation => archivedIds?.has(conversation.id));
+    const active = roots.filter(conversation => !archivedIds?.has(conversation.id));
+    const byId = new Map(active.map(conversation => [conversation.id, conversation]));
+    const pinned = (pinnedIds ?? []).flatMap(id => byId.get(id) ?? []);
+    const pinnedSet = new Set(pinned.map(conversation => conversation.id));
+    const categorized = new Map<string, Conversation[]>();
+    const ordinary = [];
+    for (const conversation of active) {
+      if (pinnedSet.has(conversation.id)) continue;
+      const category = placements?.get(conversation.id)?.category;
+      if (!category) { ordinary.push(conversation); continue; }
+      const members = categorized.get(category) ?? [];
+      members.push(conversation);
+      categorized.set(category, members);
+    }
+    const dated = groupByDate(ordinary).map(group => ({ ...group, key: `date:${group.label}`, ariaLabel: group.label }));
+    dated.unshift(...[...categorized].map(([label, items]) => ({ label, items, key: `group:${label}`, ariaLabel: `Grupo ${label}` })));
+    if (pinned.length) dated.unshift({ label: 'Fijadas', items: pinned, key: 'pinned', ariaLabel: 'Fijadas' });
+    if (archived.length) dated.push({ label: 'Archivadas', items: archived, key: 'archived', ariaLabel: 'Archivadas' });
+    return dated;
+  }, [filtered, childrenByParent, pinnedIds, archivedIds, preferNativeTitles, placements]);
+  const visibleCollections = useMemo(() => {
+    const byId = new Map(filtered.filter(conversation => !archivedIds?.has(conversation.id)).map(conversation => [conversation.id, conversation]));
+    return (collections ?? []).flatMap(collection => {
+      const items = collection.conversationIds.flatMap(id => byId.get(id) ?? []);
+      return items.length ? [{ ...collection, items }] : [];
+    });
+  }, [archivedIds, collections, filtered]);
   const backgroundConversations = useMemo(
     () => filtered.filter((conversation) => conversation.is_background).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     [filtered],
   );
 
-  // Collapsed state — show only toggle button
-  if (collapsed) {
-    return (
-      <div
-        style={{
-          width: 40,
-          minWidth: 40,
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          paddingTop: 8,
-          background: 'var(--surface)',
-          borderRight: '1px solid var(--border)',
-        }}
-      >
-        <button
-          onClick={onToggleCollapse}
-          title="Expand sidebar"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: 28,
-            height: 28,
-            background: 'transparent',
-            border: 'none',
-            borderRadius: 'var(--radius-sm)',
-            cursor: 'pointer',
-            color: 'var(--text-dim)',
-            transition: 'background var(--transition-fast)',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-hover)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-        >
-          <PanelLeftOpen size={16} />
-        </button>
-      </div>
-    );
-  }
+  if (collapsed) return null;
 
   return (
-    <div
+    <aside
+      aria-label="Conversaciones"
       style={{
-        width: 280,
-        minWidth: 280,
+        width: onToggleCollapse ? 224 : '100%',
+        minWidth: 0,
+        flexShrink: 0,
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
@@ -250,7 +276,7 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
     >
       {/* Header with collapse toggle */}
       <div style={{ padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div style={{ position: 'relative', flex: 1 }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
           <Search
             size={14}
             style={{
@@ -263,7 +289,7 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
             }}
           />
           <Input
-            placeholder="Search conversations..."
+            placeholder={chatPage ? 'Buscar conversaciones…' : 'Search conversations...'}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             style={{ paddingLeft: 28, height: 28, fontSize: '0.75rem' }}
@@ -273,6 +299,8 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
           <button
             onClick={onToggleCollapse}
             title="Collapse sidebar"
+            aria-label="Collapse sidebar"
+            aria-expanded={true}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -295,10 +323,24 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
         )}
       </div>
 
+      {headerAccessory}
+      {involvement && <div className="flex gap-1 px-2 pb-1" role="group" aria-label="Ámbito de conversaciones">
+        <button type="button" className="rounded px-2 py-1 text-xs aria-pressed:bg-muted" aria-pressed={!involvement.enabled}
+          onClick={() => involvement.choose(false)}>Todas</button>
+        <button type="button" className="rounded px-2 py-1 text-xs aria-pressed:bg-muted" aria-pressed={involvement.enabled}
+          onClick={() => involvement.choose(true)}>Me involucra</button>
+      </div>}
+
       {/* Conversation list */}
-      <ScrollArea className="flex-1">
-        <div style={{ padding: '0 8px' }}>
-          {backgroundConversations.length > 0 && (
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
+        <div style={{ padding: '0 8px 4px' }}>
+          {involvingOnly && (involvedIds === null
+            ? <p role="alert" className="px-1 py-2 text-xs">No se pudo comprobar qué conversaciones te involucran.{' '}
+                <button type="button" className="underline" onClick={involvement.retry}>Reintentar</button></p>
+            : involvedIds === undefined
+              ? <p role="status" className="px-1 py-2 text-xs">Cargando conversaciones…</p>
+              : !filtered.length && <p role="status" className="px-1 py-2 text-xs">No hay conversaciones que coincidan.</p>)}
+          {!chatPage && backgroundConversations.length > 0 && (
             <div style={{ marginBottom: 10 }}>
               <div style={{ padding: '12px 8px 4px', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.05em' }}>CHATS EN SEGUNDO PLANO</div>
               {backgroundConversations.map((conversation) => {
@@ -306,20 +348,46 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
                 const Icon = status === 'completed' ? CircleCheck : status === 'failed' || status === 'cancelled' ? CircleX : Clock3;
                 const label = status === 'queued' ? 'En cola' : status === 'running' ? 'En curso' : status === 'completed' ? 'Terminado' : status === 'cancelled' ? 'Cancelado' : 'Fallido';
                 return (
-                  <button key={conversation.id} onClick={() => { selectConversation(conversation.id); void loadMessages(conversation.id); }} style={{ width: '100%', display: 'flex', gap: 8, alignItems: 'center', padding: 8, border: '1px solid transparent', borderRadius: 'var(--radius-md)', background: conversation.id === activeConversationId ? 'var(--surface-hover)' : 'transparent', color: 'var(--text)', textAlign: 'left', cursor: 'pointer' }}>
-                    <Icon size={14} style={{ color: status === 'completed' ? 'var(--success, #22c55e)' : status === 'failed' ? 'var(--error, #ef4444)' : 'var(--amber)', flexShrink: 0 }} />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: '0.78rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conversation.first_message}</div>
-                      <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>{conversation.agent} · {label}</div>
-                    </div>
-                    {(status === 'running' || status === 'queued') && <button type="button" title="Detener" onClick={(event) => { event.stopPropagation(); cancelBackgroundConversation(conversation.id); }} style={{ border: 0, background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.65rem' }}>Detener</button>}
-                  </button>
+                  <div
+                    key={conversation.id}
+                    className="mb-0.5 flex min-w-0 items-center rounded-[var(--radius-md)] hover:bg-[var(--surface-hover)]"
+                    style={{ background: conversation.id === activeConversationId ? 'var(--surface-hover)' : undefined }}
+                  >
+                    <button
+                      type="button"
+                      data-conversation-id={conversation.id}
+                      onClick={() => { selectConversation(conversation.id); void loadMessages(conversation.id); }}
+                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 p-2 text-left text-[var(--text)]"
+                    >
+                      <Icon size={14} className="mt-0.5 shrink-0" style={{ color: status === 'completed' ? 'var(--success, #22c55e)' : status === 'failed' ? 'var(--error, #ef4444)' : 'var(--amber)' }} />
+                      <span className="min-w-0 flex-1">
+                        <span className="line-clamp-2 text-xs leading-snug [overflow-wrap:anywhere]" title={conversation.first_message}>{conversation.first_message}</span>
+                        <span className="mt-1 block truncate text-[0.6875rem] text-[var(--text-muted)]">{conversation.agent} · {label}</span>
+                      </span>
+                    </button>
+                    {(status === 'running' || status === 'queued') && (
+                      <button type="button" onClick={() => cancelBackgroundConversation(conversation.id)} className="mr-2 shrink-0 cursor-pointer text-[0.6875rem] text-[var(--text-dim)] hover:text-[var(--text)]">Detener</button>
+                    )}
+                  </div>
                 );
               })}
             </div>
           )}
+          {chatPage && visibleCollections.map(collection => <details key={collection.id} className="px-2 pt-3 text-xs">
+            <summary className="cursor-pointer truncate text-muted-foreground" title={collection.label}>{collection.label}</summary>
+            <ul aria-label={`Colección ${collection.label}`} className="pb-1 ps-3">
+              {collection.items.map(conversation => <li key={conversation.id}>
+                <button type="button" data-collection-conversation-id={conversation.id}
+                  aria-current={chatPage.selected === conversation.id ? 'page' : undefined}
+                  className="w-full truncate rounded px-2 py-1 text-left text-foreground hover:bg-muted focus-visible:outline"
+                  onClick={() => chatPage.onSelect(conversation.id)}>
+                  {nativeTitles.get(conversation.id) || stripInternalRuntimeContext(conversation.first_message ?? '') || 'Conversación'}
+                </button>
+              </li>)}
+            </ul>
+          </details>)}
           {groups.map((group) => (
-            <div key={group.label}>
+            <div key={group.key} role="group" aria-label={group.ariaLabel}>
               <div
                 style={{
                   fontSize: '0.6875rem',
@@ -333,18 +401,22 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
                 {group.label}
               </div>
               {group.items.flatMap((conversation) => [conversation, ...(childrenByParent.get(conversation.id) ?? [])]).map((conv) => {
-                const agentInfo = agentLookup[conv.agent];
+                const agentInfo = agentLookup.get(conv.agent);
                 const agentColor = agentInfo?.color ?? 'var(--text-muted)';
-                const agentName = agentInfo?.display_name ?? conv.agent;
-                const isActive = conv.id === activeConversationId;
+                const agentName = agentInfo?.display_name ?? (chatPage ? 'Agente' : conv.agent);
+                const isActive = conv.id === (chatPage ? chatPage.selected : activeConversationId);
+                const attention = chatPage?.archived?.has(conv.id) ? undefined : chatPage?.attention?.[conv.id];
+                const appearance = chatPage?.appearance?.get(conv.id);
+                const preview = chatPage ? nativeTitles.get(conv.id) || stripInternalRuntimeContext(conv.first_message ?? '') || 'Conversación' : conv.first_message;
 
                 const contextItems: ContextMenuItem[] = [
                   {
-                    label: 'Rename',
+                    label: chatPage ? 'Renombrar' : 'Rename',
                     icon: Pencil,
                     onClick: () => {
+                      if (chatPage?.onRename && !isLedgerConversation(conv)) { chatPage.onRename(conv.id); return; }
                       setEditingId(conv.id);
-                      setEditingTitle(conv.first_message);
+                      setEditingTitle(preview);
                       setTimeout(() => editInputRef.current?.focus(), 0);
                     },
                   },
@@ -365,21 +437,33 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
                 return (
                   <ContextMenu key={conv.id} trigger={
                     <button
+                      data-conversation-id={conv.id}
+                      draggable={Boolean(chatPage?.dragSessions && editingId !== conv.id)}
+                      onDragStart={event => {
+                        if (!chatPage?.dragSessions || editingId === conv.id) { event.preventDefault(); return; }
+                        event.dataTransfer.setData(SESSION_DRAG_MIME, conv.id);
+                        event.dataTransfer.effectAllowed = 'copy';
+                      }}
                       onClick={() => {
                         if (editingId !== conv.id) {
-                          selectConversation(conv.id);
-                          void loadMessages(conv.id);
+                          if (chatPage) chatPage.onSelect(conv.id);
+                          else {
+                            selectConversation(conv.id);
+                            void loadMessages(conv.id);
+                          }
                         }
                       }}
                       style={{
                         display: 'flex',
+                        minWidth: 0,
                         alignItems: 'flex-start',
                         gap: 8,
-                        padding: '8px 8px',
+                        padding: '8px',
+                        marginBottom: 2,
                         marginLeft: conv.is_delegated ? 12 : 0,
                         width: conv.is_delegated ? 'calc(100% - 12px)' : '100%',
                         background: isActive ? 'var(--surface-hover)' : 'transparent',
-                        border: isActive ? `1px solid ${agentColor}33` : '1px solid transparent',
+                        border: `1px solid ${isActive ? 'var(--border)' : 'transparent'}`,
                         borderLeft: `3px solid ${isActive ? agentColor : 'transparent'}`,
                         cursor: 'pointer',
                         borderRadius: 'var(--radius-md)',
@@ -408,10 +492,12 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
                           alignItems: 'center',
                           gap: 4,
                         }}>
-                          <span style={{ fontSize: '0.875rem', lineHeight: 1, textTransform: 'none' }}>
+                          {chatPage && agentInfo
+                            ? <AgentAvatar avatar={agentInfo.avatar} name={conv.agent} title={agentName} color={agentInfo.color} size={17} />
+                            : <span style={{ fontSize: '0.875rem', lineHeight: 1, textTransform: 'none', flexShrink: 0 }}>
                             {agentInfo?.avatar ?? '🤖'}
-                          </span>
-                          <span>{agentName}</span>
+                          </span>}
+                          <span className="min-w-0 truncate" title={agentName}>{agentName}</span>
                           {conv.is_delegated && <span title="Conversación de trabajo delegada" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--amber)' }}><GitBranch size={11} /></span>}
                         </div>
                         {editingId === conv.id ? (
@@ -445,8 +531,10 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
                           />
                         ) : (
                           <div
+                            title={preview}
                             style={{
                               fontSize: '0.8125rem',
+                              overflowWrap: 'anywhere',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                               display: '-webkit-box',
@@ -455,10 +543,10 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
                               lineHeight: '1.3',
                             }}
                           >
-                            {conv.first_message}
+                            {appearance && <><SessionAppearanceMark {...appearance} />{' '}</>}{preview}
                           </div>
                         )}
-                        <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                           <span>{formatRelativeDate(conv.created_at)}</span>
                           {conv.parent_conversation_id && (
                             <span
@@ -479,9 +567,11 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
                           )}
                         </div>
                       </div>
+                      {isCurrentAttention(attention, attentionTime) && <ChatSessionAttentionBadge notice={attention} />}
                       {(() => {
                         const unread = unreadByConv.get(conv.id) ?? 0;
-                        if (unread <= 0) return null;
+                        if (unread <= 0) return chatPage?.unread?.has(conv.id) ? <span role="img" aria-label="Conversación sin leer"
+                          className="mt-1 size-2 shrink-0 self-center rounded-full bg-[var(--amber)]" /> : null;
                         return (
                           <div
                             style={{
@@ -512,12 +602,12 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
             </div>
           ))}
         </div>
-      </ScrollArea>
+      </div>
 
       {/* New chat actions */}
       <div style={{ padding: 8, borderTop: '1px solid var(--border)', display: 'flex', gap: 6 }}>
         <button
-          onClick={startNewConversation}
+          onClick={chatPage?.onNew ?? startNewConversation}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -544,11 +634,11 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
           }}
         >
           <Plus size={14} />
-          New chat
+          {chatPage ? 'Nuevo chat' : 'New chat'}
         </button>
-        <button onClick={() => { setBackgroundAgent(useChatStore.getState().selectedAgent); setBackgroundDialogOpen(true); }} title="Nueva conversación en segundo plano" style={{ width: 36, border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'transparent', color: 'var(--text-dim)', cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
+        {!chatPage && <button onClick={() => { setBackgroundAgent(useChatStore.getState().selectedAgent); setBackgroundDialogOpen(true); }} title="Nueva conversación en segundo plano" style={{ width: 36, border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'transparent', color: 'var(--text-dim)', cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
           <Clock3 size={14} />
-        </button>
+        </button>}
       </div>
 
       <DetailsModal conv={detailsConv} onClose={() => setDetailsConv(null)} />
@@ -583,7 +673,7 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse }: Conversati
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </aside>
   );
 }
 

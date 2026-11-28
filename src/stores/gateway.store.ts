@@ -22,7 +22,6 @@ import type {
   GatewayHealth,
   GatewayChannel,
   GatewayModel,
-  GatewaySession,
   GatewayUsage,
   CatalogModel,
   CronJob,
@@ -56,13 +55,11 @@ interface GatewayStore {
   operationPermissionDenied: boolean;
   modelsCheckedAt: string | null;
   channelsCheckedAt: string | null;
-  sessionsCheckedAt: string | null;
   status: GatewayStatus | null;
   health: GatewayHealth | null;
   channels: GatewayChannel[];
   channelsRuntime: gw.GatewayChannelObservation | null;
   models: GatewayModel[];
-  sessions: GatewaySession[];
   usage: GatewayUsage | null;
   usageLoading: boolean;
   usageError: boolean;
@@ -76,8 +73,6 @@ interface GatewayStore {
   channelsError: string | null;
   modelsLoading: boolean;
   modelsError: string | null;
-  sessionsLoading: boolean;
-  sessionsError: string | null;
   cronLoading: boolean;
   cronError: string | null;
   catalog: CatalogModel[];
@@ -122,7 +117,6 @@ interface GatewayStore {
   fetchHealth: () => Promise<void>;
   fetchChannels: (observeRuntime?: boolean) => Promise<void>;
   fetchModels: () => Promise<void>;
-  fetchSessions: () => Promise<void>;
   fetchUsage: () => Promise<void>;
   fetchCronJobs: () => Promise<void>;
   fetchCatalog: (refresh?: boolean) => Promise<void>;
@@ -349,7 +343,7 @@ let availabilityEpoch = 0;
 let operationEpoch = 0;
 let availabilityFlight: { auth: string; epoch: number; controller: AbortController; promise: Promise<void> } | null = null;
 let operationFlight: { auth: string; action: GatewayOperation['action']; promise: Promise<GatewayOperation | null> } | null = null;
-const inventoryReads = { channels: 0, models: 0, sessions: 0, usage: 0, catalog: 0, providers: 0 };
+const inventoryReads = { channels: 0, models: 0, usage: 0, catalog: 0, providers: 0 };
 function gatewayAuthKey(): string {
   const { user, sessionGeneration } = useAuthStore.getState();
   return `${sessionGeneration}:${user?.id ?? ''}:${user?.role ?? ''}`;
@@ -418,7 +412,7 @@ function invalidateAvailability(): void {
   availabilityEpoch += 1;
   availabilityFlight?.controller.abort();
   availabilityFlight = null;
-  useGatewayStore.setState({ statusLoading: false, channelsLoading: false, modelsLoading: false, sessionsLoading: false });
+  useGatewayStore.setState({ statusLoading: false, channelsLoading: false, modelsLoading: false });
 }
 function canAdoptGatewayOperation(incoming: GatewayOperation, current: GatewayOperation | null): boolean {
   if (!current) return true;
@@ -605,13 +599,12 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
   configured: null,
   configuration: null,
   gatewayOperation: null, pendingGatewayRequestId: null, operationUncertain: false, operationError: null, operationPermissionDenied: false,
-  modelsCheckedAt: null, channelsCheckedAt: null, sessionsCheckedAt: null,
+  modelsCheckedAt: null, channelsCheckedAt: null,
   status: null,
   health: null,
   channels: [],
   channelsRuntime: null,
   models: [],
-  sessions: [],
   usage: null,
   usageLoading: false,
   usageError: false,
@@ -624,8 +617,6 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
   channelsError: null,
   modelsLoading: false,
   modelsError: null,
-  sessionsLoading: false,
-  sessionsError: null,
   catalog: [],
   catalogProviders: [],
   installableProviders: [],
@@ -688,24 +679,6 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
       set({
         modelsError: err instanceof Error ? err.message : 'Failed to fetch models',
         modelsLoading: false,
-      });
-    }
-  },
-
-  fetchSessions: async () => {
-    const sequence = ++inventoryReads.sessions;
-    const auth = gatewayAuthKey();
-    const epoch = availabilityEpoch;
-    set({ sessionsLoading: true, sessionsError: null });
-    try {
-      const sessions = await gw.getSessions();
-      if (sequence !== inventoryReads.sessions || auth !== gatewayAuthKey() || epoch !== availabilityEpoch) return;
-      set({ sessions, sessionsLoading: false, sessionsCheckedAt: new Date().toISOString() });
-    } catch (err) {
-      if (sequence !== inventoryReads.sessions || auth !== gatewayAuthKey() || epoch !== availabilityEpoch) return;
-      set({
-        sessionsError: err instanceof Error ? err.message : 'Failed to fetch sessions',
-        sessionsLoading: false,
       });
     }
   },
@@ -925,12 +898,12 @@ useAuthStore.subscribe((state, previous) => {
     configured: null, configuration: null, status: null, health: null,
     statusLoading: false, statusError: null,
     gatewayOperation: null, pendingGatewayRequestId: null, operationUncertain: false, operationError: null, operationPermissionDenied: false,
-    channels: [], channelsRuntime: null, models: [], sessions: [], usage: null, providersOverview: null,
+    channels: [], channelsRuntime: null, models: [], usage: null, providersOverview: null,
     usageLoading: false, usageError: false,
     catalog: [], catalogProviders: [], installableProviders: [], catalogLoading: false, catalogError: null,
     providersOverviewLoading: false, providersOverviewError: null, queuedRemovals: [], inflightRemovals: [],
-    modelsCheckedAt: null, channelsCheckedAt: null, sessionsCheckedAt: null,
-    channelsLoading: false, modelsLoading: false, sessionsLoading: false,
+    modelsCheckedAt: null, channelsCheckedAt: null,
+    channelsLoading: false, modelsLoading: false,
   });
   resumeRemoval();
   resumeLifecycleOperation();

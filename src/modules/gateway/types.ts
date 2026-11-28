@@ -113,6 +113,8 @@ export interface GatewayModel {
   is_image: boolean;
   is_fallback: boolean;
   status: 'available' | 'no_auth' | 'expired' | 'error' | string;
+  selectable?: boolean;
+  unavailable_reason?: string;
   /**
    * True when the provider isn't declared in `models.providers` (the
    * allow-list entry is stale, calls will fail at runtime). Computed

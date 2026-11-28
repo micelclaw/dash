@@ -18,7 +18,8 @@ import { toast } from 'sonner';
 
 import { useState, useEffect, useCallback, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Activity, ChevronDown, ChevronUp, PanelRight, MessageSquare, X, Lightbulb, RefreshCw, Volume1, Volume2, VolumeX, History } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, PanelLeftOpen, PanelRight, MessageSquare, X, Lightbulb, RefreshCw, Volume1, Volume2, VolumeX, History } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { CheckpointsPanel } from '@/components/chat/CheckpointsPanel';
 import { useChatStore } from '@/stores/chat.store';
 import { useAuthStore } from '@/stores/auth.store';
@@ -26,7 +27,7 @@ import { useTtsChatState, nextTtsChatState, type TtsChatState } from '@/hooks/us
 import { useWebSocket } from '@/hooks/use-websocket';
 import { useIsMobile } from '@/hooks/use-media-query';
 import { useBackGuard } from '@/hooks/use-back-guard';
-import { useCanvasEvents } from '@/hooks/use-canvas-events';
+import { useCanvasWorkspaceStatus } from '@/hooks/use-canvas-events';
 import { useBrowserSession } from '@/hooks/use-browser-session';
 import { ChatPanel } from '@/components/shell/ChatPanel';
 import { ChatInput } from '@/components/shell/ChatInput';
@@ -169,7 +170,7 @@ export function Component() {
   }, [revokedEvent, activeConvId, loadConversations]);
 
   // Canvas & browser session hooks — auto-open panel on content
-  const { hasContent, hasNativeCanvas } = useCanvasEvents();
+  const { hasContent, hasNativeCanvas } = useCanvasWorkspaceStatus();
   const { isActive: browserActive } = useBrowserSession();
 
   useEffect(() => {
@@ -206,7 +207,7 @@ export function Component() {
                 top: 0,
                 left: 0,
                 bottom: 0,
-                width: 280,
+                width: 'min(280px, 100%)',
                 zIndex: 50,
                 boxShadow: '2px 0 12px rgba(0,0,0,0.3)',
               }}
@@ -218,7 +219,7 @@ export function Component() {
       ) : (
         <ConversationsSidebar
           collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+          onToggleCollapse={() => setSidebarCollapsed(true)}
         />
       )}
 
@@ -230,15 +231,35 @@ export function Component() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: isMobile ? 'space-between' : 'flex-end',
-            padding: '4px 12px',
+            position: 'relative',
+            padding: !isMobile && sidebarCollapsed ? '4px 12px 4px 44px' : '4px 12px',
+            minHeight: !isMobile && sidebarCollapsed ? 37 : undefined,
             gap: 4,
             flexShrink: 0,
             borderBottom: '1px solid var(--border)',
           }}
         >
+          {!isMobile && sidebarCollapsed && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="absolute left-2 top-1/2 size-7 -translate-y-1/2 bg-[var(--surface)]"
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              aria-expanded={false}
+              onClick={() => setSidebarCollapsed(false)}
+            >
+              <PanelLeftOpen size={16} />
+            </Button>
+          )}
+
           {/* Mobile sidebar toggle */}
           {isMobile && (
             <button
+              type="button"
+              aria-label={showSidebar ? 'Close conversations' : 'Open conversations'}
+              aria-expanded={showSidebar}
               onClick={() => setShowSidebar(!showSidebar)}
               style={{
                 display: 'flex',

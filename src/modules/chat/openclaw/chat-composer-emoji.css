@@ -1,0 +1,53 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · ui/src/styles/chat/emoji-menu.css.
+ */
+.emoji-menu-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+.emoji-menu-popup .emoji-menu {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+
+.emoji-menu .slash-menu__scroll {
+  max-height: max(0px, calc(var(--emoji-menu-height, 42vh) - 10px));
+  margin: 4px;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.emoji-menu .slash-menu-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 7px;
+  min-height: 30px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.emoji-menu .slash-menu-item[aria-selected='true'] { background: var(--surface-hover); }
+.emoji-menu .slash-menu-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', emoji;
+  font-variant-emoji: emoji;
+  font-size: 18px;
+  line-height: 1;
+}

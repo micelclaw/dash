@@ -4,6 +4,8 @@ import { ChatRecoveryCard, getChatRecoveryCause, isChatRecoveryCause } from '@/c
 import { sanitizeChatDiagnostic } from '@/services/chat-recovery.service';
 import { useChatWorkspaceStore, workspaceFileId } from '@/stores/chat-workspace.store';
 import { useNativeCanvasBoardStore } from '@/stores/native-canvas-board.store';
+import { ReadMessageButton } from '@/components/voice/ReadMessageButton';
+import { stripMarkdown } from '@/lib/text';
 /**
  * Copyright (c) 2026 Micelclaw (Víctor García Valdunciel)
  * All rights reserved.
@@ -21,13 +23,13 @@ import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
 import { Layout, FileText, File, Loader2, AlertTriangle, RefreshCw, Wand2, Settings } from 'lucide-react';
-import type { Message, MessageApproval, ChatAttachment, ToolCallRecord, ToolExecution } from '@/types/chat';
+import type { Message, ChatAttachment, ToolCallRecord, ToolExecution } from '@/types/chat';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
-import { useSecurityStore } from '@/stores/security.store';
-import { useChatStore } from '@/stores/chat.store';
+import { ApprovalCard } from '@/components/chat/ApprovalCard';
+import { hasCommittedStatus, useChatStore } from '@/stores/chat.store';
 import { useCanvasStore } from '@/stores/canvas.store';
 import { startGateway } from '@/services/gateway.service';
-import { ApiError, api } from '@/services/api';
+import { api } from '@/services/api';
 import { ToolActivityGroup, ToolRenderer } from '@/components/chat/tool-renderers';
 import { ReasoningChip } from '@/components/chat/ReasoningChip';
 import { shouldRenderPresentedTool } from '@/config/tool-rendering';
@@ -302,8 +304,9 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
   // Content is dash-controlled, supports **bold**, `code` and multi-line \n.
   // Messages without `command` metadata (legacy / non-command notices) keep
   // the discrete centered gray chip.
-  if (message.role === 'system') {
-    const cmdName = typeof message.message_metadata?.command === 'string'
+  const nativeStatus = message.role === 'assistant' && message.message_metadata?.native_command === 'status';
+  if (message.role === 'system' || nativeStatus) {
+    const cmdName = nativeStatus ? 'status' : typeof message.message_metadata?.command === 'string'
       ? message.message_metadata.command
       : null;
     const cmdArgs = typeof message.message_metadata?.command_args === 'string'
@@ -318,7 +321,7 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
       const lines = message.content.split('\n').filter((l) => !/^\s*```/.test(l));
       return (
         <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 0' }}>
-          <div style={{
+          <div role={nativeStatus ? 'region' : undefined} aria-label={nativeStatus ? 'Estado de la sesión' : undefined} style={{
             width: '85%',
             maxWidth: 760,
             borderRadius: 10,
@@ -350,7 +353,7 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
               color: 'var(--text)',
               overflowX: 'auto',
             }}>
-              {lines.map((line, i) => (
+              {nativeStatus ? <div className="whitespace-pre-wrap break-words [&_p]:whitespace-pre-wrap [&_p]:break-words"><MarkdownRenderer content={message.content} highlight={false} /></div> : lines.map((line, i) => (
                 <div key={i} style={{ whiteSpace: 'pre-wrap', minHeight: '1em' }}>{renderInlineBold(line)}</div>
               ))}
             </div>
@@ -385,19 +388,17 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
     );
   }
 
-  // U1: los comandos `/goal …` se gestionan desde el GoalChip del toolbar, no se
-  // escriben. Si uno llega al historial, NO lo mostramos como burbuja de usuario
-  // (texto crudo): lo renderizamos como un chip discreto centrado con contexto.
+  // Conserva la presentación de comandos de objetivo en el historial existente.
   if (isUser && /^\s*\/goal\b/i.test(message.content ?? '')) {
     const gm = /^\s*\/goal(?:\s+(\S+))?(?:\s+([\s\S]*?))?\s*$/i.exec(message.content ?? '');
     const sub = (gm?.[1] ?? 'status').toLowerCase();
     const rest = (gm?.[2] ?? '').trim();
     const labelMap: Record<string, string> = {
-      start: 'Objetivo definido', set: 'Objetivo definido', create: 'Objetivo definido',
-      pause: 'Objetivo pausado', resume: 'Objetivo reanudado',
-      complete: 'Objetivo completado', done: 'Objetivo completado',
-      block: 'Objetivo bloqueado', blocked: 'Objetivo bloqueado',
-      clear: 'Objetivo borrado', status: 'Objetivo',
+      start: 'Definir objetivo', set: 'Definir objetivo', create: 'Definir objetivo',
+      pause: 'Pausar objetivo', resume: 'Reanudar objetivo',
+      complete: 'Completar objetivo', done: 'Completar objetivo',
+      block: 'Bloquear objetivo', blocked: 'Bloquear objetivo',
+      clear: 'Eliminar objetivo', status: 'Consultar objetivo',
     };
     const label = labelMap[sub] ?? 'Objetivo';
     return (
@@ -456,10 +457,11 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
   const displayContent = canvasReadyMatch
     ? message.content.replace(/\[canvas_ready:[^\]]+\]\s*/, '').trim()
     : message.content;
+  const spokenText = message.role === 'assistant' && !isStreaming
+    && activeConversationId === message.conversation_id ? stripMarkdown(displayContent) : '';
   const presentedTools: ToolCallRecord[] = isUser ? [] : isStreaming
     ? (tools ?? []).map(streamingToolToRecord)
     : (message.tool_calls ?? []);
-  const visiblePresentedTools = presentedTools.filter((tool) => shouldRenderPresentedTool(tool, visibility));
   const configurationOperations = configurationOperationHandles(presentedTools);
   const seenEntityRefs = new Set<string>();
   const entityRefs = presentedTools
@@ -470,6 +472,7 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
       seenEntityRefs.add(key);
       return true;
     });
+  const visiblePresentedTools = presentedTools.filter((tool) => shouldRenderPresentedTool(tool, visibility));
   const showMessageBubble = isUser
     || Boolean(displayContent.trim())
     || Boolean(canvasReadyDesc)
@@ -618,21 +621,29 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
                     tool's text_offset (like OpenClaw) — same per-tool renderer
                     for streaming AND finalized, filtered by visibility prefs. */}
                 {(() => {
-                  const segments = buildSegments(displayContent, visiblePresentedTools);
+                  const visible = new Set(visiblePresentedTools);
+                  const segments: Segment[] = [];
+                  for (const segment of buildSegments(displayContent, presentedTools)) {
+                    if (segment.type === 'tools' && !segment.tools.some(tool => visible.has(tool))) continue;
+                    const previous = segments[segments.length - 1];
+                    if (previous?.type === 'text' && segment.type === 'text') previous.text += segment.text;
+                    else segments.push(segment);
+                  }
                   return (
                     <>
                       {segments.map((seg, i) => {
                         if (seg.type === 'text') return <AssistantMarkdown key={`txt-${i}`} content={seg.text} onLinkClick={handleLinkClick} />;
+                        const activeTools = seg.tools.filter(tool => visible.has(tool));
                         // `run_id` llega a veces después de la ejecución al
                         // consolidar el stream. `tool.id` es canónico y
                         // estable: usarlo evita desmontar tarjetas
                         // interactivas (delegación, aprobaciones) a mitad de
                         // una acción del usuario.
                         if (seg.tools.length === 1) return <div key={`tool-${seg.tools[0]!.id}`} style={{ margin: '4px 0' }}>
-                          <ToolRenderer tool={seg.tools[0]!} onOpenTechnicalCanvas={handleTechnicalCanvas} />
+                          <ToolRenderer tool={activeTools[0]!} onOpenTechnicalCanvas={handleTechnicalCanvas} />
                         </div>;
                         return <div key={`tools-${seg.tools.map((tool) => tool.id).join('-')}`} style={{ margin: '4px 0' }}>
-                          <ToolActivityGroup tools={seg.tools} onOpenTechnicalCanvas={handleTechnicalCanvas} />
+                          <ToolActivityGroup tools={activeTools} totalCount={seg.tools.length} onOpenTechnicalCanvas={handleTechnicalCanvas} />
                         </div>;
                       })}
                     </>
@@ -718,6 +729,9 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
                 }}
               />
             )}
+            {spokenText && spokenText.length <= 4096 && (
+              <div><ReadMessageButton context={`${message.conversation_id}:${message.id}`} text={spokenText} /></div>
+            )}
           </div>
           {isUser && avatarSlot}
         </div>
@@ -733,290 +747,6 @@ export function ChatMessage({ message, isStreaming, thinkingText, isThinking, to
       </div>
     )}
     </>
-  );
-}
-
-function ApprovalCard({ approval }: { approval: MessageApproval }) {
-  const [loading, setLoading] = useState(false);
-  const [credentialInput, setCredentialInput] = useState('');
-  const [showCredentialInput, setShowCredentialInput] = useState(false);
-  const [pendingDecision, setPendingDecision] = useState<'allow_once' | 'allow_session' | 'allow_persistent_rule' | null>(null);
-  const [error, setError] = useState('');
-  const approveApproval = useSecurityStore((s) => s.approveApproval);
-  const rejectApproval = useSecurityStore((s) => s.rejectApproval);
-  const updateApprovalStatus = useChatStore((s) => s.updateApprovalStatus);
-
-  const isPending = approval.status === 'pending';
-  const isL3 = (approval.core_level ?? approval.level) === 3;
-  const authority = approval.authority
-    ?? (approval.source === 'openclaw_exec' ? 'openclaw_exec'
-      : approval.source === 'openclaw_plugin' ? 'openclaw_plugin'
-        : 'core_action');
-  const offeredDecisions = new Set(approval.allowed_decisions ?? []);
-  const decisionsDeclared = approval.allowed_decisions !== undefined;
-  // Core actions keep their established allow-once/deny compatibility path.
-  // Old provider frames without the field also retain that path, while an
-  // explicitly empty array means there is no action the UI may offer.
-  const compatibilityDecisions = authority === 'core_action' || !decisionsDeclared;
-  const canAllowOnce = compatibilityDecisions || offeredDecisions.has('allow-once');
-  const canAllowAlways = offeredDecisions.has('allow-always');
-  const canDeny = compatibilityDecisions || offeredDecisions.has('deny');
-  const risk = approval.risk ?? (isL3 ? 'critical' : approval.level === 2 ? 'medium' : 'low');
-  const protectedCategoryLabels: Record<string, string> = {
-    secrets_credentials: 'Secretos y credenciales',
-    destructive_filesystem: 'Cambios destructivos en archivos',
-    external_workspace_write: 'Escritura fuera del workspace',
-    security_control_plane: 'Control de seguridad',
-    audit_tampering: 'Modificación de auditoría',
-    system_services_packages: 'Servicios y paquetes del sistema',
-    network_control_plane: 'Control de red',
-    container_host_orchestration: 'Contenedores y host',
-    database_administration: 'Administración de bases de datos',
-    sensitive_external_effect: 'Efecto externo sensible',
-    financial_legal: 'Operación financiera o legal',
-    dynamic_code_execution: 'Ejecución de código',
-    unknown_operation: 'Operación no clasificada',
-  };
-  const protectedCategory = approval.presentation?.protected_category;
-  const expiresAt = new Date(approval.expires_at);
-  const now = new Date();
-  const secondsLeft = Math.max(0, Math.ceil((expiresAt.getTime() - now.getTime()) / 1000));
-  const minutesLeft = Math.ceil(secondsLeft / 60);
-  const isExpired = secondsLeft <= 0 && isPending;
-
-  const statusColor = {
-    pending: 'var(--amber)',
-    approved: '#22c55e',
-    rejected: '#ef4444',
-    expired: 'var(--text-dim)',
-    resolved_elsewhere: '#60a5fa',
-    interrupted: 'var(--text-dim)',
-    provider_removed: 'var(--text-dim)',
-    blocked_by_policy: '#ef4444',
-    executed: '#22c55e',
-  }[approval.status];
-
-  const statusLabel = {
-    pending: isExpired ? 'Caducada' : 'Pendiente',
-    approved: approval.resolution === 'allow_session' ? 'Permitida durante la sesión'
-      : approval.resolution === 'allow_persistent_rule' ? 'Regla persistente creada'
-      : approval.resolution === 'external' ? 'Resuelta desde otra interfaz' : 'Permitida una vez',
-    rejected: 'Denegada',
-    expired: 'Caducada',
-    resolved_elsewhere: 'Resuelta desde otra interfaz',
-    interrupted: 'Interrumpida',
-    provider_removed: 'Retirada por el proveedor',
-    blocked_by_policy: 'Bloqueada por la política',
-    executed: 'Ejecutada',
-  }[approval.status];
-
-  const handleApprove = async (decision: 'allow_once' | 'allow_session' | 'allow_persistent_rule' = 'allow_once') => {
-    if (isL3 && !showCredentialInput) {
-      setPendingDecision(decision);
-      setShowCredentialInput(true);
-      return;
-    }
-    const effectiveDecision = pendingDecision ?? decision;
-    setError('');
-    setLoading(true);
-    try {
-      const resolved = await approveApproval(approval.id, isL3 ? credentialInput : undefined, effectiveDecision);
-      if (resolved.status !== 'pending') {
-        updateApprovalStatus(approval.id, resolved.status, resolved.resolution);
-      }
-      setPendingDecision(null);
-    } catch (e: unknown) {
-      const code = e instanceof ApiError ? e.code : e instanceof Error ? e.message : 'Error';
-      const messages: Record<string, string> = {
-        INVALID_CREDENTIAL: 'Core no pudo validar el PIN o la contraseña de esta cuenta.',
-        INVALID_PIN: 'Core no pudo validar el PIN o la contraseña de esta cuenta.',
-        CREDENTIAL_REQUIRED: 'Introduce el PIN o la contraseña de esta cuenta.',
-        PIN_REQUIRED: 'Introduce el PIN o la contraseña de esta cuenta.',
-        GATEWAY_APPROVAL_FAILED: 'Gateway no confirmó la decisión. Esto no demuestra que el PIN sea incorrecto; actualiza el estado antes de reintentar.',
-        PROVIDER_UNAVAILABLE: 'El servicio de aprobaciones no está disponible. Esto no demuestra que el PIN sea incorrecto.',
-        SECURITY_POLICY_CHANGED: 'La política cambió desde que apareció esta aprobación. No se autorizó; pide una solicitud nueva.',
-        SECURITY_POLICY_UNVERIFIED: 'No se pudo verificar la política actual del agente; la aprobación se bloqueó por seguridad.',
-        GUARD_APPROVAL_STALE: 'La aprobación corresponde a una versión anterior de la política. Pide una solicitud nueva.',
-        PROTECTED_FLOOR_CHANGED: 'El nivel de protección cambió; no se autorizó esta solicitud antigua.',
-        CANONICAL_REQUEST_CHANGED: 'La operación cambió desde que apareció esta tarjeta; no se autorizó.',
-        UNATTENDED_APPROVAL_BLOCKED: 'Esta solicitud pertenece a una tarea automática y no puede aprobarse desde el chat.',
-        SECURE_CREDENTIAL_RATE_LIMITED: 'Se alcanzó el límite temporal de intentos. Espera un minuto antes de volver a probar.',
-        PROVIDER_RESOLUTION_NOT_RECONCILED: 'Gateway recibió una decisión, pero Core no pudo confirmar el estado. Actualiza la tarjeta antes de reintentar.',
-      };
-      setError(messages[code] ?? (e instanceof ApiError ? `No se pudo resolver la aprobación (${code}).` : 'No se pudo aprobar.'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleReject = async () => {
-    setError('');
-    setLoading(true);
-    try {
-      const resolved = await rejectApproval(approval.id);
-      if (resolved.status !== 'pending') {
-        updateApprovalStatus(approval.id, resolved.status, resolved.resolution);
-      }
-    } catch {
-      setError('Failed to reject');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div style={{ display: 'flex', justifyContent: 'flex-start', padding: '4px 0' }}>
-      <div
-        style={{
-          maxWidth: '85%',
-          padding: '12px 16px',
-          background: 'var(--card)',
-          borderRadius: '12px 12px 12px 4px',
-          border: `1px solid ${statusColor}`,
-          fontSize: '0.875rem',
-          lineHeight: 1.5,
-        }}
-      >
-        {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <span style={{ fontSize: '1.1rem' }}>{'\u{1F6E1}'}</span>
-          <span style={{ fontWeight: 600, color: statusColor }}>
-            {authority === 'openclaw_exec' ? 'El agente quiere ejecutar un comando'
-              : authority === 'openclaw_plugin' ? 'El runtime necesita permiso'
-                : authority === 'external_mcp' ? 'Un servicio externo necesita permiso'
-                  : `Permiso requerido (L${approval.level})`}
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-          <span style={{ padding: '2px 7px', borderRadius: 999, background: 'var(--surface)', color: 'var(--text-muted)', fontSize: '0.6875rem' }}>
-            {authority.replaceAll('_', ' ')}
-          </span>
-          <span style={{ padding: '2px 7px', borderRadius: 999, background: risk === 'critical' || risk === 'high' ? '#ef444418' : '#f59e0b18', color: risk === 'critical' || risk === 'high' ? '#ef4444' : '#f59e0b', fontSize: '0.6875rem' }}>
-            {risk} risk
-          </span>
-        </div>
-
-        {/* Operation + summary */}
-        <div style={{ marginBottom: 8, color: 'var(--text)' }}>
-          <div style={{ fontWeight: 500 }}>{approval.operation}</div>
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.8125rem' }}>{approval.summary}</div>
-        </div>
-
-        {approval.presentation?.secure_confirmation && (
-          <div role="note" style={{ marginBottom: 8, padding: '7px 9px', borderRadius: 'var(--radius-sm)', background: '#f59e0b12', color: 'var(--text-dim)', fontSize: '0.75rem' }}>
-            <strong style={{ color: 'var(--amber)' }}>El PIN lo exige la política de seguridad</strong>
-            {protectedCategory && <span>: {protectedCategoryLabels[protectedCategory] ?? 'acción protegida'}</span>}
-            {approval.presentation.tool_name && <span> · Herramienta: {approval.presentation.tool_name}</span>}
-            <div>Esto no significa que todas las lecturas necesiten PIN. La ruta exacta se oculta si puede contener información sensible.</div>
-          </div>
-        )}
-
-        {/* Expiry */}
-        {isPending && !isExpired && (
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginBottom: 8 }}>
-            Expira en {secondsLeft < 60 ? `${secondsLeft} s` : `${minutesLeft} min`}
-          </div>
-        )}
-
-        {/* Status badge for resolved */}
-        {!isPending && (
-          <div style={{
-            display: 'inline-block',
-            padding: '2px 8px',
-            borderRadius: 'var(--radius-sm)',
-            background: statusColor,
-            color: '#fff',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-            marginBottom: 4,
-          }}>
-            {statusLabel}
-          </div>
-        )}
-
-        {/* Actions for pending */}
-        {isPending && !isExpired && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {!canAllowOnce && !canAllowAlways && !canDeny && (
-              <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>
-                Esta solicitud no ofrece decisiones resolubles desde el Dash.
-              </div>
-            )}
-            {showCredentialInput && (
-              <input
-                type="password"
-                placeholder="PIN o contrasena"
-                value={credentialInput}
-                onChange={(e) => setCredentialInput(e.target.value)}
-                autoFocus
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border)',
-                  background: 'var(--surface)',
-                  color: 'var(--text)',
-                  fontSize: '0.875rem',
-                  width: 200,
-                }}
-                onKeyDown={(e) => { if (e.key === 'Enter') void handleApprove(pendingDecision ?? 'allow_once'); }}
-              />
-            )}
-            {error && (
-              <div style={{ color: '#ef4444', fontSize: '0.75rem' }}>{error}</div>
-            )}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {showCredentialInput ? (
-                <button
-                  onClick={() => void handleApprove(pendingDecision ?? 'allow_once')}
-                  disabled={loading || !credentialInput}
-                  style={{
-                    padding: '6px 16px', borderRadius: 'var(--radius-md)', border: 'none',
-                    background: '#22c55e', color: '#fff',
-                    fontWeight: 600, fontSize: '0.8125rem', cursor: loading ? 'wait' : 'pointer',
-                    opacity: loading ? 0.6 : 1,
-                  }}
-                >
-                  {loading ? '...' : pendingDecision === 'allow_persistent_rule'
-                    ? 'Confirmar regla persistente'
-                    : pendingDecision === 'allow_session' ? 'Confirmar durante la sesión' : 'Confirmar una vez'}
-                </button>
-              ) : (
-                <>
-                  {canAllowOnce && (
-                    <button
-                      onClick={() => void handleApprove('allow_once')}
-                      disabled={loading}
-                      style={{ padding: '6px 16px', borderRadius: 'var(--radius-md)', border: 'none', background: '#22c55e', color: '#fff', fontWeight: 600, fontSize: '0.8125rem', cursor: loading ? 'wait' : 'pointer', opacity: loading ? 0.6 : 1 }}
-                    >
-                      {loading ? '...' : 'Permitir una vez'}
-                    </button>
-                  )}
-                  {canAllowAlways && (
-                    <button
-                      onClick={() => void handleApprove(authority === 'openclaw_exec' ? 'allow_persistent_rule' : 'allow_session')}
-                      disabled={loading}
-                      style={{ padding: '6px 16px', borderRadius: 'var(--radius-md)', border: '1px solid #22c55e', background: 'transparent', color: '#22c55e', fontWeight: 600, fontSize: '0.8125rem', cursor: loading ? 'wait' : 'pointer', opacity: loading ? 0.6 : 1 }}
-                    >
-                      {authority === 'openclaw_exec' ? 'Crear regla persistente' : 'Durante esta sesión'}
-                    </button>
-                  )}
-                </>
-              )}
-              {canDeny && (
-                <button
-                  onClick={handleReject}
-                  disabled={loading}
-                  style={{ padding: '6px 16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', background: 'transparent', color: '#ef4444', fontWeight: 600, fontSize: '0.8125rem', cursor: loading ? 'wait' : 'pointer', opacity: loading ? 0.6 : 1 }}
-                >
-                  Denegar
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -1192,6 +922,21 @@ const ERROR_INFO: Record<string, { title: string; description: string; hint: str
     description: 'El sandbox Docker del agente no esta construido todavia.',
     hint: 'Ve a Settings -> Sandbox y pulsa "Build image" (~2-5 min, sin terminal).',
   },
+  native_status_rejected: {
+    title: 'Consulta de estado rechazada',
+    description: 'Gateway rechazó la consulta de estado antes de admitirla.',
+    hint: 'El comando sigue en el borrador.',
+  },
+  native_status_cancelled: {
+    title: 'Consulta de estado cancelada',
+    description: 'Gateway canceló la consulta de estado.',
+    hint: '',
+  },
+  native_status_unconfirmed: {
+    title: 'Consulta de estado sin confirmar',
+    description: 'Gateway no confirmó el resultado de la consulta.',
+    hint: 'Puedes comprobar si el resultado llegó al historial.',
+  },
   unknown: {
     title: 'Error inesperado',
     description: 'Algo salio mal al procesar tu mensaje.',
@@ -1205,6 +950,7 @@ function ApiErrorCard({ message }: { message: Message }) {
   const navigate = useNavigate();
   const actorRole = useAuthStore((s) => s.user?.role);
   const [retried, setRetried] = useState(false);
+  const [checkingHistory, setCheckingHistory] = useState(false);
 
   const info = ERROR_INFO[message.error_type ?? 'unknown'] ?? ERROR_INFO.unknown!;
   // Para errores de "modelo roto" (proveedor 410/402/modelo eliminado) un
@@ -1217,6 +963,10 @@ function ApiErrorCard({ message }: { message: Message }) {
   // sandbox_error: el camino correcto NO es reasignar modelo — es construir
   // la imagen Docker del sandbox desde Settings → Sandbox.
   const isSandboxBroken = message.error_type === 'sandbox_error';
+  const isNativeStatusError = message.error_type?.startsWith('native_status_');
+  const submission = message.message_metadata?.native_status_submission_id;
+  const statusSubmission = message.error_type === 'native_status_unconfirmed' && typeof submission === 'string' ? submission : undefined;
+  const conversationMessages = messages.get(message.conversation_id) ?? [];
 
   // El backend envía el motivo REAL del fallo en `error_detail` (enriquecido
   // para tipos conocidos, crudo para 'unknown'). Antes solo llegaba mezclado
@@ -1224,18 +974,32 @@ function ApiErrorCard({ message }: { message: Message }) {
   // que la caja duplicaba la burbuja y el porqué se perdía. Fallback a
   // `content` para mensajes de error viejos sin el campo.
   const rawDetail = sanitizeChatDiagnostic(((message.error_detail || message.content) ?? '').trim());
-  const showRawDetail = rawDetail.length > 0 && rawDetail !== info.description;
+  const showRawDetail = !isNativeStatusError && rawDetail.length > 0 && rawDetail !== info.description;
+
+  const checkStatusHistory = async () => {
+    const generation = useAuthStore.getState().sessionGeneration;
+    setCheckingHistory(true);
+    try {
+      const read = await useChatStore.getState().loadMessages(message.conversation_id, { reconcile: 'background' });
+      if (useAuthStore.getState().sessionGeneration !== generation || useChatStore.getState().activeConversationId !== message.conversation_id) return;
+      if (read !== 'ready') toast.warning('No se pudo comprobar el historial.');
+      else if (!hasCommittedStatus(useChatStore.getState().messages.get(message.conversation_id) ?? [], statusSubmission)) {
+        toast.info('El resultado de esta consulta sigue sin confirmar.');
+      }
+    } finally { setCheckingHistory(false); }
+  };
 
   const handleRetry = () => {
     // Find the last user message in this conversation
-    const convMessages = messages.get(message.conversation_id) ?? [];
-    const lastUserMsg = [...convMessages].reverse().find(m => m.role === 'user');
+    const lastUserMsg = [...conversationMessages].reverse().find(m => m.role === 'user');
     if (lastUserMsg) {
       const result = sendMessage(lastUserMsg.content, undefined, lastUserMsg.attachments);
       if (result.accepted) setRetried(true);
       else toast.error('No se pudo enviar el reintento.');
     }
   };
+
+  if (hasCommittedStatus(conversationMessages, statusSubmission)) return null;
 
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-start', padding: '4px 0' }}>
@@ -1308,8 +1072,9 @@ function ApiErrorCard({ message }: { message: Message }) {
                 Configurar sandbox
               </button>
             )}
-            {!isModelBroken && !isSandboxBroken && !isChatRecoveryCause(message.error_type) && message.error_type !== 'auth' && <button
-              onClick={handleRetry}
+            {(statusSubmission || !isNativeStatusError && !isModelBroken && !isSandboxBroken && !isChatRecoveryCause(message.error_type) && message.error_type !== 'auth') && <button
+              onClick={statusSubmission ? () => { void checkStatusHistory(); } : handleRetry}
+              disabled={checkingHistory}
               style={{
                 padding: '6px 16px',
                 borderRadius: 'var(--radius-md)',
@@ -1325,7 +1090,7 @@ function ApiErrorCard({ message }: { message: Message }) {
               }}
             >
               <RefreshCw size={14} />
-              Reintentar
+              {statusSubmission ? checkingHistory ? 'Comprobando…' : 'Comprobar historial' : 'Reintentar'}
             </button>}
           </div>
         ) : (

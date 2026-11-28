@@ -101,5 +101,12 @@ export function useCoreWebSocket(): void {
   const userId = useAuthStore((state) => state.user?.id);
   const authenticated = useAuthStore((state) => state.isAuthenticated);
   const logoutState = useAuthStore((state) => state.logoutState);
-  useEffect(startCoreWebSocketSession, [generation, userId, authenticated, logoutState]);
+  useEffect(() => {
+    let cancelled = false;
+    let stop: (() => void) | undefined;
+    queueMicrotask(() => {
+      if (!cancelled) stop = startCoreWebSocketSession();
+    });
+    return () => { cancelled = true; stop?.(); };
+  }, [generation, userId, authenticated, logoutState]);
 }

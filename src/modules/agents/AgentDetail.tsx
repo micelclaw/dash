@@ -138,13 +138,10 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrows
     return () => document.removeEventListener('mousedown', handler);
   }, [colorPickerOpen]);
 
-  // Model select (el dropdown vive en ModelSelect.tsx; aquí solo la mutación).
-  // La validación client-side previa desapareció: las opciones salen de la
-  // lista fetcheada y el servidor es la autoridad (desde el auto-allowlist del
-  // backend, un modelo declarado-solo-en-provider ya no rebota con 400).
+  // ModelSelect muestra el catálogo personal; Core lo revalida al guardar.
   const [modelSaving, setModelSaving] = useState(false);
   const handleModelSelect = useCallback(async (model: string) => {
-    if (!agent || model === agent.model) return;
+    if (!agent) return;
     setModelSaving(true);
     try {
       await updateAgentModel(agent.id, model);
@@ -346,7 +343,7 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrows
                 {agent.role || 'No role defined'}
               </div>
             )}
-            <ModelSelect value={agent.model} saving={modelSaving} onSelect={(m) => { void handleModelSelect(m); }} />
+            <ModelSelect key={agent.id} agentId={agent.id} value={agent.model} saving={modelSaving} onSelect={(m) => { void handleModelSelect(m); }} />
           </div>
         </div>
         <div style={{
@@ -586,8 +583,14 @@ function DangerZone({ agent, onDeleted }: { agent: ManagedAgent; onDeleted: () =
     if (typed !== agent.name) return;
     setDeleting(true);
     try {
-      await api.delete(`/managed-agents/${agent.id}`);
-      toast.success(`Deleted ${agent.display_name}`);
+      const result = await api.delete<{ data: { pending_effects?: string[] } }>(
+        `/managed-agents/${agent.id}`, undefined, { timeout: 180_000 },
+      );
+      if (result.data.pending_effects?.length) {
+        toast.warning('El agente se retiró. Queda pendiente sincronizar su acceso y sus permisos.');
+      } else {
+        toast.success(`Deleted ${agent.display_name}`);
+      }
       onDeleted();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Delete failed');

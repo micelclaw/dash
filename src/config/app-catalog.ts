@@ -51,8 +51,6 @@ export const APP_CATALOG: AppCatalogEntry[] = [
   { key: 'inventory', label: 'Inventory', group: 'Productivity', tier: 'opt_in' },
   { key: 'office', label: 'Office', group: 'Productivity', tier: 'opt_in' },
   { key: 'finance', label: 'Finance', group: 'Finance', tier: 'default' },
-  { key: 'firefly', label: 'Firefly III', group: 'Finance', tier: 'opt_in' },
-  { key: 'solidinvoice', label: 'SolidInvoice', group: 'Finance', tier: 'opt_in' },
   { key: 'crypto', label: 'Crypto Stack', group: 'Finance', tier: 'opt_in' },
   { key: 'feeds', label: 'Feeds', group: 'Social', tier: 'opt_in' },
   // `flows` (MicelFlow) retirado el 2026-06-30 (→ n8n): espejo de core/src/config/app-catalog.ts.

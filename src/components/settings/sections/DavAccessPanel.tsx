@@ -84,8 +84,8 @@ export function DavAccessPanel() {
               </Button>
             )}
 
-            <Link to="/settings/devices" style={{ color: 'var(--text-dim)', fontSize: 12, textDecoration: 'underline' }}>
-              Ver o revocar credenciales en Dispositivos
+            <Link to="/settings/companions" style={{ color: 'var(--text-dim)', fontSize: 12, textDecoration: 'underline' }}>
+              Ver o revocar credenciales en Apps acompañantes
             </Link>
           </div>
         )}

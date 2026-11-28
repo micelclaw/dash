@@ -17,7 +17,7 @@
 // responda de verdad (sonda /reachable, no solo "container running") → redirige.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Navigate, useSearchParams } from 'react-router';
 import { Power, Loader2, AlertTriangle, CheckCircle2, LogIn } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth.store';
 import { useServicesStore } from '@/stores/services.store';
@@ -31,10 +31,15 @@ function prettySlug(slug: string): string {
 }
 
 export function Component() {
-  const { t } = useI18n();
   const [params] = useSearchParams();
   const slug = params.get('service') ?? '';
-  const returnUrl = params.get('return') ?? '';
+  if (slug === 'firefly' || slug === 'firefly-db') return <Navigate to="/finance?tab=personal" replace />;
+  if (slug === 'solidinvoice') return <Navigate to="/finance?tab=facturacion" replace />;
+  return <ServiceWake key={slug} slug={slug} returnUrl={params.get('return') ?? ''} />;
+}
+
+function ServiceWake({ slug, returnUrl }: { slug: string; returnUrl: string }) {
+  const { t } = useI18n();
   const safeReturn = /^https:\/\//i.test(returnUrl) ? returnUrl : '';
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);

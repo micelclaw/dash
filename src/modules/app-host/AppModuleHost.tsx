@@ -1,6 +1,7 @@
 import { EntityShareModal } from '@/components/shared/EntityShareModal';
 import { toast } from 'sonner';
-import { officeHostNavigation, officeHostFileId, officeCopiedFileRoute,officeHostRequestedFile,officeOpenedFileRoute } from '@/modules/office/office-host-messages';
+import { officeChatSelectionMessage, officeHostNavigation, officeHostFileId, officeCopiedFileRoute, officeHostRequestedFile,
+  officeOpenedFileRoute, type OfficeChatSelection } from '@/modules/office/office-host-messages';
 import { openOfficeDocument, type OfficeSlot } from '@/modules/office/office-providers.service';
 import type { OfficeAgentFile } from '@/modules/office/OfficeAgentPanel';
 import { useOfficeProviders } from '@/modules/office/office-providers.store';
@@ -40,6 +41,7 @@ import type { UiModule } from '@/services/app-access.service';
 import { useSettingsStore } from '@/stores/settings.store';
 import { useI18n } from '@/i18n';
 import { useDriveStore } from '@/stores/drive.store';
+import { publishOfficeChatContext } from '@/modules/chat/openclaw/use-chat-work-context';
 
 // ─── OS theme bridge ─────────────────────────────────────────────────
 // A module built with the "Micelclaw OS" design system carries a sentinel
@@ -177,6 +179,31 @@ export function Component() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const frameBootObserver = useRef<MutationObserver | null>(null);
   const frameChrome = useRef<ReturnType<typeof compactOfficeChrome>>(undefined);
+  const sessionGeneration = useAuthStore(state => state.sessionGeneration);
+  const [officeChatFile, setOfficeChatFile] = useState<{ entry: string; generation: number; id: string; filename: string }>();
+  const [officeSelection, setOfficeSelection] = useState<{ entry: string; generation: number; selection: OfficeChatSelection | null }>();
+  useEffect(() => {
+    if (!officeReady || !liveMod || !officeSlot || !appName || !officeHostFileId(documentsFileId)) return;
+    const request = new AbortController();
+    void api.get<{ data: { id: string; filename: string } }>(`/files/${documentsFileId}`, undefined, { signal: request.signal })
+      .then(({ data }) => {
+        if (request.signal.aborted || useAuthStore.getState().sessionGeneration !== sessionGeneration || data.id !== documentsFileId) return;
+        setOfficeChatFile({ entry: officeEntry, generation: sessionGeneration, ...data });
+      }).catch(() => { /* Unverified files contribute no editor context. */ });
+    return () => request.abort();
+  }, [appName, documentsFileId, liveMod, officeEntry, officeReady, officeSlot, sessionGeneration]);
+  useEffect(() => {
+    if (!officeReady || !liveMod || !officeSlot || !appName || officeChatFile?.entry !== officeEntry ||
+      officeChatFile.generation !== sessionGeneration || officeChatFile.id !== documentsFileId) return;
+    const selection = officeSelection?.entry === officeEntry && officeSelection.generation === sessionGeneration ? officeSelection.selection : null;
+    return publishOfficeChatContext({ fileId: officeChatFile.id, provider: appName, context: {
+      page: 'office', file: officeChatFile.id, title: officeChatFile.filename,
+      ...(selection && { selection: selection.text }),
+      detail: selection ? { provider: appName, revision: selection.revision, range: `${selection.start}:${selection.end}`,
+        ...(selection.roomRevision !== undefined && { roomRevision: String(selection.roomRevision) }) }
+        : { documentType: officeSlot, provider: appName },
+    } });
+  }, [appName, documentsFileId, liveMod, officeChatFile, officeEntry, officeReady, officeSelection, officeSlot, sessionGeneration]);
   useEffect(() => () => { frameBootObserver.current?.disconnect(); frameBootObserver.current = null; frameChrome.current?.destroy(); frameChrome.current = undefined; }, [officeEntry]);
   useEffect(() => {
     if (!isOffice) return;
@@ -185,6 +212,13 @@ export function Component() {
     const receive = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== iframeRef.current?.contentWindow) return;
       const message = event.data;
+      if (message?.type === 'micelclaw:office-chat-selection' && liveMod && appName && officeHostFileId(documentsFileId)) {
+        const auth = useAuthStore.getState();
+        if (!auth.user || auth.sessionGeneration !== sessionGeneration) return;
+        const read = officeChatSelectionMessage(message, { actor: auth.user.id, fileId: documentsFileId, provider: appName });
+        if (read) setOfficeSelection({ entry: officeEntry, generation: sessionGeneration, selection: read.selection });
+        return;
+      }
       if (message?.type === 'micelclaw:office-state' && message.provider === appName) {
         frameChrome.current?.refresh(message.readOnly === true || message.conflicted === true || !!message.error);
         // A loaded header is not a rendered editor. Keep loading until the
@@ -246,7 +280,7 @@ export function Component() {
     };
     window.addEventListener('message', receive);
     return () => { active = false; window.removeEventListener('message', receive); };
-  }, [isOffice, appName, navigate, documentsFileId, officeSlot, location.key, liveMod, officeEntry]);
+  }, [isOffice, appName, navigate, documentsFileId, officeSlot, location.key, liveMod, officeEntry, sessionGeneration]);
   const themeName = useSettingsStore((s) => s.settings?.dash?.theme);
   const accentColor = useSettingsStore((s) => s.settings?.dash?.accent_color);
   const bgChoice = useSettingsStore((s) => s.settings?.dash?.background);

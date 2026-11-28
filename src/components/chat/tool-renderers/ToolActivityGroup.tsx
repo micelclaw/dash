@@ -2,11 +2,12 @@
 import { useId, useMemo, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ToolCallRecord } from '@/types/chat';
-import { ProgressiveToolBlock, getToolPresentation } from './ProgressiveToolBlock';
+import { ProgressiveToolBlock } from './ProgressiveToolBlock';
+import { getToolPresentation } from './tool-presentation';
 import { SpawnToolBlock } from './SpawnToolBlock';
 import { classify } from '@/config/tool-rendering';
 
-export function ToolActivityGroup({ tools, onOpenTechnicalCanvas }: { tools: ToolCallRecord[]; onOpenTechnicalCanvas?: (value: { title: string; content: string }) => void }) {
+export function ToolActivityGroup({ tools, totalCount = tools.length, onOpenTechnicalCanvas }: { tools: ToolCallRecord[]; totalCount?: number; onOpenTechnicalCanvas?: (value: { title: string; content: string }) => void }) {
   // Una delegación es un hito de conversación, no telemetría secundaria. Al
   // coincidir con otras calls en el mismo segmento (p.ej. sessions_list), se
   // mantiene visible y el resto continúa agrupado como actividad técnica.
@@ -22,6 +23,8 @@ export function ToolActivityGroup({ tools, onOpenTechnicalCanvas }: { tools: Too
       ? `${activityTools[index]!.id}:${presentation.state}` : null).filter(Boolean).join('|')
     : null;
   const isOpen = (autoKey != null && dismissedAutoKey !== autoKey) || open;
+  const countLabel = totalCount > tools.length ? `${tools.length} de ${totalCount} operaciones visibles`
+    : `${activityTools.length} ${activityTools.length === 1 ? 'operación' : 'operaciones'}`;
   const toggleOpen = () => {
     if (autoKey && dismissedAutoKey !== autoKey) {
       setDismissedAutoKey(autoKey);
@@ -41,13 +44,13 @@ export function ToolActivityGroup({ tools, onOpenTechnicalCanvas }: { tools: Too
   return (
     <div style={{ display: 'grid', gap: 6 }}>
       {delegatedTools.map((tool) => <SpawnToolBlock key={tool.id} tool={tool} />)}
-    <section style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', background: 'var(--card)' }} aria-label={`Actividad, ${tools.length} tools`}>
+    <section style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', background: 'var(--card)' }} aria-label={`Actividad, ${countLabel}`}>
       <button type="button" aria-expanded={isOpen} aria-controls={regionId} onClick={toggleOpen} style={{
         width: '100%', border: 0, padding: '7px 10px', display: 'flex', alignItems: 'center', gap: 7,
         background: 'transparent', color: 'var(--text)', cursor: 'pointer', textAlign: 'left',
       }}>
         <Activity size={14} aria-hidden style={{ color: 'var(--text-muted)' }} />
-        <strong style={{ fontSize: '0.78rem', flex: 1 }}>Actividad · {activityTools.length} tool{activityTools.length === 1 ? '' : 's'}</strong>
+        <strong style={{ fontSize: '0.78rem', flex: 1 }}>Actividad · {countLabel}</strong>
         {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       {isOpen && <div id={regionId} style={{ borderTop: '1px solid var(--border)', padding: 7, display: 'grid', gap: 6 }}>

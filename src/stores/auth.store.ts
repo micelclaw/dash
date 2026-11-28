@@ -263,6 +263,9 @@ export const useAuthStore = create<AuthStore>()(
       name: 'claw-auth',
       storage: createJSONStorage(() => authStorage),
       partialize: (state) => ({
+        // The same authenticated browser session can recover its Chat owner
+        // across a reload. Login, explicit logout and refresh still differ.
+        sessionGeneration: state.sessionGeneration,
         tokens: state.tokens,
         user: state.user,
         isAuthenticated: state.isAuthenticated,

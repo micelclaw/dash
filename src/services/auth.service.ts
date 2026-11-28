@@ -165,5 +165,7 @@ export async function updateProfile(
  * Empty refresh is the cookie-only path for auto-login/native access, never a
  * request to revoke all sessions or unpair a device. */
 export async function logoutSession(refreshToken: string): Promise<void> {
+  const { retireOpenclawControlUiBrowserSession } = await import('./openclaw-control-ui.service');
+  await retireOpenclawControlUiBrowserSession();
   await api.post('/auth/logout', { refresh_token: refreshToken });
 }

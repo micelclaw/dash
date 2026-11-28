@@ -10,10 +10,9 @@ import { useCanvasStore } from '@/stores/canvas.store';
 import { nativeCanvasService, type NativeCanvasDocument } from '@/services/native-canvas.service';
 import { mcpAppsService, type McpWorkspacePreview } from '@/services/mcp-apps.service';
 import { chatWorkspaceService, downloadWorkspaceBlob } from '@/services/chat-workspace.service';
-import { usePersistedScreenshots } from '@/hooks/use-persisted-screenshots';
 import { NativeCanvasBoardPanel, NativeCanvasDocumentFrame } from './NativeCanvasBoardPanel';
 import { MCPAppFrame } from './mcp-apps/MCPAppFrame';
-import { BrowserSessionView } from './components/BrowserSessionView';
+import { BrowserCaptureHistory } from './components/BrowserCaptureHistory';
 
 const WorkspaceBrowserLive = lazy(() => import('./WorkspaceBrowserLive'));
 const WorkspacePdfPreview = lazy(() => import('./WorkspacePdfPreview'));
@@ -110,22 +109,12 @@ function DocumentResult({ resource }: { resource: Extract<Resource, { kind: 'doc
     <footer className="flex flex-wrap gap-1 border-t border-[var(--border)] p-2"><Button size="sm" variant="ghost" disabled={!document || saving} onClick={() => void save()}><Save size={14} /> Guardar en Drive</Button><Button size="sm" variant="ghost" disabled={!document} onClick={() => document && downloadWorkspaceBlob(new Blob([document.html], { type: 'text/html' }), `${resource.title.replace(/\.html?$/i, '')}.html`)}><Download size={14} /> Descargar</Button></footer>
   </div>;
 }
-function BrowserResult({ chat, resourceId }: { chat: string; resourceId: string }) {
+export function BrowserResult({ chat, resourceId, paneVisible }: { chat: string; resourceId: string; paneVisible?: boolean }) {
   const [mode, setMode] = useState<'live' | 'history'>('history');
-  const sessions = useCanvasStore(s => s.browserSessions);
-  const matching = [...sessions.values()].filter(s => s.conversationId === chat);
-  const session = matching.find(s => s.status === 'active') ?? matching.at(-1);
-  const saved = usePersistedScreenshots(chat);
-  const refresh = useRef(saved.refresh); refresh.current = saved.refresh;
-  const previous = useRef(session?.snapshot);
-  useEffect(() => { if (session?.snapshot && previous.current !== session.snapshot) { previous.current = session.snapshot; refresh.current(); } }, [session?.snapshot]);
   return <div className="flex h-full min-h-0 flex-col">
     <div role="group" aria-label="Vista del navegador" className="flex gap-2 border-b border-[var(--border)] p-2"><Button size="sm" aria-pressed={mode === 'live'} variant={mode === 'live' ? 'secondary' : 'ghost'} onClick={() => setMode('live')}>En directo</Button><Button size="sm" aria-pressed={mode === 'history'} variant={mode === 'history' ? 'secondary' : 'ghost'} onClick={() => setMode('history')}>Capturas guardadas</Button></div>
-    {mode === 'live' ? <Suspense fallback={<ResultLoading title="navegador" />}><WorkspaceBrowserLive chat={chat} resourceId={resourceId} /></Suspense> : <>
-    <p className="m-0 px-4 py-3 text-xs text-[var(--text-muted)]">Imágenes guardadas por el agente; no son seguimiento en directo.</p>
-    {saved.error && <div role="alert" className="flex items-center justify-between gap-2 p-3 text-xs">{saved.error}<Button size="sm" variant="ghost" onClick={saved.refresh}>Reintentar</Button></div>}
-    <BrowserSessionView session={session ?? { sessionId: 'history', conversationId: chat, currentUrl: null, humanizedAction: null, snapshot: null, actions: [], status: 'complete', pagesVisited: 0 }} persistedScreenshots={saved.screenshots} currentIndex={saved.currentIndex} onNavigate={saved.navigate} onDelete={saved.deleteScreenshot} onDownload={saved.downloadScreenshot} />
-    </>}
+    {mode === 'live' ? <Suspense fallback={<ResultLoading title="navegador" />}><WorkspaceBrowserLive chat={chat} resourceId={resourceId} paneVisible={paneVisible} /></Suspense>
+      : <BrowserCaptureHistory chat={chat} />}
   </div>;
 }
 function AppResult({ chat, resource, onApps }: { chat: string; resource: Extract<Resource, { kind: 'app' }>; onApps: () => void }) {

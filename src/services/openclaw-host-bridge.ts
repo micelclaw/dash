@@ -1,14 +1,15 @@
+import type { NativeChatPresentation } from './native-chat-presentation';
+import { validNativeAutomationId, type NativeAutomationSelection, type NativeHostAppearance, type NativeHostNavigation } from './native-shell-contract.ts';
+export type { NativeHostNavigation } from './native-shell-contract';
+
 /** Bounded presentation bridge. It never exposes Gateway RPC or Dash credentials. */
 export const NATIVE_HOST_PROTOCOL = 'micelclaw.control-ui/v1';
 export const NATIVE_HOST_ADAPTER_DIGEST = '9ce6d811200d6101638b768f1a5ec6aad2450a396bec859cfe903ba22db54508';
 export type NativeHostState = 'connecting' | 'ready' | 'unauthorized' | 'retryable-unavailable' | 'version-mismatch' | 'disposed';
 export type NativeHostTarget =
   | { surface: 'chat'; sessionKey: string; sessionId: string }
-  | { surface: 'connection' | 'sessions' | 'automations' | 'channels' | 'devices' | 'usage' };
-export type NativeHostNavigation =
-  | { kind: 'entity'; entityType: string; entityId: string; newTab: boolean }
-  | { kind: 'micelhub'; tab: 'plugins' | 'apps'; focus?: string }
-  | { kind: 'voice-settings'; section: 'providers' | 'microphone' };
+  | ({ surface: 'automations' } & (NativeAutomationSelection | { jobId?: never; runId?: never }))
+  | { surface: 'connection' | 'sessions' | 'channels' | 'devices' | 'usage' };
 export type NativeChannelDraft = {
   channelId: string;
   accountId?: string;
@@ -34,6 +35,7 @@ type Options = {
   subscribe: (listener: (event: MessageEvent) => void) => () => void;
   onState: (state: NativeHostState) => void;
   onNavigate: (navigation: NativeHostNavigation) => void;
+  onChatDockReady?: (available: boolean) => void;
   onReconnect?: () => void;
   onChannelDraft?: (draft: NativeChannelWrite, signal: AbortSignal) => Promise<unknown>;
   createChannel?: () => MessageChannel;
@@ -47,15 +49,23 @@ function text(value: unknown, max = 512): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= max
     && !Array.from(value).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
 }
+function identifier(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z\d][a-z\d_.-]{0,127}$/iu.test(value);
+}
 function keys(value: Record<string, unknown>, allowed: string[]): boolean { return Object.keys(value).every((key) => allowed.includes(key)); }
 function validTarget(value: NativeHostTarget): boolean {
   if (!record(value)) return false;
+  if (value.surface === 'automations') {
+    return keys(value, ['surface', 'jobId', 'runId']) && (value.jobId === undefined && value.runId === undefined
+      || validNativeAutomationId(value.jobId) && (value.runId === undefined || validNativeAutomationId(value.runId)));
+  }
   return value.surface === 'chat'
     ? keys(value, ['surface', 'sessionKey', 'sessionId']) && text(value.sessionKey) && text(value.sessionId, 128)
-    : keys(value, ['surface']) && ['connection', 'sessions', 'automations', 'channels', 'devices', 'usage'].includes(value.surface);
+    : keys(value, ['surface']) && ['connection', 'sessions', 'channels', 'devices', 'usage'].includes(value.surface);
 }
 function sameTarget(a: Record<string, unknown>, b: NativeHostTarget): boolean {
   return validTarget(a as NativeHostTarget) && a.surface === b.surface
+    && (b.surface !== 'automations' || (a.jobId === b.jobId && a.runId === b.runId))
     && (b.surface !== 'chat' || (a.sessionKey === b.sessionKey && a.sessionId === b.sessionId));
 }
 function validChannelDraft(value: unknown): value is NativeChannelDraft {
@@ -79,6 +89,11 @@ function validWizardConfirmation(value: unknown): value is NativeChannelWizardCo
 
 export class NativeControlUiBridge {
   private port: MessagePort | null = null;
+  private chatPresentation?: NativeChatPresentation;
+  private appearance?: NativeHostAppearance;
+  private visible = true;
+  private dock = false;
+  private chatDockAvailable = false;
   private state: NativeHostState = 'connecting';
   private unsubscribe: () => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -169,10 +184,14 @@ export class NativeControlUiBridge {
     const message = this.parse(value);
     if (!message) return;
     const body = message.body;
-    if (body.kind === 'presented' && keys(body, ['kind', 'target']) && record(body.target)
+    if (body.kind === 'presented' && keys(body, ['kind', 'target', 'chatDock']) && record(body.target)
+      && (body.chatDock === undefined || body.chatDock === true && this.pending?.target.surface === 'chat')
       && this.pending?.requestId === message.requestId && sameTarget(body.target, this.pending.target)) {
+      this.chatDockAvailable = body.chatDock === true;
       this.presentedRequestId = message.requestId;
-      this.pending = null; this.clearTimer(); this.setState('ready'); return;
+      this.pending = null; this.clearTimer(); this.setState('ready');
+      this.options.onChatDockReady?.(this.chatDockAvailable);
+      this.publishChatPresentation(); this.publishHostPresentation(); return;
     }
     const presentationError = body.kind === 'unavailable'
       && message.requestId === (this.pending?.requestId ?? this.presentedRequestId);
@@ -209,10 +228,12 @@ export class NativeControlUiBridge {
         .finally(() => { if (this.channelWrite === controller) this.channelWrite = null; });
       return;
     }
-    if (this.state !== 'ready' || body.kind !== 'navigate' || !keys(body, ['kind', 'navigation'])) return;
+    if (this.state !== 'ready' || !this.visible || message.requestId !== this.presentedRequestId
+      || body.kind !== 'navigate' || !keys(body, ['kind', 'navigation'])) return;
     const navigation = body.navigation;
     if (!record(navigation)) return;
-    if (navigation.kind === 'entity' && keys(navigation, ['kind', 'entityType', 'entityId', 'newTab'])
+    if (navigation.kind === 'entity' && this.options.target.surface === 'chat'
+      && message.requestId === this.presentedRequestId && keys(navigation, ['kind', 'entityType', 'entityId', 'newTab'])
       && text(navigation.entityType, 128) && /^[a-z][a-z0-9_-]*$/.test(navigation.entityType)
       && text(navigation.entityId, 256) && typeof navigation.newTab === 'boolean') {
       this.options.onNavigate(navigation as NativeHostNavigation);
@@ -221,7 +242,57 @@ export class NativeControlUiBridge {
       this.options.onNavigate(navigation as NativeHostNavigation);
     } else if (navigation.kind === 'voice-settings' && this.options.target.surface === 'chat'
       && message.requestId === this.presentedRequestId && keys(navigation, ['kind', 'section'])
-      && ['providers', 'microphone'].includes(String(navigation.section))) this.options.onNavigate(navigation as NativeHostNavigation);
+      && ['providers', 'microphone'].includes(String(navigation.section))) {
+      this.options.onNavigate(navigation as NativeHostNavigation);
+    } else if ((navigation.kind === 'models' && keys(navigation, ['kind', 'section', 'provider'])
+      && ['advanced', 'catalog'].includes(String(navigation.section))
+      && (navigation.provider === undefined || identifier(navigation.provider)))
+      || (navigation.kind === 'mcp-settings' && keys(navigation, ['kind']))
+      || (navigation.kind === 'agent' && keys(navigation, ['kind', 'agentId']) && identifier(navigation.agentId))
+      || (navigation.kind === 'gateway' && keys(navigation, ['kind', 'tab'])
+        && ['sessions', 'channels', 'devices', 'cron', 'overview'].includes(String(navigation.tab)))
+      || (navigation.kind === 'automations' && keys(navigation, ['kind', 'jobId', 'runId'])
+        && (this.options.target.surface === 'chat' || this.options.target.surface === 'automations')
+        && validNativeAutomationId(navigation.jobId) && (navigation.runId === undefined || validNativeAutomationId(navigation.runId)))
+      || (navigation.kind === 'session' && keys(navigation, ['kind', 'sessionId', 'sessionKey', 'action'])
+        && text(navigation.sessionKey, 256)
+        && (navigation.action === 'open' && navigation.sessionId === undefined
+          || text(navigation.sessionId, 128) && typeof navigation.action === 'string'
+            && ['open', 'new-tab', 'new-window', 'copy', 'copy-preview'].includes(navigation.action)))) {
+      this.options.onNavigate(navigation as NativeHostNavigation);
+    }
+  }
+
+  setHostPresentation(appearance: NativeHostAppearance | undefined, visible: boolean, dock = false): void {
+    if (this.appearance === appearance && this.visible === visible && this.dock === dock) return;
+    this.appearance = appearance;
+    this.visible = visible;
+    this.dock = dock;
+    this.publishHostPresentation();
+  }
+
+  private publishHostPresentation(): void {
+    if (this.current() && this.state === 'ready' && this.presentedRequestId && this.appearance) {
+      this.port?.postMessage(this.envelope(this.presentedRequestId, {
+        kind: 'host-presentation', appearance: this.appearance, visible: this.visible,
+        ...(this.chatDockAvailable && { dock: this.visible && this.dock }),
+      }));
+    }
+  }
+
+  setChatPresentation(presentation: NativeChatPresentation | undefined): void {
+    if (this.chatPresentation === presentation) return;
+    this.chatPresentation = presentation;
+    this.publishChatPresentation();
+  }
+
+  private publishChatPresentation(): void {
+    if (this.current() && this.state === 'ready' && this.options.target.surface === 'chat'
+      && this.presentedRequestId && this.chatPresentation) {
+      this.port?.postMessage(this.envelope(this.presentedRequestId, {
+        kind: 'chat-presentation', presentation: this.chatPresentation,
+      }));
+    }
   }
 
   present(target: NativeHostTarget): void {

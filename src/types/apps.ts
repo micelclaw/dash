@@ -110,6 +110,7 @@ export interface InstallPayload {
   registry_id?: string;
   /** false = "Obtener": copia al sistema como Disponible (available) sin activar. */
   activate?: boolean;
+  registry_confirmation?:{version:string;sha256:string;mode:'install'|'update';installed:{id:string;version:string;status:string;source:string;updated_at:string}|null};
 }
 
 export interface InstallResult {
@@ -118,6 +119,7 @@ export interface InstallResult {
   requires_openclaw_restart: boolean;
   requires_core_restart: boolean;
   agent_notice?: string;
+  projection?:{capabilities?:'applied'|'pending_activation'|'failed';instructions?:'applied'|'not_declared'|'pending_reconciliation'|'failed'};
 }
 
 export interface UninstallResult {

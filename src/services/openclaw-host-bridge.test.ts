@@ -46,9 +46,9 @@ function fixture(timeoutMs = 1000,
       { kind: 'hello', artifactDigest: digest, principal, recoveryScope: 'native-admitted-scope', ...overrides }), ...eventOverrides } as MessageEvent);
   }
   function native(requestId: string, body: Record<string, unknown>) { assert.ok(remote); remote.postMessage(message(requestId, body)); }
-  async function ready() {
+  async function ready(presentation: Record<string, unknown> = {}) {
     hello(); await tick(); const present = received.at(-1)!;
-    native(present.requestId, { kind: 'presented', target: present.body.target }); await tick();
+    native(present.requestId, { kind: 'presented', target: present.body.target, ...presentation }); await tick();
   }
   return { bridge, sent, received, states, navigations, hello, native, ready, target,
     retire: () => { current = false; }, channels: () => channels, subscribed: () => listener !== null,
@@ -110,6 +110,27 @@ it('admits only the bounded wizard confirmation for the current channels present
   assert.deepEqual(received, [draft]);
   assert.deepEqual(f.received.find(message => message.requestId === 'confirmation')?.body,
     { kind: 'channel-draft-receipt', receipt: { done: true } });
+});
+
+it('requires the exact automation selection on the acknowledgement and on typed navigation', async (t) => {
+  const f = fixture(1000, { surface: 'automations', jobId: 'job-1', runId: 'run-2' });
+  t.after(() => f.bridge.dispose());
+  f.hello(); await tick();
+  const present = f.received.at(-1)!;
+  f.native(present.requestId, { kind: 'presented', target: { ...f.target, runId: 'run-3' } });
+  await tick();
+  assert.equal(f.states.includes('ready'), false);
+  f.native(present.requestId, { kind: 'presented', target: f.target });
+  await tick();
+  assert.equal(f.states.at(-1), 'ready');
+  const intent = { kind: 'automations', jobId: 'job-1', runId: 'run-2' };
+  f.native(present.requestId, { kind: 'navigate', navigation: { kind: 'automations', runId: 'run-2' } });
+  f.native(present.requestId, { kind: 'navigate', navigation: { ...intent, runId: 'x'.repeat(129) } });
+  f.native(present.requestId, { kind: 'navigate', navigation: { ...intent, href: 'https://example.test' } });
+  f.native('previous', { kind: 'navigate', navigation: intent });
+  f.native(present.requestId, { kind: 'navigate', navigation: intent });
+  await tick();
+  assert.deepEqual(f.navigations, [intent]);
 });
 
 describe('C07 native presentation bridge (message fixtures, no native runtime)', () => {
@@ -185,13 +206,76 @@ describe('C07 native presentation bridge (message fixtures, no native runtime)',
   });
   it('accepts typed module navigation but never arbitrary RPC, URL or shell instructions', async (t) => {
     const f = fixture(); t.after(() => f.bridge.dispose()); await f.ready();
-    f.native('native-nav-1', { kind: 'navigate', navigation: { kind: 'entity', entityType: 'note', entityId: 'fixture-note', newTab: true } });
+    const id = f.received.at(-1)!.requestId;
+    const typed = { kind: 'navigate', navigation: { kind: 'entity', entityType: 'note', entityId: 'fixture-note', newTab: true } };
+    f.native('old-presentation', typed);
+    f.native(id, typed);
     f.native('native-nav-2', { kind: 'navigate', navigation: { kind: 'url', url: 'https://other.test' } });
     f.native('native-rpc', { kind: 'request', method: 'config.set', params: {} });
     f.native('native-shell', { kind: 'shell', command: 'arbitrary' });
     await tick();
     assert.deepEqual(f.navigations, [{ kind: 'entity', entityType: 'note', entityId: 'fixture-note', newTab: true }]);
     assert.equal(f.received.filter((message) => message.body.kind === 'present').length, 1);
+  });
+  it('publishes local visibility only to the admitted Chat and refreshes it without a new presentation', async (t) => {
+    const chat = fixture();
+    const channels = fixture(1000, { surface: 'channels' });
+    t.after(() => { chat.bridge.dispose(); channels.bridge.dispose(); });
+    const snapshot = { version: 1 as const, visibility: { preset: 'default' as const }, entities: [] };
+    chat.bridge.setChatPresentation(snapshot);
+    channels.bridge.setChatPresentation(snapshot);
+    await chat.ready();
+    await channels.ready();
+    await tick();
+    const presented = chat.received.find((message) => message.body.kind === 'present')!;
+    assert.deepEqual(chat.received.at(-1), {
+      ...presented, body: { kind: 'chat-presentation', presentation: snapshot },
+    });
+    assert.equal(channels.received.at(-1)?.body.kind, 'present');
+    const minimal = { ...snapshot, visibility: { preset: 'minimal' as const } };
+    chat.bridge.setChatPresentation(minimal); await tick();
+    assert.deepEqual(chat.received.at(-1)?.body, { kind: 'chat-presentation', presentation: minimal });
+    assert.equal(chat.received.filter((message) => message.body.kind === 'present').length, 1);
+    chat.retire();
+    chat.bridge.setChatPresentation(snapshot); await tick();
+    assert.deepEqual(chat.received.at(-1)?.body, { kind: 'dispose' });
+    assert.equal(chat.received.filter((message) => message.body.kind === 'chat-presentation').length, 2);
+  });
+  it('routes typed management intents while the presentation is visible, including a live appearance change', async (t) => {
+    const f = fixture(); t.after(() => f.bridge.dispose());
+    await f.ready();
+    const id = f.received.at(-1)!.requestId;
+    const model = { kind: 'models', section: 'catalog', provider: 'ollama' };
+    f.native(id, { kind: 'navigate', navigation: { ...model, url: 'https://foreign.invalid' } });
+    f.native('retired', { kind: 'navigate', navigation: model });
+    f.native(id, { kind: 'navigate', navigation: model });
+    await tick();
+    assert.deepEqual(f.navigations, [model]);
+    const appearance = { mode: 'light' as const, locale: 'es' as const, colors: { accent: '#f0b429' } };
+    f.bridge.setHostPresentation(appearance, false);
+    f.native(id, { kind: 'navigate', navigation: model });
+    await tick();
+    assert.deepEqual(f.navigations, [model]);
+    assert.deepEqual(f.received.at(-1)?.body, { kind: 'host-presentation', appearance, visible: false });
+    f.bridge.setHostPresentation(appearance, true);
+    await tick();
+    assert.equal(f.received.filter((message) => message.body.kind === 'present').length, 1);
+  });
+  it('switches the same admitted chat between full, docked and parked presentations', async (t) => {
+    const chat = fixture(); const previous = fixture();
+    t.after(() => { chat.bridge.dispose(); previous.bridge.dispose(); });
+    await chat.ready({ chatDock: true });
+    await previous.ready();
+    const appearance = { mode: 'dark' as const, locale: 'es' as const, colors: {} };
+    chat.bridge.setHostPresentation(appearance, true, true);
+    previous.bridge.setHostPresentation(appearance, true, true);
+    await tick();
+    assert.deepEqual(chat.received.at(-1)?.body, { kind: 'host-presentation', appearance, visible: true, dock: true });
+    assert.deepEqual(previous.received.at(-1)?.body, { kind: 'host-presentation', appearance, visible: true });
+    chat.bridge.setHostPresentation(appearance, false, true);
+    await tick();
+    assert.deepEqual(chat.received.at(-1)?.body, { kind: 'host-presentation', appearance, visible: false, dock: false });
+    assert.equal(chat.received.filter((message) => message.body.kind === 'present').length, 1);
   });
   it('disposes immediately on a retired authentication generation and ignores queued navigation', async (t) => {
     const f = fixture(); t.after(() => f.bridge.dispose()); await f.ready();

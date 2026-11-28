@@ -12,82 +12,91 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router';
-import { ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile } from '@/hooks/use-media-query';
 import { handleSpaAnchorClick } from '@/lib/nav';
+import { useAuthStore } from '@/stores/auth.store';
 import { useGatewayStore } from '@/stores/gateway.store';
 import { OverviewTab } from './tabs/OverviewTab';
 import { ChannelsTab } from './tabs/ChannelsTab';
 import { ModelsTab } from './tabs/ModelsTab';
-import { SessionsTab } from './tabs/SessionsTab';
-import { CronTab } from './tabs/CronTab';
 import { DevicesTab } from './tabs/DevicesTab';
-import { HeartbeatTab } from './tabs/HeartbeatTab';
-import { NativeGatewayManagement } from './tabs/NativeGatewayManagement';
+import { NativeGatewayManagement, NativeSessionPreview } from './tabs/NativeGatewayManagement';
+import { SessionsTab } from './tabs/SessionsTab';
+import { NativeSessionDetails } from './tabs/NativeSessionDetails';
+import { PersonalAutomationsTab } from './tabs/PersonalAutomationsTab';
+import { nativeAutomationSelection } from './tabs/native-gateway-navigation';
 import { ConfigHealthBanner } from './components/ConfigHealthBanner';
 import type { GatewayTab } from './types';
 import { openOpenclawControlUi } from '@/services/openclaw-control-ui.service';
-import { Button } from '@/components/ui/button';
 
 const TABS: { key: GatewayTab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'channels', label: 'Channels' },
   { key: 'models', label: 'Models' },
-  { key: 'sessions', label: 'Sessions' },
-  { key: 'cron', label: 'Cron' },
+  { key: 'sessions', label: 'Sesiones' },
+  { key: 'cron', label: 'Automatizaciones' },
   { key: 'devices', label: 'Devices' },
-  { key: 'heartbeat', label: 'Heartbeat' },
 ];
-
-const NATIVE_LABELS: Partial<Record<GatewayTab, string>> = { sessions: 'Sesiones', cron: 'Automatizaciones' };
-const NATIVE_TABS = TABS.filter((tab) => tab.key !== 'heartbeat').map((tab) => ({
-  ...tab, label: NATIVE_LABELS[tab.key] ?? tab.label,
-}));
 
 export function Component() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const nativeManagement = import.meta.env.DEV && searchParams.get('native') === '1';
-  const tabs = nativeManagement ? NATIVE_TABS : TABS;
+  const role = useAuthStore((state) => state.user?.role);
+  const admin = role === 'owner' || role === 'admin';
+  const tabs = admin ? TABS : TABS.filter(tab => tab.key === 'sessions' || tab.key === 'cron');
   const requestedTab = searchParams.get('tab');
-  const requested = nativeManagement && ['heartbeat', 'automations'].includes(requestedTab ?? '') ? 'cron' : requestedTab;
-  const initialTab = tabs.find((tab) => tab.key === requested)?.key ?? 'overview';
-  const [activeTab, setActiveTab] = useState<GatewayTab>(initialTab);
+  const oldAutomationTab = requestedTab === 'heartbeat' || requestedTab === 'automations';
+  const requested = oldAutomationTab ? 'cron' : requestedTab;
+  const initialTab = tabs.find((tab) => tab.key === requested)?.key ?? (admin ? 'overview' : 'sessions');
+  const activeTab = initialTab;
   const [hoveredTab, setHoveredTab] = useState<GatewayTab | null>(null);
   const [openingControlUi, setOpeningControlUi] = useState(false);
   const controlUiOpening = useRef(false);
 
   const { fetchSnapshot, statusLoading } = useGatewayStore();
-  const personalView = nativeManagement && (initialTab === 'sessions' || initialTab === 'cron');
+  const nativeTab = initialTab === 'sessions' || initialTab === 'cron' ? initialTab : null;
+  const selectedKey = nativeTab === 'sessions' ? searchParams.get('session_key') : null;
+  const selectedId = nativeTab === 'sessions' ? searchParams.get('session_id') : null;
+  const selectedRunJob = selectedKey ? searchParams.get('job_id') ?? undefined : undefined;
+  const selectedRunId = selectedKey ? searchParams.get('run_id') ?? undefined : undefined;
+  const selectedAutomation = nativeTab === 'cron' ? nativeAutomationSelection(searchParams) : undefined;
+  const preview = searchParams.get('preview') === '1';
+  const hostOwner = useAuthStore((state) => state.logoutState === 'idle' && state.user
+    ? `${state.user.id}:${state.sessionGeneration}` : null);
+  const [retainedAutomationOwner, setRetainedAutomationOwner] = useState<string>();
+  const showAutomation = nativeTab === 'cron' || (nativeTab === null && retainedAutomationOwner === hostOwner);
+  const personalView = nativeTab !== null;
+  const needsLegacyAvailability = !personalView && activeTab !== 'overview' && activeTab !== 'channels' && activeTab !== 'devices';
+
+  function navigateFromManagement(href: string) {
+    if (nativeTab === 'cron' && hostOwner) setRetainedAutomationOwner(hostOwner);
+    void navigate(href);
+  }
 
   // Logs tab moved to Activity Center — preserve old bookmarks.
   useEffect(() => {
     if (searchParams.get('tab') === 'logs') {
       navigate('/activity?tab=gateway', { replace: true });
+    } else if (oldAutomationTab) {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', 'cron');
+      setSearchParams(next, { replace: true });
     }
-  }, [searchParams, navigate]);
+  }, [searchParams, navigate, oldAutomationTab, setSearchParams]);
 
-  // Fetch everything in one request on mount
   useEffect(() => {
-    if (!personalView) fetchSnapshot();
-  }, [fetchSnapshot, personalView]);
-
-  // Recovery links and browser history may change the query without remounting.
-  useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    if (needsLegacyAvailability) void fetchSnapshot();
+  }, [fetchSnapshot, needsLegacyAvailability]);
 
   // Sync tab to URL
   const tabQuery = (tab: GatewayTab) => {
     const query = new URLSearchParams();
     if (tab !== 'overview') query.set('tab', tab);
-    if (nativeManagement) query.set('native', '1');
     return query;
   };
   const handleTabChange = (tab: GatewayTab) => {
-    setActiveTab(tab);
     setSearchParams(tabQuery(tab));
   };
   const handleOpenControlUi = useCallback(async () => {
@@ -102,7 +111,7 @@ export function Component() {
     }
   }, []);
 
-  if (!personalView && statusLoading && !useGatewayStore.getState().status) {
+  if (needsLegacyAvailability && statusLoading && !useGatewayStore.getState().status) {
     return (
       <div style={{
         display: 'flex',
@@ -117,12 +126,13 @@ export function Component() {
     );
   }
 
+  // Devices grows with its disclosures. The Shell scrolls its route outlet.
+  const devicesInFlow = admin && activeTab === 'devices';
   return (
     <div style={{
       display: 'flex',
       flexDirection: 'column',
-      height: '100%',
-      overflow: 'hidden',
+      ...(devicesInFlow ? { flexShrink: 0 } : { height: '100%', overflow: 'hidden' }),
     }}>
       {/* Header */}
       <div style={{
@@ -187,32 +197,34 @@ export function Component() {
             );
           })}
         </div>
-
-        <Button
-          type="button"
-          size={isMobile ? 'icon' : 'sm'}
-          onClick={() => void handleOpenControlUi()}
-          disabled={openingControlUi}
-          aria-busy={openingControlUi}
-          aria-label="Abrir Control UI"
-          title="Abrir la Control UI de OpenClaw con tu identidad personal"
-        >
-          <ExternalLink size={14} />{!isMobile && 'Abrir Control UI'}
-        </Button>
       </div>
 
       {/* Config-health banner — solo aparece si hay orphans en openclaw.json */}
-      {!personalView && <ConfigHealthBanner />}
+      {admin && needsLegacyAvailability && <ConfigHealthBanner />}
 
       {/* Tab content */}
-      <div style={{ flex: 1, overflow: 'hidden' }}>
-        {activeTab === 'overview' && <OverviewTab />}
-        {activeTab === 'channels' && <ChannelsTab />}
-        {activeTab === 'models' && <ModelsTab />}
-        {activeTab === 'sessions' && (nativeManagement ? <NativeGatewayManagement key="sessions" surface="sessions" /> : <SessionsTab />)}
-        {activeTab === 'cron' && (nativeManagement ? <NativeGatewayManagement key="automations" surface="automations" /> : <CronTab />)}
-        {activeTab === 'devices' && <DevicesTab />}
-        {!nativeManagement && activeTab === 'heartbeat' && <HeartbeatTab />}
+      <div style={devicesInFlow ? undefined : { flex: 1, overflow: 'hidden' }}>
+        {admin && activeTab === 'overview' &&
+          <OverviewTab openingControlUi={openingControlUi} onOpenControlUi={() => void handleOpenControlUi()} />}
+        {admin && activeTab === 'channels' && <ChannelsTab />}
+        {admin && activeTab === 'models' && <ModelsTab />}
+        {selectedAutomation === null && <section className="space-y-3 p-6">
+          <p role="status">El enlace no identifica un trabajo y una ejecución válidos.</p>
+          <button type="button" className="text-primary underline" onClick={() => handleTabChange('cron')}>Ver Automatizaciones</button>
+        </section>}
+        {!admin && nativeTab === 'cron' && hostOwner && selectedAutomation !== null &&
+          <PersonalAutomationsTab key={hostOwner} selection={selectedAutomation} />}
+        {admin && showAutomation && selectedAutomation !== null && <div hidden={nativeTab !== 'cron'} className="h-full">
+          <NativeGatewayManagement key={JSON.stringify(['cron', selectedAutomation?.jobId, selectedAutomation?.runId])}
+            surface="automations" selectedAutomation={selectedAutomation} visible={nativeTab === 'cron'}
+            onGatewayNavigate={navigateFromManagement} />
+        </div>}
+        {nativeTab === 'sessions' && !(selectedKey && selectedId) && hostOwner &&
+          <SessionsTab key={hostOwner} identity={hostOwner} />}
+        {selectedKey && selectedId && hostOwner && (preview ? <NativeSessionPreview sessionKey={selectedKey} sessionId={selectedId} />
+          : <NativeSessionDetails key={JSON.stringify([hostOwner, selectedKey, selectedId, selectedRunJob, selectedRunId])}
+            sessionKey={selectedKey} sessionId={selectedId} identity={hostOwner} jobId={selectedRunJob} runId={selectedRunId} />)}
+        {devicesInFlow && <DevicesTab />}
       </div>
     </div>
   );

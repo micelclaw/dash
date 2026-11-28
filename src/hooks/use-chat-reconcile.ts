@@ -22,33 +22,76 @@
 
 import { useEffect, useRef } from 'react';
 import { useWebSocketStore } from '@/stores/websocket.store';
+import { useAuthStore } from '@/stores/auth.store';
 import { useWebSocket } from './use-websocket';
 import { useChatStore } from '@/stores/chat.store';
+import { hasPresentedChatHistory, notifySharedChatHistory } from '@/modules/chat/openclaw/chat-history-registry';
 
-function reconcile(): void {
+function reconcile(reason: 'connection' | 'visible', openingChat = false): void {
   const cs = useChatStore.getState();
   void cs.loadConversations();
-  const convId = cs.activeConversationId;
-  if (convId) void cs.loadMessages(convId);
+  const conversationId = cs.activeConversationId;
+  if (!conversationId || openingChat) return;
+  const { user, sessionGeneration } = useAuthStore.getState();
+  const route = { principal: `${user?.id ?? ''}:${sessionGeneration}`, conversationId };
+  if (hasPresentedChatHistory(route)) {
+    // The native history owner already refreshes on a new connection and
+    // enriches the authorized window with the Core ledger.
+    if (reason === 'visible') notifySharedChatHistory(route, 'committed');
+    return;
+  }
+  void cs.loadMessages(conversationId, { reconcile: 'background' });
 }
 
-export function useChatReconcile(): void {
+export function useChatReconcile(chatRoute = false): void {
   const status = useWebSocketStore((s) => s.status);
   const prevStatus = useRef(status);
+  const connectedBefore = useRef(false);
+  const conversationId = useChatStore((s) => s.activeConversationId);
+  const statusSubmissionId = useChatStore((s) => s.streamingMessage?.statusSubmissionId);
+  const generation = useAuthStore((s) => s.sessionGeneration);
+
+  // The terminal frame and the history notification use different delivery
+  // paths. If neither reaches this tab, check the durable receipt twice at
+  // most. History can finish only this exact command, never replay it.
+  useEffect(() => {
+    if (!conversationId || !statusSubmissionId) return;
+    const controller = new AbortController();
+    let reading = false;
+    const read = async () => {
+      const chat = useChatStore.getState();
+      if (reading || useAuthStore.getState().sessionGeneration !== generation
+        || chat.activeConversationId !== conversationId
+        || chat.streamingMessage?.statusSubmissionId !== statusSubmissionId) return;
+      reading = true;
+      try { await chat.loadMessages(conversationId, { reconcile: 'background', signal: controller.signal }); }
+      finally { reading = false; }
+    };
+    const soft = window.setTimeout(() => { void read(); }, 12_000);
+    const hard = window.setTimeout(() => { void read(); }, 36_000);
+    return () => {
+      window.clearTimeout(soft);
+      window.clearTimeout(hard);
+      controller.abort();
+    };
+  }, [conversationId, generation, statusSubmissionId]);
 
   // (a) Reconexión del WS: transición no-connected → connected.
   useEffect(() => {
     const prev = prevStatus.current;
     prevStatus.current = status;
     if (status === 'connected' && prev !== 'connected') {
-      reconcile();
+      // On a direct Chat entry the conversation summary and native history
+      // are still loading. Their owner reads the ledger after authorization.
+      reconcile('connection', chatRoute && !connectedBefore.current);
+      connectedBefore.current = true;
     }
-  }, [status]);
+  }, [chatRoute, status]);
 
   // (b) Pestaña vuelve a ser visible.
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') reconcile();
+      if (document.visibilityState === 'visible') reconcile('visible');
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
@@ -76,7 +119,7 @@ export function useChatReconcile(): void {
       void cs.loadConversations(); // refresca el sidebar (último mensaje / orden)
       // El hilo solo se recarga si es el que el usuario mira; los demás se
       // reconcilian al abrirlos (loadMessages en cambio de activeConversationId).
-      if (convId === cs.activeConversationId) void cs.loadMessages(convId);
+      if (convId === cs.activeConversationId) void cs.loadMessages(convId, { reconcile: 'background' });
     }, 150);
   }, [syncedEvent]);
   useEffect(() => () => { if (pokeTimer.current) clearTimeout(pokeTimer.current); }, []);

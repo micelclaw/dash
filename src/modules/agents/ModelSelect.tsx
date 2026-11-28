@@ -13,10 +13,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Cpu, Loader2, Search } from 'lucide-react';
 import { api } from '@/services/api';
+import { useAuthStore } from '@/stores/auth.store';
 import { getProviderIcon } from '@/config/provider-icons';
 import { PROVIDER_COLORS, PROVIDER_LABELS } from '@/modules/gateway/tabs/models/constants';
 
 interface ModelOption { id: string; provider: string; name: string }
+interface ModelCatalog { saved_model: string; models: ModelOption[] }
 
 /**
  * Selector de modelo de la tarjeta del agente (extraído del inline de
@@ -24,7 +26,8 @@ interface ModelOption { id: string; provider: string; name: string }
  * Gateway → Models) + nombre legible grande, con el path completo en el
  * tooltip. Ordenado por proveedor (agrupación visual sin cabeceras).
  */
-export function ModelSelect({ value, saving, onSelect }: {
+export function ModelSelect({ agentId, value, saving, onSelect }: {
+  agentId: string;
   /** Modelo actual del agente (fully-qualified, `provider/modelId`). */
   value: string;
   /** Mutación en vuelo (POST set-model) → spinner en el trigger. */
@@ -32,29 +35,31 @@ export function ModelSelect({ value, saving, onSelect }: {
   onSelect: (modelId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const authIdentity = useAuthStore(state => `${state.user?.id ?? ''}:${state.sessionGeneration}`);
+  const scope = JSON.stringify([authIdentity, agentId, value]);
+  const [result, setResult] = useState<{ scope: string; catalog: ModelCatalog | null }>();
   const [filter, setFilter] = useState('');
   const ref = useRef<HTMLDivElement>(null);
 
-  // Fetch lazy al abrir — conservamos los objetos {id, provider, name}
-  // completos (antes se descartaban provider/name y no había forma de pintar
-  // el icono sin otra llamada).
   useEffect(() => {
-    if (!open || models.length > 0) return;
-    setLoading(true);
-    setLoadError(null);
-    api.get<{ data: ModelOption[] }>('/managed-agents/models')
-      .then(res => setModels(
-        [...res.data].sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name)),
-      ))
-      .catch((error) => {
-        setModels([]);
-        setLoadError(error instanceof Error ? error.message : 'No se pudo cargar el catálogo real');
+    const controller = new AbortController();
+    api.get<{ data: ModelCatalog }>('/managed-agents/models', { agent_id: agentId }, { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        const models = [...data.models].sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name));
+        setResult({ scope, catalog: { ...data, models } });
       })
-      .finally(() => setLoading(false));
-  }, [open, models.length]);
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ scope, catalog: null });
+      });
+    return () => controller.abort();
+  }, [agentId, open, scope]);
+
+  const currentResult = result?.scope === scope ? result : undefined;
+  const catalog = currentResult?.catalog;
+  const models = catalog?.models ?? [];
+  const saved = catalog?.saved_model ?? value;
+  const savedUnavailable = catalog && saved && !models.some(model => model.id === saved);
 
   // Cierre por click-fuera y Escape.
   useEffect(() => {
@@ -82,18 +87,21 @@ export function ModelSelect({ value, saving, onSelect }: {
   // Trigger con el MISMO lenguaje visual que las opciones y que el badge de
   // la tarjeta del tree (fuera la píldora ámbar): icono del proveedor en
   // cuadro tintado + nombre + label del proveedor.
-  const valueSlash = value.indexOf('/');
-  const valueProvider = valueSlash > 0 ? value.slice(0, valueSlash) : '';
-  const valueRest = valueSlash > 0 ? value.slice(valueSlash + 1) : value;
+  const valueSlash = saved.indexOf('/');
+  const valueProvider = valueSlash > 0 ? saved.slice(0, valueSlash) : '';
+  const valueRest = valueSlash > 0 ? saved.slice(valueSlash + 1) : saved;
   const ValueIcon = valueProvider ? getProviderIcon(valueProvider) : null;
   const valueColor = PROVIDER_COLORS[valueProvider?.toLowerCase()] ?? 'var(--text-dim)';
 
   return (
     <div ref={ref} style={{ position: 'relative', marginTop: 6 }}>
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginBottom: 4 }}>Modelo predeterminado</div>
       <button
-        onClick={() => { setFilter(''); setOpen(!open); }}
+        onClick={() => { setFilter(''); if (!open) setResult(undefined); setOpen(!open); }}
         disabled={saving}
-        title={value}
+        title={saved}
+        aria-label="Modelo predeterminado del agente"
+        aria-expanded={open}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -129,7 +137,7 @@ export function ModelSelect({ value, saving, onSelect }: {
             fontFamily: 'var(--font-mono)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}>
-            {valueRest}
+            {valueRest || 'Heredado'}
           </span>
           <span style={{ fontSize: '0.6875rem', color: 'var(--text-dim)', textTransform: 'capitalize' }}>
             {PROVIDER_LABELS[valueProvider] ?? valueProvider}
@@ -137,6 +145,14 @@ export function ModelSelect({ value, saving, onSelect }: {
         </span>
         <ChevronDown size={14} style={{ color: 'var(--text-dim)', flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
       </button>
+      {savedUnavailable && (
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 4 }}>
+          Guardado · fuera de las opciones actuales
+        </div>
+      )}
+      <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', margin: '4px 0 0' }}>
+        Chat puede usar otro modelo, cuenta o motor para una conversación concreta.
+      </p>
       {open && (
         <div style={{
           position: 'absolute',
@@ -174,26 +190,26 @@ export function ModelSelect({ value, saving, onSelect }: {
             />
           </div>
           <div style={{ overflowY: 'auto', flex: 1 }}>
-            {loading ? (
+            {!currentResult ? (
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--text-dim)' }}>
                 Cargando modelos...
               </div>
-            ) : loadError ? (
+            ) : !catalog ? (
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--error)' }}>
-                {loadError}. No se muestran modelos inventados.
+                No se pudo comprobar qué modelos están disponibles para este agente.
               </div>
             ) : shown.length === 0 ? (
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                Sin coincidencias
+                {models.length ? 'Sin coincidencias' : 'No hay modelos seleccionables para este agente'}
               </div>
             ) : shown.map(m => {
               const Icon = getProviderIcon(m.provider);
               const color = PROVIDER_COLORS[m.provider?.toLowerCase()] ?? 'var(--text-dim)';
-              const current = m.id === value;
+              const current = m.id === saved;
               return (
                 <button
                   key={m.id}
-                  onClick={() => { onSelect(m.id); setOpen(false); }}
+                  onClick={() => { if (!current) onSelect(m.id); setOpen(false); }}
                   title={m.id}
                   style={{
                     display: 'flex',

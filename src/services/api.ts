@@ -222,6 +222,7 @@ class ApiClient {
   async getBlob(
     path: string,
     params?: Record<string, string | number | boolean | undefined>,
+    options?: { signal?: AbortSignal; maxBytes?: number },
   ): Promise<{ blob: Blob; filename: string | null; mime: string }> {
     let url = `${BASE_URL}${API_PREFIX}${path}`;
     if (params) {
@@ -235,14 +236,41 @@ class ApiClient {
     const headers: Record<string, string> = {};
     const token = this.getToken();
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), cache: 'no-store' });
+    const res = await fetch(url, { headers, signal: options?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS), cache: 'no-store' });
     if (!res.ok) {
       throw new ApiError('HTTP_ERROR', `Error del servidor (${res.status})`, undefined, res.status);
     }
-    const blob = await res.blob();
+    const blob = options?.maxBytes === undefined ? await res.blob() : await this.readBoundedBlob(res, options.maxBytes);
     const cd = res.headers.get('content-disposition') ?? '';
     const match = /filename="?([^"]+)"?/i.exec(cd);
     return { blob, filename: match?.[1] ?? null, mime: res.headers.get('content-type') ?? blob.type ?? 'application/octet-stream' };
+  }
+
+  private async readBoundedBlob(response: Response, maxBytes: number): Promise<Blob> {
+    const tooLarge = () => new ApiError('BINARY_TOO_LARGE', 'El archivo supera el límite de reproducción.');
+    if (Number(response.headers.get('Content-Length')) > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    if (!response.body) return new Blob();
+    const reader = response.body.getReader();
+    const chunks: BlobPart[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        size += chunk.value.byteLength;
+        if (size > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw tooLarge();
+        }
+        chunks.push(new Uint8Array(chunk.value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return new Blob(chunks, { type: response.headers.get('Content-Type') ?? '' });
   }
 
   /**
@@ -331,7 +359,9 @@ class ApiClient {
     const profileId = useProfileStore.getState().activeProfileId;
     if (profileId) headers['X-Claw-Profile-Id'] = profileId;
     // No Content-Type — browser sets multipart boundary
-    const res = await fetch(url, { method, headers, body: formData, signal: AbortSignal.timeout(opts?.timeout ?? REQUEST_TIMEOUT_MS) });
+    const timeout = AbortSignal.timeout(opts?.timeout ?? REQUEST_TIMEOUT_MS);
+    const signal = opts?.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+    const res = await fetch(url, { method, headers, body: formData, signal });
     if (!res.ok) {
       const text = await res.text();
       throw new ApiError('UPLOAD_FAILED', text, undefined, res.status);

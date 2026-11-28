@@ -16,7 +16,8 @@ import { useOriginRefresh } from '@/hooks/use-origin-refresh';
 import { NoteAttachments } from './NoteAttachments';
 import { NoteNativeView } from './NoteNativeView';
 import { NoteNativeExport } from './NoteNativeExport';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { publishNoteChatContext } from '@/modules/chat/openclaw/use-chat-work-context';
 import { useNavigate } from 'react-router';
 import { useEditor, EditorContent, type Editor as TiptapEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -142,6 +143,11 @@ export function NoteEditor({ noteId, onBack, onSaved }: NoteEditorProps) {
   const navigate = useNavigate();
   const welcomeOwner=useAuthStore(s=>s.user?.role==='owner');
   const [note, setNote] = useState<Note | null>(null);
+  const visibleNoteTitle = note?.id === noteId ? note.title : undefined;
+  useLayoutEffect(() => {
+    if (visibleNoteTitle === undefined) return;
+    return publishNoteChatContext({ id: noteId, title: visibleNoteTitle });
+  }, [noteId, visibleNoteTitle]);
   const [attachmentState, setAttachmentState] = useState<{ noteId: string; items: NoteAttachment[] }>({ noteId, items: [] });
   const receiveAttachments = useCallback((items: NoteAttachment[]) => setAttachmentState({ noteId, items }), [noteId]);
   const nativeView = note?.content_format === 'html' && (['onenote-notes','notion-notes'].includes(note.sync?.provider || '') ||

@@ -116,8 +116,9 @@ export interface PendingApproval {
  * justo entonces (o recargaste), no había NINGUNA forma de verla y caducaba en
  * silencio con el agente esperando para siempre (conv 43eb4f75).
  */
-export async function listPendingApprovals(): Promise<PendingApproval[]> {
-  const res = await api.get<{ data: PendingApproval[] }>('/approvals', { status: 'pending' });
+export async function listPendingApprovals(conversationId?: string, signal?: AbortSignal): Promise<PendingApproval[]> {
+  const res = await api.get<{ data: PendingApproval[] }>('/approvals',
+    { status: 'pending', conversation_id: conversationId }, { signal });
   return res.data ?? [];
 }
 

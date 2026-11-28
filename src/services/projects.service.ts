@@ -1,4 +1,5 @@
 import { api } from './api';
+import type { Card } from '@/modules/projects/types';
 
 export interface DetachedTaskBoard {
   board_id: string;
@@ -10,4 +11,11 @@ export interface DetachedTaskBoard {
 export async function detachTaskBoard(boardId: string): Promise<DetachedTaskBoard> {
   const res = await api.post<{ data: DetachedTaskBoard }>(`/projects/boards/${boardId}/detach-sync`);
   return res.data;
+}
+
+export async function loadProjectCard(boardId: string, cardId: string, signal?: AbortSignal): Promise<Card> {
+  const { data } = await api.get<{ data: Card }>(
+    `/projects/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}`, undefined, { signal },
+  );
+  return data;
 }

@@ -1,0 +1,410 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · link-reader-panel.tsx, link-reader-panel-owner.ts and link-reader-target.ts.
+ */
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Copy, Globe, Link, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { toast } from 'sonner';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ApiError, api } from '@/services/api';
+import type { ChatSendScope } from './chat-send-contract';
+import { PanelTabStrip } from './panel-tab-strip';
+import { ChatLinkReaderContent, type ReaderDocument, type ReaderSection } from './chat-link-reader-content';
+import './chat-link-reader.css';
+
+type Reader = { label: string; hosts: string[]; path_pattern: string };
+type Result = { url: string; policy: string; document?: ReaderDocument; pending?: ReaderSection[]; error?: string };
+type LinkIntent = { url: string; sequence: number };
+type ReaderTab = { id: number; label: string; policy?: string; location?: string };
+const tabLimit = 10;
+const historyLimit = 50;
+
+export async function readSessionLinkReaders(scope: Pick<ChatSendScope, 'conversationId' | 'sessionId'>, signal: AbortSignal) {
+  const { data } = await api.get<{ data: { session_id: string; readers: Reader[] } }>(
+    `/conversations/threads/${encodeURIComponent(scope.conversationId)}/link-readers`, {}, { signal });
+  signal.throwIfAborted();
+  if (data.session_id !== scope.sessionId || !Array.isArray(data.readers) || !data.readers.every(reader =>
+    typeof reader?.label === 'string' && Array.isArray(reader.hosts) && reader.hosts.every(host => typeof host === 'string') &&
+    typeof reader.path_pattern === 'string' && reader.path_pattern.startsWith('^') && reader.path_pattern.endsWith('$'))) {
+    throw new Error('El catálogo de lectores no coincide.');
+  }
+  return data.readers;
+}
+
+export function resolveReaderTarget(value: string, readers: readonly Reader[]) {
+  if (value.length > 8192 || Array.from(value).some(char => char <= ' ' || char === '\u007f' || char === '\\')) return;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return;
+    const reader = readers.find(item => {
+      if (!item.hosts.includes(url.hostname)) return false;
+      try { return new RegExp(item.path_pattern, 'u').test(url.pathname); } catch { return false; }
+    });
+    if (!reader) return;
+    const href = url.href;
+    let anchor: string | undefined;
+    try { anchor = decodeURIComponent(url.hash.slice(1)) || undefined; } catch { /* an invalid fragment never identifies a comment */ }
+    url.hash = '';
+    return { url: url.href, href, anchor, label: reader.label };
+  } catch { return undefined; }
+}
+
+export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost, onClose, onDismiss }: {
+  scope: ChatSendScope; presented: boolean; accessEpoch: string; intent?: LinkIntent; tabHost?: HTMLElement | null;
+  onClose: () => Promise<boolean>; onDismiss: () => void;
+}) {
+  const { conversationId, sessionId } = scope;
+  const id = useId();
+  const [revision, setRevision] = useState(0);
+  const key = `${accessEpoch}:${revision}`;
+  const [catalog, setCatalog] = useState<{ key: string; readers: Reader[]; failed: boolean }>();
+  const current = presented && catalog?.key === key ? catalog : undefined;
+  const [tabs, setTabs] = useState<ReaderTab[]>([{ id: 0, label: 'Nuevo enlace' }]);
+  const [activeId, setActiveId] = useState(0);
+  const nextId = useRef(0);
+  const [focusAddress, setFocusAddress] = useState<number | null>(null);
+  const consumed = useRef<number | undefined>(undefined);
+  const [queued, setQueued] = useState<{ sequence: number; target?: { tabId: number; intent: LinkIntent } }>();
+  const [limitReached, setLimitReached] = useState(false);
+  const intentUrl = intent?.url;
+  const intentSequence = intent?.sequence;
+  const resolvingLink = intentSequence !== undefined && queued?.sequence !== intentSequence;
+
+  useEffect(() => {
+    if (!current || !intentUrl || intentSequence === undefined || consumed.current === intentSequence) return;
+    const frame = requestAnimationFrame(() => {
+      consumed.current = intentSequence;
+      const target = resolveReaderTarget(intentUrl, current.readers);
+      if (!target) {
+        setQueued({ sequence: intentSequence });
+        return;
+      }
+      const existing = tabs.find(tab => tab.location === target.url) ?? tabs.find(tab => tab.id === activeId && !tab.location);
+      if (!existing && tabs.length >= tabLimit) {
+        setLimitReached(true);
+        setQueued({ sequence: intentSequence });
+        return;
+      }
+      const tabId = existing?.id ?? ++nextId.current;
+      if (!existing) setTabs(previous => [...previous, { id: tabId, label: 'Nuevo enlace' }]);
+      setActiveId(tabId);
+      setLimitReached(false);
+      setQueued({ sequence: intentSequence, target: { tabId, intent: { url: target.href, sequence: intentSequence } } });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeId, current, intentSequence, intentUrl, tabs]);
+
+  useEffect(() => {
+    if (!presented) return;
+    const request = new AbortController();
+    void Promise.resolve().then(() => {
+      request.signal.throwIfAborted();
+      return readSessionLinkReaders({ conversationId, sessionId }, request.signal);
+    }).then(readers => {
+      if (!request.signal.aborted) setCatalog({ key, readers, failed: false });
+    }).catch(() => {
+      if (!request.signal.aborted) setCatalog({ key, readers: [], failed: true });
+    });
+    return () => request.abort();
+  }, [conversationId, key, presented, sessionId]);
+
+  const addTab = () => {
+    if (tabs.length >= tabLimit) return;
+    const id = ++nextId.current;
+    setFocusAddress(id);
+    setTabs([...tabs, { id, label: 'Nuevo enlace' }]);
+    setActiveId(id);
+  };
+  const closeTab = (id: number) => {
+    if (tabs.length === 1) return onClose();
+    const index = tabs.findIndex(tab => tab.id === id);
+    if (index < 0) return false;
+    const remaining = tabs.filter(tab => tab.id !== id);
+    setTabs(remaining);
+    setLimitReached(false);
+    if (activeId === id) setActiveId(remaining[Math.min(index, remaining.length - 1)]!.id);
+    return true;
+  };
+
+  const documentTabs = <PanelTabStrip label="Enlaces abiertos" activeId={String(activeId)}
+        tabs={tabs.map(tab => {
+          const label = tab.policy === key && current?.readers.length ? tab.label : 'Nuevo enlace';
+          return { id: String(tab.id), domId: `${id}-tab-${tab.id}`, contentId: `${id}-page-${tab.id}`,
+            label, closeLabel: `Cerrar ${label}`, icon: <Link size={14} aria-hidden="true" /> };
+        })}
+        onSelect={value => setActiveId(Number(value))} onClose={value => closeTab(Number(value))}
+        onNew={addTab} newLabel="Nuevo enlace" newDisabled={!current?.readers.length || tabs.length >= tabLimit} />;
+  return <section className="chat-link-reader link-reader-panel" aria-label="Lector de enlaces" onKeyDown={event => {
+    if (!presented || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onDismiss();
+  }}>
+    {presented && (tabHost ? createPortal(documentTabs, tabHost) : <header className="lr-tab-header">{documentTabs}</header>)}
+    {presented && !current && <p className="lr-status" role="status">Consultando lectores…</p>}
+    {current?.failed && <div className="lr-status" role="alert">No se pudo comprobar qué lectores están disponibles. <button type="button"
+      className="btn" onClick={() => setRevision(value => value + 1)}>Volver a intentar</button></div>}
+    {current && !current.failed && current.readers.length === 0 && <p className="lr-status">Esta sesión no anuncia lectores de enlaces.</p>}
+    {limitReached && <p className="lr-status" role="alert">Cierra una pestaña del lector para abrir otro enlace.</p>}
+    {tabs.map(tab => {
+      const active = tab.id === activeId;
+      const show = active && !resolvingLink && Boolean(current?.readers.length);
+      return <div key={tab.id} className="lr-panels" id={`${id}-page-${tab.id}`} role="tabpanel"
+        aria-labelledby={`${id}-tab-${tab.id}`} hidden={!show} inert={!show}>
+        <ReaderPage scope={scope} readers={show ? current?.readers : undefined} policy={key}
+          intent={queued?.target?.tabId === tab.id ? queued.target.intent : undefined}
+          focusAddress={focusAddress === tab.id}
+          onAddressFocus={() => setFocusAddress(null)}
+          onLabel={label => setTabs(previous => previous.map(item => item.id === tab.id ? { ...item, label, policy: key } : item))}
+          onLocation={location => setTabs(previous => previous.map(item => item.id === tab.id ? { ...item, location } : item))}
+          onNew={addTab} newDisabled={tabs.length >= tabLimit} />
+      </div>;
+    })}
+  </section>;
+}
+
+const protectedResponse = (error: unknown) => error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status ?? 0);
+
+// e31bbf0 · createReaderReadyView; only retain deferred data of the same source revision.
+function retainDeferredDocument(next: ReaderDocument, previous?: ReaderDocument): ReaderDocument {
+  if (!previous || !next.revision || next.revision !== previous.revision || next.url !== previous.url) return next;
+  const pending = next.deferredSections;
+  return {
+    ...next,
+    ...(pending?.includes('checks') && !next.checks && { checks: previous.checks }),
+    ...(pending?.includes('files') && !next.files && {
+      files: previous.files, filesTotal: previous.filesTotal, filesTruncated: previous.filesTruncated,
+    }),
+    ...(pending?.includes('discussion') && !next.comments && {
+      comments: previous.comments, commentsTotal: previous.commentsTotal, commentsTruncated: previous.commentsTruncated,
+    }),
+  };
+}
+
+function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFocus, onLabel, onLocation, onNew, newDisabled }: {
+  scope: ChatSendScope; readers?: readonly Reader[]; policy: string; focusAddress: boolean; onAddressFocus: () => void;
+  onLabel: (label: string) => void; onLocation: (url: string) => void; onNew: () => void; newDisabled: boolean; intent?: LinkIntent;
+}) {
+  const { conversationId, sessionId } = scope;
+  const base = `/conversations/threads/${encodeURIComponent(conversationId)}/link-readers/read`;
+  const [navigation, setNavigation] = useState<{ history: string[]; index: number }>({ history: [], index: -1 });
+  const url = navigation.history[navigation.index];
+  const target = url && readers ? resolveReaderTarget(url, readers) : undefined;
+  const [entry, setEntry] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  const [reload, setReload] = useState<{ id: number; url?: string }>({ id: 0 });
+  const [result, setResult] = useState<Result>();
+  const [loading, setLoading] = useState<{ policy: string; url: string }>();
+  const [sectionPending, setSectionPending] = useState<ReaderSection>();
+  const [sectionErrors, setSectionErrors] = useState<Partial<Record<ReaderSection, string>>>({});
+  const reading = useRef<AbortController | undefined>(undefined);
+  const sectionRequest = useRef<AbortController | undefined>(undefined);
+  const refreshed = useRef(0);
+  const address = useRef<HTMLInputElement>(null);
+  const labelOwner = useRef(onLabel);
+  const current = target && result?.url === target.url && result.policy === policy ? result : undefined;
+  const document = current?.document;
+  const fetching = Boolean(target && (loading?.policy === policy && loading.url === target.url || !current));
+  const targetUrl = target?.url;
+
+  useEffect(() => { labelOwner.current = onLabel; }, [onLabel]);
+  useEffect(() => {
+    if (!readers || !focusAddress) return;
+    address.current?.focus({ preventScroll: true });
+    onAddressFocus();
+  }, [focusAddress, onAddressFocus, readers]);
+
+  useEffect(() => {
+    if (!targetUrl) return;
+    const request = new AbortController();
+    reading.current = request;
+    const start = async () => {
+      request.signal.throwIfAborted();
+      setLoading({ policy, url: targetUrl });
+      setSectionPending(undefined);
+      setSectionErrors({});
+      const refresh = reload.url === targetUrl && reload.id > refreshed.current;
+      if (refresh) refreshed.current = reload.id;
+      const { data } = await api.post<{ data: { session_id: string; document: ReaderDocument } }>(base,
+        { session_id: sessionId, url: targetUrl, refresh }, { signal: request.signal });
+      request.signal.throwIfAborted();
+      if (data.session_id !== sessionId || data.document?.url !== targetUrl) throw new Error('El lector respondió para otro enlace.');
+      setResult(previous => ({
+        policy, url: targetUrl, pending: data.document.deferredSections,
+        document: retainDeferredDocument(data.document, previous?.policy === policy ? previous.document : undefined),
+      }));
+      labelOwner.current(data.document.title || new URL(targetUrl).hostname);
+    };
+    void Promise.resolve().then(start).catch(error => {
+      if (request.signal.aborted) return;
+      const revoked = protectedResponse(error);
+      if (revoked) labelOwner.current('Nuevo enlace');
+      setResult(previous => ({
+        policy, url: targetUrl,
+        document: !revoked && previous?.url === targetUrl && previous.policy === policy ? previous.document : undefined,
+        error: revoked ? 'El lector ya no está autorizado para esta sesión.' : 'No se pudo leer el enlace.',
+      }));
+    }).finally(() => {
+      if (reading.current === request) reading.current = undefined;
+      if (!request.signal.aborted) setLoading(undefined);
+    });
+    return () => { request.abort(); sectionRequest.current?.abort(); sectionRequest.current = undefined; };
+  }, [base, policy, reload, sessionId, targetUrl]);
+
+  const refresh = () => {
+    if (!target || fetching) return;
+    setReload(previous => ({ id: previous.id + 1, url: target.url }));
+  };
+  const visit = (value: string) => {
+    const draft = value.trim();
+    const address = /^[a-z][a-z0-9+.-]*:/iu.test(draft) ? draft : `https://${draft}`;
+    const next = readers && resolveReaderTarget(address, readers);
+    setInvalid(!next);
+    if (!next) return false;
+    setEntry(next.href);
+    if (next.href === url) return true;
+    const history = [...navigation.history.slice(0, navigation.index + 1), next.href].slice(-historyLimit);
+    setNavigation({ history, index: history.length - 1 });
+    if (next.url !== targetUrl) {
+      setReload(previous => ({ id: previous.id + 1 }));
+      onLocation(next.url);
+      onLabel(new URL(next.url).hostname);
+    }
+    return true;
+  };
+  const applied = useRef<number | undefined>(undefined);
+  const acceptLink = useEffectEvent((url: string) => visit(url));
+  useEffect(() => {
+    if (!readers || !intent || applied.current === intent.sequence) return;
+    const frame = requestAnimationFrame(() => {
+      applied.current = intent.sequence;
+      acceptLink(intent.url);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [intent, readers]);
+  const move = (delta: number) => {
+    const index = navigation.index + delta;
+    const destination = navigation.history[index];
+    if (!destination) return;
+    setInvalid(false);
+    setEntry(destination);
+    setNavigation({ ...navigation, index });
+    const next = readers && resolveReaderTarget(destination, readers);
+    if (next?.url !== targetUrl) {
+      setReload(previous => ({ id: previous.id + 1 }));
+      if (next) {
+        onLocation(next.url);
+        onLabel(new URL(next.url).hostname);
+      }
+    }
+  };
+  const loadSection = async (section: ReaderSection) => {
+    if (!document || !target || !current?.pending?.includes(section) || reading.current || sectionRequest.current) return;
+    const request = new AbortController();
+    sectionRequest.current = request;
+    setSectionPending(section);
+    setSectionErrors(previous => ({ ...previous, [section]: undefined }));
+    try {
+      const { data } = await api.post<{ data: { session_id: string; document: ReaderDocument } }>(base,
+        { session_id: sessionId, url: target.url, section }, { signal: request.signal });
+      request.signal.throwIfAborted();
+      const next = data.document;
+      if (data.session_id !== sessionId || next?.url !== target.url) throw new Error();
+      if (!document.revision || next.revision !== document.revision) {
+        setSectionErrors(previous => ({ ...previous, [section]: 'El documento cambió. Actualiza el resumen antes de volver a consultar.' }));
+        return;
+      }
+      const patch = section === 'checks' ? next.checks && { checks: next.checks }
+        : section === 'files' ? next.files && { files: next.files, filesTotal: next.filesTotal, filesTruncated: next.filesTruncated }
+          : next.comments && { comments: next.comments, commentsTotal: next.commentsTotal, commentsTruncated: next.commentsTruncated };
+      const incomplete = section === 'checks' ? next.checks?.truncated && !next.checks.items.length && Boolean(document.checks)
+        : section === 'files' ? next.filesTruncated && !next.files?.length && Boolean(document.files?.length)
+          : next.commentsTruncated && !next.comments?.length && Boolean(document.comments?.length);
+      if (!patch || incomplete) throw new Error();
+      setResult(previous => previous?.document === document
+        ? { ...previous, pending: previous.pending?.filter(value => value !== section), document: { ...document, ...patch } }
+        : previous);
+    } catch (error) {
+      if (!request.signal.aborted) {
+        if (protectedResponse(error)) {
+          labelOwner.current('Nuevo enlace');
+          setResult({ policy, url: target.url, error: 'El lector ya no está autorizado para esta sesión.' });
+        }
+        else setSectionErrors(previous => ({ ...previous, [section]: 'No se pudo cargar esta sección.' }));
+      }
+    } finally {
+      if (sectionRequest.current === request) sectionRequest.current = undefined;
+      if (!request.signal.aborted) setSectionPending(undefined);
+    }
+  };
+  const autoSection = useEffectEvent((section: ReaderSection) => { void loadSection(section); });
+  const deferred = current?.pending;
+  const nextSection = (['checks', 'discussion', ...(document?.files ? ['files'] as const : [])] as const)
+    .find(section => deferred?.includes(section) && !sectionErrors[section]);
+  useEffect(() => {
+    if (!nextSection || fetching || sectionPending) return;
+    const frame = requestAnimationFrame(() => autoSection(nextSection));
+    return () => cancelAnimationFrame(frame);
+  }, [fetching, nextSection, sectionPending]);
+
+  if (!readers) return null;
+  const edited = entry.trim() !== url;
+  const input = <input ref={address} className="lr-url" aria-label="Enlace HTTPS" type="text" inputMode="url" value={entry}
+    autoCapitalize="off" autoComplete="off" spellCheck={false} aria-invalid={invalid || undefined}
+    placeholder="Pega un enlace" maxLength={8192} onChange={event => { setEntry(event.currentTarget.value); setInvalid(false); }}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setEntry(url ?? '');
+      setInvalid(false);
+    }} required />;
+  if (!url) return <div className="lr-initial">
+    <Link size={24} aria-hidden="true" />
+    <h2>Lector de enlaces</h2>
+    <p>Abre un enlace HTTPS de {readers.map(reader => reader.label).join(', ')}.</p>
+    <form className="lr-initial-form" onSubmit={event => { event.preventDefault(); visit(entry); }}>
+      {input}<button type="submit" className="btn">Abrir enlace</button>
+    </form>
+    {invalid && <p role="alert">Este enlace no pertenece a un lector disponible.</p>}
+  </div>;
+
+  return <>
+    <form className="lr-toolbar" onSubmit={event => { event.preventDefault(); visit(entry); }}>
+      <span className="lr-history">
+        <button type="button" className="btn btn--ghost btn--icon" aria-label="Atrás en el lector" title="Atrás"
+          disabled={navigation.index <= 0} onClick={() => move(-1)}><ChevronLeft size={16} /></button>
+        <button type="button" className="btn btn--ghost btn--icon" aria-label="Adelante en el lector" title="Adelante"
+          disabled={navigation.index >= navigation.history.length - 1} onClick={() => move(1)}><ChevronRight size={16} /></button>
+      </span>
+      <div className="lr-address"><Globe size={16} aria-hidden="true" />{input}</div>
+      <span className="lr-actions">
+        <button type="button" className="btn btn--ghost btn--icon lr-new" aria-label="Nueva pestaña de enlace"
+          disabled={newDisabled} onClick={onNew}><Plus size={16} /></button>
+        {edited ? <button type="submit" className="btn btn--ghost btn--icon" aria-label="Abrir enlace"><ChevronRight size={16} /></button>
+          : <button type="button" className="btn btn--ghost btn--icon" aria-label="Actualizar enlace" title="Actualizar"
+              disabled={!target || fetching} onClick={refresh}><RefreshCw size={15} /></button>}
+        {target && <>
+          <a className="lr-external" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+            aria-label={`Abrir original en ${target.label}`}><span>{target.label}</span><ArrowUpRight size={15} aria-hidden="true" /></a>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><button type="button" className="btn btn--ghost btn--icon" aria-label="Más acciones del enlace">
+              <MoreHorizontal size={16} /></button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => {
+              void navigator.clipboard.writeText(target.href).then(() => toast.success('Enlace copiado'), () => toast.error('No se pudo copiar el enlace'));
+            }}><Copy size={14} aria-hidden="true" />Copiar enlace</DropdownMenuItem></DropdownMenuContent>
+          </DropdownMenu>
+        </>}
+      </span>
+    </form>
+    {invalid && <p className="lr-note" role="alert">Este enlace no pertenece a un lector disponible.</p>}
+    {!target && <p className="lr-status" role="alert">Este enlace ya no tiene un lector autorizado.</p>}
+    {fetching && <p className="lr-status" role="status">{document ? 'Actualizando contenido…' : 'Leyendo el enlace…'}</p>}
+    {current?.error && <div className="lr-status" role="alert">{current.error} <button type="button" className="btn"
+      disabled={fetching} onClick={refresh}>Volver a intentar</button></div>}
+    {document && target && <ChatLinkReaderContent key={document.url} document={document} provider={target.label}
+      anchor={target.anchor} onNavigate={href => Boolean(readers && resolveReaderTarget(href, readers) && visit(href))}
+      filesOnDemand={Boolean(deferred?.includes('files') && !sectionErrors.files && !fetching && !sectionPending && !nextSection)}
+      pending={sectionPending} sectionErrors={sectionErrors} onLoad={section => void loadSection(section)} />}
+  </>;
+}

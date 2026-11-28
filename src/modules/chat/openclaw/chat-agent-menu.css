@@ -1,0 +1,14 @@
+.chat-agent-menu__trigger.btn {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  max-width: 12rem;
+}
+.chat-agent-menu__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-chat__composer-footer .chat-agent-menu__trigger > .chat-agent-menu__avatar { display: inline-flex; flex-shrink: 0; }
+.chat-agent-menu__options { width: min(15rem, calc(100vw - 24px)); max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; }
+.chat-agent-menu__options [data-highlighted] { background: var(--surface-hover); }
+.chat-agent-menu__options [role="menuitemradio"] { min-height: 32px; }
+.chat-agent-menu__options [aria-checked="true"] > svg:last-child { color: var(--amber); }
+.chat-agent-menu__empty { padding: 5px 8px; color: var(--text-muted); font-size: 12px; }

@@ -164,6 +164,22 @@ function showPopupStatus(popup: Window, message: string): void {
   } catch { /* The tab may have been closed by the user. */ }
 }
 
+const CONTROL_UI_BROWSER_ORIGIN = 'micelclaw:control-ui-browser-origin';
+let openedControlUiOrigin: string | undefined;
+
+export async function retireOpenclawControlUiBrowserSession(): Promise<void> {
+  try {
+    const origin = openedControlUiOrigin ?? localStorage.getItem(CONTROL_UI_BROWSER_ORIGIN);
+    if (location.protocol !== 'https:' || origin !== `https://openclaw.${location.host}`) return;
+    // The dedicated proxy can end the exact host-only cookie session, even if
+    // Dash has rotated its own access token since the popup was opened.
+    // eslint-disable-next-line no-restricted-globals
+    await fetch(`${origin}/__micelclaw__/control-ui/logout`, {
+      method: 'POST', credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(2500),
+    });
+  } catch { /* The regular logout still clears browser cookies. */ }
+}
+
 /**
  * Gives the dedicated Control UI host a host-only Micelclaw session cookie,
  * then navigates a separate tab. The bearer is sent only to Core's authenticated
@@ -186,9 +202,11 @@ export async function openOpenclawControlUi(): Promise<void> {
   popup.document.close();
 
   try {
-    const { homeUrl } = await prepareOpenclawControlUi({
+    const { origin, homeUrl } = await prepareOpenclawControlUi({
       isClosed: () => popup.closed, onProgress: (message) => showPopupStatus(popup, message),
     });
+    openedControlUiOrigin = origin;
+    try { localStorage.setItem(CONTROL_UI_BROWSER_ORIGIN, origin); } catch { /* storage is optional */ }
     showPopupStatus(popup, 'Abriendo Control UI…');
     popup.location.replace(homeUrl);
   } catch (error) {

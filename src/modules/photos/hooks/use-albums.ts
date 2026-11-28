@@ -60,23 +60,27 @@ export function useAlbums() {
   };
 
   const addPhotosToAlbum = async (albumId: string, fileIds: string[]) => {
-    await api.post(`/albums/${albumId}/photos`, { file_ids: fileIds });
-    setAlbums(prev => prev.map(a => a.id === albumId
-      ? { ...a, photo_count: a.photo_count + fileIds.length } : a));
-    toast(`${fileIds.length} photo${fileIds.length !== 1 ? 's' : ''} added`);
+    const { data } = await api.post<ApiResponse<{ added_count: number; photo_count: number }>>(
+      `/albums/${albumId}/photos`, { file_ids: fileIds },
+    );
+    setAlbums(prev => prev.map(a => a.id === albumId ? { ...a, photo_count: data.photo_count } : a));
+    if (data.added_count > 0) toast(`${data.added_count} photo${data.added_count === 1 ? '' : 's'} added`);
   };
 
   const removePhotoFromAlbum = async (albumId: string, fileId: string) => {
-    await api.delete(`/albums/${albumId}/photos/${fileId}`);
+    const { data } = await api.delete<ApiResponse<{ photo_count: number; cover_photo_id: string | null }>>(
+      `/albums/${albumId}/photos/${fileId}`,
+    );
     setAlbums(prev => prev.map(a => a.id === albumId
-      ? { ...a, photo_count: Math.max(0, a.photo_count - 1) } : a));
+      ? { ...a, photo_count: data.photo_count, cover_photo_id: data.cover_photo_id } : a));
     toast('Photo removed from album');
   };
 
   const setAlbumCover = async (albumId: string, photoId: string) => {
-    await api.patch(`/albums/${albumId}`, { cover_photo_id: photoId, cover_mode: 'custom' });
-    setAlbums(prev => prev.map(a => a.id === albumId
-      ? { ...a, cover_photo_id: photoId, cover_mode: 'custom' as const } : a));
+    const res = await api.patch<ApiResponse<Album>>(
+      `/albums/${albumId}`, { cover_photo_id: photoId, cover_mode: 'custom' },
+    );
+    setAlbums(prev => prev.map(a => a.id === albumId ? res.data : a));
     toast('Cover updated');
   };
 

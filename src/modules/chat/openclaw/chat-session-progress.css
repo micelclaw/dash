@@ -1,0 +1,62 @@
+/* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
+ * e31bbf0 · composer-progress.css, chat-activity-pills.css and task progress controls.
+ */
+.chat-session-progress { margin-inline: auto; width: min(calc(100% - 32px), var(--chat-thread-max-width, 48rem)); }
+.chat-session-progress__pill {
+  display: flex; width: 100%; min-height: 40px;
+  align-items: center; gap: 4px; padding: 1px 4px 1px 10px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--text-muted);
+}
+.chat-session-progress__trigger { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; font-size: 13px; text-align: start; }
+.chat-session-progress__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-session-progress__trigger > :is(svg, small) { flex: none; }
+.chat-session-progress[data-compact='true'] .chat-session-progress__pill {
+  width: min(224px, 100%); min-height: 36px; margin-inline-start: 2px; padding-inline: 11px; border-radius: 999px;
+}
+.chat-session-progress[data-compact='true'] .chat-session-progress__trigger { min-height: 34px; gap: 7px; }
+.chat-session-progress__glyph { position: relative; display: inline-flex; flex: none; }
+.chat-session-progress__glyph svg + svg { position: absolute; inset-inline-end: -2px; inset-block-end: -2px; background: var(--card); color: var(--warning); }
+.chat-session-progress__glyph [data-status='completed'] { color: var(--success); }
+.chat-session-progress__glyph [data-status='running'] { color: var(--primary); }
+.chat-session-progress[data-expanded='true'] { border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.chat-session-progress[data-expanded='true'] .chat-session-progress__pill { border-color: transparent; }
+.chat-session-progress > .task-progress-details { max-height: 40dvh; overflow: auto; padding: 10px 12px; }
+.task-progress-details { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.task-progress-details__activity { color: var(--text-muted); }
+.task-progress-details__notice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.task-progress-details .chat-text progress { display: block; width: 100%; height: 8px; margin-block-start: 6px; accent-color: var(--primary); }
+.task-progress-details__steps { display: grid; gap: 8px; }
+.task-progress-details__steps li { display: grid; min-height: 20px; grid-template-columns: 16px minmax(0, 1fr); align-items: baseline; gap: 10px; }
+.task-progress-details__steps li > svg { align-self: start; margin-block-start: 3px; }
+.task-progress-details__steps li > span { min-width: 0; overflow-wrap: anywhere; }
+.task-progress-details__steps li[data-status='pending'] svg { color: var(--text-muted); }
+.task-progress-details__steps li[data-status='completed'] svg { color: var(--success); }
+.task-progress-details__steps li[data-status='in_progress'] svg { color: var(--primary); }
+.task-progress-details__controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px; }
+.task-progress-details__controls output { color: var(--text-muted); font-size: 12px; }
+.task-progress-details__actions { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.chat-details__progress { position: relative; border-block-start: 1px solid var(--border); padding-block: 6px 10px; }
+.chat-details__progress:has(details[open]) { padding-block-end: 4px; }
+.chat-details__progress summary {
+  display: flex; align-items: center; gap: 4px; min-height: 32px;
+  padding-inline-end: 58px; cursor: pointer; font-size: 13px;
+}
+.chat-details__progress summary::-webkit-details-marker { display: none; }
+.chat-details__progress details[open] > summary svg { display: none; }
+.chat-details__progress .task-progress-details { gap: 8px; }
+.chat-details__progress .task-progress-details__activity { font-size: 12px; }
+.task-progress-details__controls[data-desktop='true'] { position: absolute; inset-block-start: 7px; inset-inline-end: 0; padding: 0; }
+.task-progress-details__controls[data-desktop='true'] .task-progress-details__actions { gap: 2px; }
+.task-progress-details__controls[data-desktop='true'] button {
+  display: inline-grid; place-items: center; padding: 0; width: 26px; height: 28px; border-radius: 7px;
+}
+.task-progress-details__controls[data-desktop='true'] button:hover { background: var(--surface-hover); }
+.chat-mobile-host .task-progress-details__steps { font-size: 14px; }
+.chat-mobile-host > .task-progress-details__controls { flex: 0 0 auto; padding: 6px 16px 16px; }
+.chat-mobile-host .task-progress-details__controls :is(output, .task-progress-details__actions) {
+  display: inline-flex; align-items: center; min-height: 40px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--surface); color: var(--text-muted);
+}
+.chat-mobile-host .task-progress-details__controls output { padding-inline: 12px; }
+.chat-mobile-host .task-progress-details__actions { gap: 0; }
+.chat-mobile-host .task-progress-details__actions button { display: inline-grid; place-items: center; padding: 0; width: 40px; height: 40px; border-radius: inherit; }

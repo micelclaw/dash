@@ -20,9 +20,18 @@ import { toast } from 'sonner';
 import type { WsSendResult } from '@/types/websocket';
 
 export type ChatSendResult =
-  | { accepted: true; conversation_id: string }
+  | { accepted: true; conversation_id: string; submission_id?: string }
   | { accepted: false; reason: 'not_connected' | 'send_failed' | 'streaming' | 'read_only' | 'invalid_input' };
+type GoalStart = { conversationId: string; sessionId: string; operationId: string; issuedAtMs: number };
+type ChatHistoryRead = 'ready' | 'denied' | 'unavailable' | 'superseded' | 'changed';
+type ChatHistoryReadOptions = { replace?: boolean; resetWindow?: boolean; signal?: AbortSignal; reconcile?: 'background'; before?: string;
+  approvalsOwnedByView?: boolean };
+type ChatFinalReceipt = { clientTempId?: string | null; userMessageId?: string | null; assistantMessageId?: string | null;
+  errorDetail?: string | null; runId?: string | null; command?: 'status' };
 import { mergeLedgerToolRecord, normalizeToolCallRecord, normalizeToolCallRecords } from '@/lib/tool-call-record';
+import { mergeChatHistory } from '@/lib/chat-history-merge';
+import { isRetiredChatRun, retireChatRun } from '@/lib/chat-stream-retirement';
+import { chatDraftKey, confirmChatDraft, isChatAdmission, readChatAdmissionEvidence, readChatDraft } from '@/lib/chat-composer-draft';
 import type { Message, MessageApproval, Conversation, Agent, ChatState, StreamingState, ChatAttachment, ToolExecution, ToolCallRecord, ToolRunState, BackgroundRunStatus } from '@/types/chat';
 import { useWebSocketStore } from './websocket.store';
 import { isKnownSlash } from '@/config/slash-commands';
@@ -32,11 +41,17 @@ import { writeTtsChatState, type TtsChatState } from '@/hooks/use-tts-chat-state
 // A restore invalidates in-flight history reads as well as the displayed cache.
 // Otherwise an older request can reinsert messages removed by the checkpoint.
 const historyGenerations = new Map<string, number>();
+const CHAT_HISTORY_PAGE_SIZE = 80;
+let agentReadSequence = 0;
+let activeAgentRead: { principal: string; promise: Promise<void> } | undefined;
 
 interface ChatStore {
   conversations: Conversation[];
+  conversationsGeneration?: number;
+  nativeTitles: ReadonlyMap<string, string | null>;
   activeConversationId: string | null;
   messages: Map<string, Message[]>;
+  olderHistoryBefore: Map<string, string | null>;
   /**
    * Per-conversation unread count. Incremented when a WS message
    * arrives for a conversation that is NOT the active one. Reset to 0
@@ -44,15 +59,18 @@ interface ChatStore {
    * resets on F5, which is acceptable for v1.
    */
   unreadByConv: Map<string, number>;
+  streams: Map<string, StreamingState>;
+  /** Compatibility projection consumed by the current composer and office. */
   streamingMessage: StreamingState | null;
   selectedAgent: string;
   pendingDraft: string | null;
   chatState: ChatState;
   bubbleMessage: Message | null;
   agents: Agent[];
+  agentsPrincipal?: string;
   backgroundRuns: Map<string, BackgroundRunStatus>;
 
-  sendMessage: (text: string, context?: Record<string, unknown>, attachments?: ChatAttachment[]) => ChatSendResult;
+  sendMessage: (text: string, context?: Record<string, unknown>, attachments?: ChatAttachment[], goalStart?: GoalStart) => ChatSendResult;
   startBackgroundConversation: (text: string, agent: string, attachments?: ChatAttachment[]) => ChatSendResult;
   cancelBackgroundConversation: (conversationId: string) => WsSendResult;
   setBackgroundRunStatus: (conversationId: string, status: BackgroundRunStatus) => void;
@@ -66,30 +84,46 @@ interface ChatStore {
   /** G9: re-fetches `/managed-agents` and replaces the store's `agents`
    *  list. Used by AgentDetail after a PATCH so the AgentSelector pill,
    *  ChatMessage avatars and sidebar reflect the change immediately. */
-  refreshAgents: () => Promise<void>;
+  refreshAgents: (force?: boolean) => Promise<void>;
   addMessage: (message: Message) => void;
+  rejectOptimisticMessage: (conversationId: string, submissionId: string) => void;
   upsertLedgerMessage: (message: Message) => void;
   setStreamingMessage: (state: StreamingState | null) => void;
+  clearStream: (conversationId: string) => void;
   setBubbleMessage: (message: Message | null) => void;
   appendStreamToken: (conversationId: string, token: string, type?: 'thinking' | 'text', runId?: string) => void;
   addToolEvent: (conversationId: string, event: Omit<Partial<ToolExecution>, 'id' | 'tool'> & { id: string; tool: string; status?: string; native_run_id?: string }) => void;
-  cancelStream: () => WsSendResult;
-  finalizeStream: (conversationId: string, fullText: string, model?: string, tokensUsed?: number, errorType?: string, serverToolCalls?: ToolCallRecord[], thinking?: string | null, ids?: { clientTempId?: string | null; userMessageId?: string | null; assistantMessageId?: string | null; errorDetail?: string | null; runId?: string | null }, ledgerMessages?: Array<{ id: string; text: string; tool_calls: ToolCallRecord[] | null; thinking: string | null; created_at: string }>) => void;
+  cancelStream: (target?: { conversationId: string; runId: string; nativeSessionId: string }) => WsSendResult;
+  finalizeStream: (conversationId: string, fullText: string, model?: string, tokensUsed?: number, errorType?: string, serverToolCalls?: ToolCallRecord[], thinking?: string | null, ids?: ChatFinalReceipt, ledgerMessages?: Array<{ id: string; text: string; tool_calls: ToolCallRecord[] | null; thinking: string | null; created_at: string }>) => void;
   /** Append a system message (slash-command confirmation) to a conversation. */
   addSystemMessage: (conversationId: string, text: string, command?: string | null, commandArgs?: string | null) => void;
   /** Clear all messages of a conversation in the dash (/clear). */
   clearConversationMessages: (conversationId: string) => void;
   deleteConversation: (id: string) => void;
   renameConversation: (id: string, title: string) => void;
+  setNativeTitle: (id: string, title: string | null) => void;
   updateApprovalStatus: (approvalId: string, status: Exclude<MessageApproval['status'], 'pending'>, resolution?: MessageApproval['resolution']) => void;
   loadConversations: () => Promise<void>;
-  loadMessages: (conversationId: string, options?: { replace?: boolean }) => Promise<void>;
+  loadMessages: (conversationId: string, options?: ChatHistoryReadOptions) => Promise<ChatHistoryRead>;
   recoverActiveToolRun: (conversationId: string) => Promise<void>;
 }
 
 const TOOL_STATE_RANK: Record<ToolRunState, number> = {
   pending: 0, running: 1, approval: 2, success: 3, empty: 3, error: 3,
 };
+
+function updateConversationStream(state: ChatStore, conversationId: string, stream: StreamingState | null) {
+  const streams = new Map(state.streams);
+  if (stream) streams.set(conversationId, stream);
+  else streams.delete(conversationId);
+  return { streams, streamingMessage: state.activeConversationId === conversationId ? stream : state.streamingMessage };
+}
+
+export function hasCommittedStatus(rows: readonly Message[], submissionId?: string): boolean {
+  return Boolean(submissionId && rows.some(row => row.role === 'assistant'
+    && row.message_metadata?.native_command === 'status'
+    && row.message_metadata.native_context_free_submission_id === submissionId));
+}
 
 function normalizeToolState(status: string | undefined): ToolRunState {
   if (status === 'completed') return 'success';
@@ -183,10 +217,13 @@ function mergeFinalToolCalls(live: ToolExecution[], server: ToolCallRecord[] | u
 
 export const useChatStore = create<ChatStore>()((set, get) => ({
   conversations: [],
+  nativeTitles: new Map(),
   activeConversationId: null,
   pendingDraft: null,
   messages: new Map(),
+  olderHistoryBefore: new Map(),
   unreadByConv: new Map(),
+  streams: new Map(),
   streamingMessage: null,
   selectedAgent: 'francis',
   chatState: 1,
@@ -241,15 +278,16 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     return result;
   },
 
-  sendMessage: (text: string, context?: Record<string, unknown>, attachments?: ChatAttachment[]) => {
+  sendMessage: (text: string, context?: Record<string, unknown>, attachments?: ChatAttachment[], goalStart?: GoalStart) => {
     // Block sending while a stream is active — UNLESS the message is a known
     // slash command. Slash commands run on a separate dispatcher and must be
     // available during streaming (especially `/stop`, which aborts the run
     // currently in flight).
     if (!text.trim() && !attachments?.length) return { accepted: false, reason: 'invalid_input' };
-    if (get().streamingMessage && !isKnownSlash(text)) return { accepted: false, reason: 'streaming' };
+    if (get().streamingMessage && (goalStart || !isKnownSlash(text))) return { accepted: false, reason: 'streaming' };
 
     const { activeConversationId, selectedAgent, messages, chatState, conversations } = get();
+    if (goalStart && (goalStart.conversationId !== activeConversationId || attachments?.length)) return { accepted: false, reason: 'invalid_input' };
     const convId = activeConversationId ?? crypto.randomUUID();
 
     // `/tts chat <on|off|default>` round-trip: the backend dispatcher just
@@ -257,7 +295,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     // is the TTS player for webchat sessions). Detect both header-button and
     // typed paths here so the local toggle is updated in parallel with the
     // WS send — the chip arriving later just confirms.
-    const ttsChatMatch = /^\/tts\s+chat\s+(on|off|default)\s*$/i.exec(text.trim());
+    const ttsChatMatch = goalStart ? null : /^\/tts\s+chat\s+(on|off|default)\s*$/i.exec(text.trim());
 
 
     // Resolve the correct agent: conversation's agent takes priority over selector
@@ -281,13 +319,13 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     // goes through to the agent unchanged — OpenClaw intercepts it server-side
     // via auto-reply/reply/commands-btw.ts. We just tag the metadata so the
     // UI knows this turn is ephemeral and doesn't belong to the main task.
-    const isSideQuestion = /^\s*\/(btw|side)\b/i.test(text);
+    const isSideQuestion = !goalStart && /^\s*\/(btw|side)\b/i.test(text);
 
     // G11: detect /steer — strip the prefix and set is_steer flag. Core will
     // abort the active run (if any) and start a new turn with the stripped
     // message. Equivalent to OpenClaw's `sessions.steer` RPC. If there's no
     // active stream, behaves as a regular send.
-    const steerMatch = /^\s*\/steer\s+([\s\S]+)$/i.exec(text);
+    const steerMatch = goalStart ? null : /^\s*\/steer\s+([\s\S]+)$/i.exec(text);
     const isSteer = !!steerMatch;
     const messageToSend = steerMatch ? (steerMatch[1] ?? '').trim() : text;
     // Skip silently if /steer was sent without a body (chat input may have a
@@ -295,7 +333,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     if (isSteer && !messageToSend) return { accepted: false, reason: 'invalid_input' };
 
     const userMsg: Message = {
-      id: crypto.randomUUID(),
+      id: goalStart?.operationId ?? crypto.randomUUID(),
       conversation_id: convId,
       role: 'user',
       content: messageToSend,
@@ -330,6 +368,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         // rewrite its id to the DB-assigned one, so `loadMessages` dedup
         // by id Just Works on re-navigation.
         client_temp_id: userMsg.id,
+        ...(goalStart && { goal_start: { session_id: goalStart.sessionId, issued_at_ms: goalStart.issuedAtMs } }),
       });
     if (!result.accepted) return result;
     if (ttsChatMatch) writeTtsChatState(convId, ttsChatMatch[1]!.toLowerCase() as TtsChatState);
@@ -339,7 +378,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     }
 
     if (!activeConversationId) {
-      set({ activeConversationId: convId });
+      set({ activeConversationId: convId, streamingMessage: null });
       const conv: Conversation = {
         id: convId,
         agent,
@@ -356,8 +395,8 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     updated.set(convId, [...existing, userMsg]);
     set({ messages: updated });
 
-    if (isMock) simulateMockStreaming(convId, text, get, set);
-    return { accepted: true, conversation_id: convId };
+    if (isMock) simulateMockStreaming(convId, get);
+    return { accepted: true, conversation_id: convId, submission_id: userMsg.id };
   },
 
   setChatState: (chatState: ChatState) => set({ chatState }),
@@ -372,25 +411,46 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       unread.delete(id);
       return {
         activeConversationId: id,
+        streamingMessage: state.streams.get(id) ?? null,
         selectedAgent: conv?.agent ?? state.selectedAgent,
         unreadByConv: unread,
       };
     });
   },
 
-  startNewConversation: () => set({ activeConversationId: null }),
+  startNewConversation: () => set({ activeConversationId: null, streamingMessage: null }),
+
+  rejectOptimisticMessage: (conversationId, submissionId) => set((state) => {
+    const rows = state.messages.get(conversationId);
+    // A committed row is keyed by its ledger id and carries client_temp_id.
+    // Match only the local bubble that still uses the submission id as its id.
+    const retained = rows?.filter(row => row.role !== 'user' || row.id !== submissionId || row.client_temp_id);
+    if (!rows || !retained || retained.length === rows.length) return state;
+    const messages = new Map(state.messages);
+    messages.set(conversationId, retained);
+    return { messages };
+  }),
 
   setConversations: (conversations: Conversation[]) => set({ conversations }),
 
-  setAgents: (agents: Agent[]) => set({ agents }),
-  refreshAgents: async () => {
-    try {
-      type ManagedAgentResponse = {
-        name: string; display_name: string; role: string; model: string;
-        skills: string[]; avatar?: string | null; color: string;
-      };
-      const res = await api.get<{ data: ManagedAgentResponse[] }>('/managed-agents');
+  setAgents: (agents: Agent[]) => set({ agents, agentsPrincipal: undefined }),
+  refreshAgents: (force = true) => {
+    const auth = useAuthStore.getState();
+    if (!auth.user || auth.logoutState !== 'idle') return Promise.resolve();
+    const principal = `${auth.user.id}:${auth.sessionGeneration}`;
+    if (!force && activeAgentRead?.principal === principal) return activeAgentRead.promise;
+    const sequence = ++agentReadSequence;
+    type ManagedAgentResponse = {
+      id?: string; native_agent_id?: string; name: string; display_name: string; role: string; model: string;
+      skills: string[]; avatar?: string | null; color: string;
+    };
+    const promise = api.get<{ data: ManagedAgentResponse[] }>('/managed-agents').then(res => {
+      const current = useAuthStore.getState();
+      if (sequence !== agentReadSequence || current.logoutState !== 'idle' ||
+          `${current.user?.id}:${current.sessionGeneration}` !== principal) return;
       const mapped: Agent[] = res.data.map(a => ({
+        id: a.id,
+        native_agent_id: a.native_agent_id,
         name: a.name,
         display_name: a.display_name,
         role: a.role,
@@ -399,8 +459,12 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         avatar: a.avatar ?? undefined,
         color: a.color,
       }));
-      set({ agents: mapped });
-    } catch { /* silent — store keeps old list */ }
+      set({ agents: mapped, agentsPrincipal: principal });
+    }).catch(() => { /* keep last authoritative list for this actor */ }).finally(() => {
+      if (activeAgentRead?.promise === promise) activeAgentRead = undefined;
+    });
+    activeAgentRead = { principal, promise };
+    return promise;
   },
 
   upsertLedgerMessage: (message: Message) => {
@@ -479,30 +543,32 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     set((state) => {
       const updated = new Map(state.messages);
       updated.set(conversationId, []);
-      return { messages: updated, streamingMessage: state.streamingMessage?.conversationId === conversationId ? null : state.streamingMessage };
+      const olderHistoryBefore = new Map(state.olderHistoryBefore);
+      olderHistoryBefore.delete(conversationId);
+      const nativeTitles = new Map(state.nativeTitles);
+      nativeTitles.delete(conversationId);
+      return { messages: updated, olderHistoryBefore, nativeTitles, ...updateConversationStream(state, conversationId, null) };
     });
   },
 
-  setStreamingMessage: (streamingMessage: StreamingState | null) => set({ streamingMessage }),
+  setStreamingMessage: (stream: StreamingState | null) => {
+    const conversationId = stream?.conversationId ?? get().activeConversationId;
+    if (conversationId) set(state => updateConversationStream(state, conversationId, stream));
+  },
+  clearStream: conversationId => set(state => updateConversationStream(state, conversationId, null)),
 
   setBubbleMessage: (bubbleMessage: Message | null) => set({ bubbleMessage }),
 
   appendStreamToken: (conversationId: string, token: string, type?: 'thinking' | 'text', runId?: string) => {
     set((state) => {
-      // Guard por conversación: con entrega conversation-scoped (a todas las
-      // pestañas del usuario) pueden llegar tokens de OTRA conversación en curso;
-      // sin esto se mezclarían en el único slot streamingMessage (cross-talk).
-      // Igual que addToolEvent. Si el slot es de otra conv, lo ignoramos (su
-      // mensaje final llega por done + loadMessages).
-      if (state.streamingMessage && state.streamingMessage.conversationId !== conversationId) return {};
-      if (state.streamingMessage?.runId && runId && state.streamingMessage.runId !== runId) return {};
-      const current = state.streamingMessage ?? { conversationId, runId, tokens: '', thinking: '', isThinking: false, tools: [] };
+      const current = state.streams.get(conversationId) ?? { conversationId, runId, tokens: '', thinking: '', isThinking: false, tools: [] };
+      if (current.runId && runId && current.runId !== runId) return {};
       const withRun = current.runId ? current : { ...current, runId };
       if (type === 'thinking') {
-        return { streamingMessage: { ...withRun, conversationId, thinking: current.thinking + token, isThinking: true } };
+        return updateConversationStream(state, conversationId, { ...withRun, thinking: current.thinking + token, isThinking: true });
       }
       // Regular text token — mark thinking as done
-      return { streamingMessage: { ...withRun, conversationId, tokens: current.tokens + token, isThinking: false } };
+      return updateConversationStream(state, conversationId, { ...withRun, tokens: current.tokens + token, isThinking: false });
     });
   },
 
@@ -510,7 +576,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     const streamRunId = event.run_id;
     event = { ...event, ...normalizeToolCallRecord({ ...event, run_id: event.native_run_id }) };
     set((state) => {
-      const current = state.streamingMessage ?? (state.activeConversationId === conversationId
+      const current = state.streams.get(conversationId) ?? (state.activeConversationId === conversationId
         ? { conversationId, runId: streamRunId, tokens: '', thinking: '', isThinking: false, tools: [] }
         : null);
       if (!current || current.conversationId !== conversationId) return {};
@@ -535,21 +601,46 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
           sequence_index: event.sequence_index ?? nextSequence,
         } as ToolExecution);
       }
-      return { streamingMessage: { ...current, tools } };
+      return updateConversationStream(state, conversationId, { ...current, tools });
     });
   },
 
-  cancelStream: () => {
-    const sm = get().streamingMessage;
+  cancelStream: (target) => {
+    const sm = target ? get().streams.get(target.conversationId) : get().streamingMessage;
     if (!sm) return { accepted: false, reason: 'not_connected' };
+    if (target && (sm.runId !== target.runId || sm.nativeSessionId !== target.nativeSessionId)) {
+      return { accepted: false, reason: 'send_failed' };
+    }
+    if (sm.runId) {
+      if (sm.cancellationPending) return { accepted: false, reason: 'send_failed' };
+      const result = useWebSocketStore.getState().send('chat.cancel', { conversation_id: sm.conversationId, run_id: sm.runId,
+        ...(target && { expected_native_session_id: target.nativeSessionId }) });
+      if (!result.accepted) {
+        toast.warning('No se pudo solicitar la cancelación. La ejecución podría seguir activa.');
+        return result;
+      }
+      get().setStreamingMessage({ ...sm, cancellationPending: true });
+      const generation = useAuthStore.getState().sessionGeneration;
+      window.setTimeout(() => {
+        const state = get();
+        const current = state.streams.get(sm.conversationId);
+        if (useAuthStore.getState().sessionGeneration !== generation || current?.runId !== sm.runId || !current?.cancellationPending) return;
+        state.setStreamingMessage({ ...current, cancellationPending: false });
+        void state.loadMessages(sm.conversationId, { reconcile: 'background' });
+        toast.warning('La cancelación sigue sin confirmarse. Se ha vuelto a consultar la conversación.');
+      }, 35000);
+      return result;
+    }
     // Tell the server to abort the in-flight Gateway RPC.
     const result = useWebSocketStore.getState().send('chat.cancel', { conversation_id: sm.conversationId });
-    if (!result.accepted) toast.warning('Se detuvo la vista local; no se pudo enviar la cancelación al servidor.');
-    // Optimistically clear local streaming state so the user gets immediate
-    // feedback. If the server lost the WS event or already completed mid-flight,
-    // we'd otherwise sit on "Processing..." forever waiting for chat.stream.done.
-    set({ streamingMessage: null });
+    if (!result.accepted) { toast.warning('No se pudo solicitar la cancelación.'); return result; }
     return result;
+  },
+
+  renameConversation: (id: string, title: string) => {
+    set((state) => ({
+      conversations: state.conversations.map((c) => c.id === id ? { ...c, first_message: title } : c),
+    }));
   },
 
   deleteConversation: (id: string) => {
@@ -558,9 +649,16 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       const conversations = state.conversations.filter((c) => c.id !== id);
       const messages = new Map(state.messages);
       messages.delete(id);
+      const olderHistoryBefore = new Map(state.olderHistoryBefore);
+      olderHistoryBefore.delete(id);
+      const nativeTitles = new Map(state.nativeTitles);
+      nativeTitles.delete(id);
       return {
         conversations,
         messages,
+        olderHistoryBefore,
+        nativeTitles,
+        ...updateConversationStream(state, id, null),
         activeConversationId: state.activeConversationId === id ? null : state.activeConversationId,
       };
     });
@@ -573,12 +671,14 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     }
   },
 
-  renameConversation: (id: string, title: string) => {
-    set((state) => ({
-      conversations: state.conversations.map((c) =>
-        c.id === id ? { ...c, first_message: title } : c,
-      ),
-    }));
+  setNativeTitle: (id: string, title: string | null) => {
+    if (useChatWorkspaceStore.getState().byConversation[id]?.revoked) return;
+    set(state => {
+      if (state.nativeTitles.get(id) === title) return state;
+      const nativeTitles = new Map(state.nativeTitles);
+      nativeTitles.set(id, title);
+      return { nativeTitles };
+    });
   },
 
   updateApprovalStatus: (approvalId: string, status: Exclude<MessageApproval['status'], 'pending'>, resolution?: MessageApproval['resolution']) => {
@@ -657,22 +757,34 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
           if (!conversation.is_background || backgroundRuns.has(conversation.id)) continue;
           backgroundRuns.set(conversation.id, conversation.message_count <= 1 ? 'running' : 'completed');
         }
-        return { conversations: [...localOnly, ...conversations], backgroundRuns };
+        return { conversations: [...localOnly, ...conversations], conversationsGeneration: sessionGeneration, backgroundRuns };
       });
     } catch (err) {
       console.error('[chat] Failed to load conversations:', err);
     }
   },
 
-  loadMessages: async (conversationId: string, options?: { replace?: boolean }) => {
+  loadMessages: async (conversationId: string, options?: ChatHistoryReadOptions) => {
+    const before = options?.before;
+    const reset = options?.replace || options?.resetWindow;
+    if (before && (reset || get().olderHistoryBefore.get(conversationId) !== before)) return 'superseded';
+    const windowed = Boolean(before || options?.resetWindow || (!options?.replace && options?.reconcile === 'background'));
     if (options?.replace) { useChatWorkspaceStore.getState().reset(conversationId); useNativeCanvasBoardStore.getState().clear(conversationId); useCanvasStore.getState().clearCanvas(conversationId); }
-    if (options?.replace) historyGenerations.set(conversationId, (historyGenerations.get(conversationId) ?? 0) + 1);
+    if (reset) historyGenerations.set(conversationId, (historyGenerations.get(conversationId) ?? 0) + 1);
     const generation = historyGenerations.get(conversationId) ?? 0;
     const sessionGeneration = useAuthStore.getState().sessionGeneration;
     let requestEpoch = useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0;
-    const current = () => useAuthStore.getState().sessionGeneration === sessionGeneration && (useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0) === requestEpoch && (historyGenerations.get(conversationId) ?? 0) === generation;
-    const beforeReplace = options?.replace
-      ? new Set((get().messages.get(conversationId) ?? []).map(message => message.id))
+    const currentScope = () => !options?.signal?.aborted && useAuthStore.getState().sessionGeneration === sessionGeneration
+      && (useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0) === requestEpoch;
+    const current = () => currentScope() && (before
+      ? get().olderHistoryBefore.get(conversationId) === before && !useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked
+      : (historyGenerations.get(conversationId) ?? 0) === generation);
+    const actorId = useAuthStore.getState().user?.id;
+    const pendingSubmission = !before && actorId ? readChatDraft(chatDraftKey(actorId, conversationId, '')).submission?.id : undefined;
+    const beforeReplace = reset
+      ? new Set((get().messages.get(conversationId) ?? [])
+          .filter(message => !options?.resetWindow || !pendingSubmission || (message.client_temp_id ?? message.id) !== pendingSubmission)
+          .map(message => message.id))
       : null;
     // Always refetch on conversation switch. The previous "skip if we have
     // anything" was unsafe: if the WS `chat.post_yield_message` was missed
@@ -681,8 +793,9 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     // assistant reply that lives in DB. Refetch is cheap (~5-10ms on
     // localhost) and the merge below preserves any in-flight local state.
     try {
-      const res = await api.get<{ data: Array<{
+      const res = await api.get<{ meta?: { older_before?: string | null; submission?: { id: string; admission: unknown } }; data: Array<{
         id: string;
+        client_temp_id?: string | null;
         role: string;
         type?: string;
         message: string;
@@ -696,9 +809,12 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         created_at: string;
         conversation_id: string;
         author?: { kind: 'human'; id: string; display_name: string; avatar_url?: string | null };
-      }> }>(`/conversations/threads/${conversationId}`);
+      }> }>(`/conversations/threads/${encodeURIComponent(conversationId)}`, {
+        reconcile: options?.reconcile,
+        ...(windowed ? { limit: CHAT_HISTORY_PAGE_SIZE, before, submission: pendingSubmission } : {}),
+      }, { signal: options?.signal });
 
-      if (!current()) return;
+      if (!current()) return 'superseded';
       if (useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked) { useChatWorkspaceStore.getState().authorize(conversationId); requestEpoch = useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0; useNativeCanvasBoardStore.getState().clear(conversationId); }
       const msgs: Message[] = (res.data ?? []).map((m) => {
         // Backend returns tool_calls as jsonb (Drizzle gives us back
@@ -707,6 +823,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         const toolCalls = normalizeToolCallRecords(m.tool_calls);
         return {
           id: m.id,
+          client_temp_id: m.client_temp_id ?? undefined,
           conversation_id: conversationId,
           role: m.role as 'user' | 'assistant',
           content: m.message,
@@ -729,49 +846,39 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         };
       });
 
+      if (actorId) {
+        const pending = readChatDraft(chatDraftKey(actorId, conversationId, '')).submission?.id;
+        const observed = res.meta?.submission;
+        if (pending) {
+          const admission = observed?.id === pending && isChatAdmission(observed.admission) ? observed.admission
+            : msgs.find(row => row.role === 'user' && row.author?.id === actorId && row.client_temp_id === pending &&
+              isChatAdmission(row.message_metadata?.source_gateway_admission))?.message_metadata?.source_gateway_admission;
+          const evidence = readChatAdmissionEvidence(admission);
+          if (evidence) confirmChatDraft(actorId, conversationId, pending, evidence.session);
+        }
+      }
+
       set((state) => {
         const updated = new Map(state.messages);
-        // Merge: DB wins for known ids. Local-only msgs (just-sent user msg
-        // not yet flushed, or assistant msg materialised by finalizeStream)
-        // are preserved at the tail, then sorted by timestamp.
-        //
-        // Dedup por id Y por fingerprint. El id es primario (el backend hace
-        // echo de client_temp_id/user_message_id/assistant_message_id y
-        // finalizeStream reescribe el id local→DB). PERO si el `done` se perdió
-        // (p.ej. navegaste fuera del chat antes de este fix global), el id local
-        // temp NUNCA se reescribió → quedaría como "local-only" y se duplicaría
-        // con la fila DB al reconciliar. El fingerprint (role + contenido
-        // normalizado + ventana temporal ±120s) colapsa ese huérfano contra la
-        // fila DB. La ventana evita borrar dos mensajes idénticos legítimos
-        // enviados con minutos de diferencia.
-        // Approvals are not part of the rewound transcript. Also preserve
-        // messages genuinely received after this authoritative GET began.
-        const existing = (state.messages.get(conversationId) ?? []).filter(message =>
-          !beforeReplace || !!message.approval || !beforeReplace.has(message.id));
-        const dbIds = new Set(msgs.map((m) => m.id));
-        const normContent = (s: string) => (s ?? '').replace(/\s+/g, ' ').trim();
-        const FINGERPRINT_WINDOW_MS = 120_000;
-        const dbPrints = msgs.map((m) => ({
-          role: m.role,
-          content: normContent(m.content),
-          t: new Date(m.timestamp).getTime(),
-        }));
-        const localOnly = existing.filter((m) => {
-          if (dbIds.has(m.id)) return false; // ya presente por id
-          if (m.approval) return true; // independent of transcript/tool-only fingerprints
-          const mc = normContent(m.content);
-          const mt = new Date(m.timestamp).getTime();
-          const dup = dbPrints.some(
-            (p) => p.role === m.role && p.content === mc && Math.abs(p.t - mt) < FINGERPRINT_WINDOW_MS,
-          );
-          return !dup; // descarta el optimista temp que ya está en DB con otro id
-        });
-        const merged = [...msgs, ...localOnly].sort(
-          (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
-        );
-        updated.set(conversationId, merged);
-        return { messages: updated };
+        const previous = state.messages.get(conversationId) ?? [];
+        const olderHistoryBefore = new Map(state.olderHistoryBefore);
+        if (before || !windowed || !olderHistoryBefore.has(conversationId) || reset) {
+          olderHistoryBefore.set(conversationId, windowed ? res.meta?.older_before ?? null : null);
+        } else if (msgs.length === CHAT_HISTORY_PAGE_SIZE) {
+          const incoming = new Set(msgs.map(row => row.id));
+          // A reconnect may have missed an entire window. Resume paging from
+          // its own boundary so intervening messages remain recoverable.
+          if (!previous.some(row => incoming.has(row.id))) olderHistoryBefore.set(conversationId, res.meta?.older_before ?? null);
+        }
+        updated.set(conversationId, mergeChatHistory(msgs, previous, beforeReplace));
+        const run = state.streams.get(conversationId);
+        if (run?.runId && hasCommittedStatus(msgs, run.statusSubmissionId)) {
+          retireChatRun(conversationId, run.runId, true);
+          return { messages: updated, olderHistoryBefore, ...updateConversationStream(state, conversationId, null) };
+        }
+        return { messages: updated, olderHistoryBefore };
       });
+      if (before || options?.approvalsOwnedByView) return 'ready';
 
       // Rehidratar tarjetas de aprobación PENDIENTES de esta conv (2026-07-16):
       // la tarjeta inline solo se pintaba con el WS `approval.new` en el momento
@@ -809,22 +916,35 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
           });
         }
       }).catch(() => { /* best-effort — la tarjeta viva sigue llegando por WS */ });
+      return 'ready';
     } catch (err) {
-      if (!current()) return;
-      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) { get().clearConversationMessages(conversationId); useChatWorkspaceStore.getState().revokeSource(conversationId); useNativeCanvasBoardStore.getState().revoke(conversationId); return; }
+      if (!current()) return 'superseded';
+      if (before && err instanceof ApiError && err.status === 409) return 'changed';
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        get().clearConversationMessages(conversationId);
+        useChatWorkspaceStore.getState().revokeSource(conversationId);
+        useNativeCanvasBoardStore.getState().revoke(conversationId);
+        return 'denied';
+      }
       console.error('[chat] Failed to load messages:', err);
+      return 'unavailable';
     }
   },
 
   recoverActiveToolRun: async (conversationId: string) => {
     const sessionGeneration = useAuthStore.getState().sessionGeneration;
+    const historyGeneration = historyGenerations.get(conversationId);
     const epoch = useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0;
-    const current = () => useAuthStore.getState().sessionGeneration === sessionGeneration && (useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0) === epoch && !useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked;
+    const observedRun = get().streams.get(conversationId)?.runId;
+    const current = () => useAuthStore.getState().sessionGeneration === sessionGeneration && historyGenerations.get(conversationId) === historyGeneration
+      && (useChatWorkspaceStore.getState().byConversation[conversationId]?.epoch ?? 0) === epoch && !useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked;
     if (!current()) return;
     try {
       const response = await api.get<{ data: null | {
         conversation_id: string;
         run_id: string;
+        status_submission_id?: string;
+        admission?: { native_session_id: string; gateway_run_id: string };
         text: string;
         thinking: string;
         tools: ToolCallRecord[];
@@ -832,24 +952,36 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       } }>(`/conversations/${conversationId}/tool-runs/active`);
       if (!current()) return;
       const snapshot = response.data;
-      if (!snapshot || snapshot.conversation_id !== conversationId) return;
+      if (!snapshot || snapshot.conversation_id !== conversationId || isRetiredChatRun(conversationId, snapshot.run_id)) return;
+      const admitted = snapshot.admission?.native_session_id && snapshot.admission.gateway_run_id
+        ? { nativeSessionId: snapshot.admission.native_session_id, gatewayRunId: snapshot.admission.gateway_run_id } : undefined;
       set((state) => {
-        const current = state.streamingMessage;
+        const current = state.streams.get(conversationId);
+        if (current?.runId && observedRun !== current.runId && current.runId !== snapshot.run_id) return state;
+        if (current?.runId === snapshot.run_id && admitted &&
+          (current.nativeSessionId && current.nativeSessionId !== admitted.nativeSessionId ||
+            current.gatewayRunId && current.gatewayRunId !== admitted.gatewayRunId)) return state;
+        if (hasCommittedStatus(state.messages.get(conversationId) ?? [], snapshot.status_submission_id)) {
+          retireChatRun(conversationId, snapshot.run_id, true);
+          return current?.runId === snapshot.run_id ? updateConversationStream(state, conversationId, null) : state;
+        }
         const incomingTools = normalizeToolCallRecords(snapshot.tools).map((tool) => ({
           ...tool,
           status: normalizeToolState(tool.status),
           summary: tool.summary ?? '',
         } as ToolExecution));
-        if (!current || current.conversationId !== conversationId || (current.runId && current.runId !== snapshot.run_id)) {
-          return { streamingMessage: {
+        if (!current || (current.runId && current.runId !== snapshot.run_id)) {
+          return updateConversationStream(state, conversationId, {
             conversationId,
             runId: snapshot.run_id,
+            ...admitted,
+            statusSubmissionId: snapshot.status_submission_id,
             capturedAt: snapshot.captured_at,
             tokens: snapshot.text,
             thinking: snapshot.thinking,
             isThinking: !!snapshot.thinking && !snapshot.text,
             tools: incomingTools,
-          } };
+          });
         }
         const merged = [...current.tools];
         for (const incoming of incomingTools) {
@@ -857,34 +989,33 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
           if (index >= 0) merged[index] = mergeToolExecution(merged[index]!, incoming);
           else merged.push(incoming);
         }
-        return { streamingMessage: {
+        return updateConversationStream(state, conversationId, {
           ...current,
+          ...admitted,
           runId: snapshot.run_id,
+          statusSubmissionId: snapshot.status_submission_id ?? current.statusSubmissionId,
           capturedAt: snapshot.captured_at,
-          // Snapshot is authoritative for logical text/thinking of this run.
-          tokens: snapshot.text,
-          thinking: snapshot.thinking,
+          tokens: snapshot.text.length >= current.tokens.length ? snapshot.text : current.tokens,
+          thinking: snapshot.thinking.length >= current.thinking.length ? snapshot.thinking : current.thinking,
           isThinking: !!snapshot.thinking && !snapshot.text,
           tools: merged,
-        } };
+        });
       });
     } catch {
       // Recovery is best-effort. Normal live frames and persisted history remain available.
     }
   },
 
-  finalizeStream: (conversationId: string, fullText: string, model?: string, tokensUsed?: number, errorType?: string, serverToolCalls?: ToolCallRecord[], thinking?: string | null, ids?: { clientTempId?: string | null; userMessageId?: string | null; assistantMessageId?: string | null; errorDetail?: string | null; runId?: string | null }, ledgerMessages?: Array<{ id: string; text: string; tool_calls: ToolCallRecord[] | null; thinking: string | null; created_at: string }>) => {
-    const activeRun = get().streamingMessage;
-    if (activeRun && activeRun.conversationId !== conversationId) return;
+  finalizeStream: (conversationId: string, fullText: string, model?: string, tokensUsed?: number, errorType?: string, serverToolCalls?: ToolCallRecord[], thinking?: string | null, ids?: ChatFinalReceipt, ledgerMessages?: Array<{ id: string; text: string; tool_calls: ToolCallRecord[] | null; thinking: string | null; created_at: string }>) => {
+    const activeRun = get().streams.get(conversationId);
     if (activeRun?.runId && ids?.runId && activeRun.runId !== ids.runId) return;
+    historyGenerations.set(conversationId, (historyGenerations.get(conversationId) ?? 0) + 1);
     // ── MODO LEDGER (Webchat Session Ledger): el done trae las filas
     // per-message REALES del turno (ids de DB) — sustituyen a la burbuja
     // streaming en el mismo set() (cero flicker) y el dedup por id de
     // loadMessages/addMessage funciona sin fingerprint. Una fila por mensaje
     // del agente, como la UI nativa de OpenClaw.
     if (ledgerMessages && ledgerMessages.length > 0) {
-      // Discard any history GET that began before these committed snapshots.
-      historyGenerations.set(conversationId, (historyGenerations.get(conversationId) ?? 0) + 1);
       const conv = get().conversations.find(c => c.id === conversationId);
       const agent = conv?.agent ?? get().selectedAgent;
       set((state) => {
@@ -909,17 +1040,22 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
             timestamp: r.created_at,
             tool_calls: mergeFinalToolCalls((previous?.tool_calls ?? []).map(tool => ({ ...tool, summary: tool.summary ?? '', status: normalizeToolState(tool.status) })), normalizeToolCallRecords(r.tool_calls)),
             thinking: r.thinking,
+            ...(ids?.command && ids.clientTempId && ids.assistantMessageId === r.id ? {
+              message_metadata: { ...previous?.message_metadata, native_command: ids.command,
+                native_context_free_submission_id: ids.clientTempId },
+            } : {}),
           }; });
         const confirmed = new Map(rows.map(row => [row.id, row]));
         updated.set(conversationId, [...next.map(message => confirmed.get(message.id) ?? message), ...rows.filter(row => !next.some(message => message.id === row.id))]);
         const lastText = ledgerMessages[ledgerMessages.length - 1]?.text ?? '';
         const isShort = lastText.split('\n').length <= 3 && !lastText.includes('```');
-        const shouldBubble = state.chatState === 1 && isShort && rows.length > 0;
+        const selected = state.activeConversationId === conversationId;
+        const shouldBubble = selected && state.chatState === 1 && isShort && rows.length > 0;
         return {
           messages: updated,
-          streamingMessage: null,
-          bubbleMessage: shouldBubble ? rows[rows.length - 1] : null,
-          chatState: state.chatState === 1 && !isShort ? 2 : state.chatState,
+          ...updateConversationStream(state, conversationId, null),
+          bubbleMessage: selected ? (shouldBubble ? rows[rows.length - 1] : null) : state.bubbleMessage,
+          chatState: selected && state.chatState === 1 && !isShort ? 2 : state.chatState,
         };
       });
       // Refresh after done to remove consolidated orphan rows. The newer
@@ -932,33 +1068,31 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     // knows the agent is awaiting sub-agents (it's NOT a failure).
     // Cleared when the actual reply arrives via `chat.post_yield_message`.
     if (isYielded && !fullText.trim()) {
-      set({
-        streamingMessage: {
+      get().setStreamingMessage({
           conversationId,
           tokens: '🔄 Esperando respuesta de sub-agentes…',
           thinking: '',
           isThinking: false,
           tools: [],
-        },
       });
       return;
     }
     // Skip adding an empty assistant message — happens for non-yield
     // empty completions (rare; defensive).
     if (!fullText.trim() && !errorType) {
-      set({ streamingMessage: null });
+      get().clearStream(conversationId);
       return;
     }
     const conv = get().conversations.find(c => c.id === conversationId);
     // Server sends tool_calls in stream.done (includes JSONL-extracted internal
     // tools like sessions_spawn that never fire onToolEvent). Use those when
     // available; fall back to whatever was captured during streaming.
-    const streamingTools = get().streamingMessage?.tools ?? [];
+    const streamingTools = activeRun?.tools ?? [];
     const persistedToolCalls = mergeFinalToolCalls(streamingTools, serverToolCalls);
     // Reasoning persisted to DB when visibility != 'off'. Prefer the
     // server-confirmed value from chat.stream.done; fall back to whatever
     // we accumulated locally during streaming.
-    const streamingThinking = get().streamingMessage?.thinking;
+    const streamingThinking = activeRun?.thinking;
     const finalThinking = thinking ?? (streamingThinking && streamingThinking.length > 0 ? streamingThinking : null);
 
     // Backend echoes DB-assigned ids in `chat.stream.done` so the next
@@ -978,6 +1112,11 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       timestamp: new Date().toISOString(),
       tool_calls: persistedToolCalls,
       thinking: finalThinking,
+      ...(ids?.command && ids.clientTempId ? { message_metadata: {
+        native_command: ids.command, native_context_free_submission_id: ids.clientTempId,
+      } } : {}),
+      ...(errorType === 'native_status_unconfirmed' && ids?.clientTempId
+        ? { message_metadata: { native_status_submission_id: ids.clientTempId } } : {}),
     };
 
     set((state) => {
@@ -996,13 +1135,14 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       updated.set(conversationId, [...nextExisting, assistantMsg]);
 
       const isShort = fullText.split('\n').length <= 3 && !fullText.includes('```');
-      const shouldBubble = state.chatState === 1 && isShort;
+      const selected = state.activeConversationId === conversationId;
+      const shouldBubble = selected && state.chatState === 1 && isShort;
 
       return {
         messages: updated,
-        streamingMessage: null,
-        bubbleMessage: shouldBubble ? assistantMsg : null,
-        chatState: state.chatState === 1 && !isShort ? 2 : state.chatState,
+        ...updateConversationStream(state, conversationId, null),
+        bubbleMessage: selected ? (shouldBubble ? assistantMsg : null) : state.bubbleMessage,
+        chatState: selected && state.chatState === 1 && !isShort ? 2 : state.chatState,
       };
     });
   },
@@ -1021,9 +1161,7 @@ const MOCK_RESPONSES = [
 
 function simulateMockStreaming(
   convId: string,
-  _userText: string,
   get: () => ChatStore,
-  set: (fn: (s: ChatStore) => Partial<ChatStore>) => void,
 ) {
   const fullText = MOCK_RESPONSES[Math.floor(Math.random() * MOCK_RESPONSES.length)]!;
   const words = fullText.split(' ');
@@ -1031,7 +1169,7 @@ function simulateMockStreaming(
 
   // Start streaming after a small delay
   setTimeout(() => {
-    set(() => ({ streamingMessage: { conversationId: convId, tokens: '', thinking: '', isThinking: false, tools: [] } }));
+    get().setStreamingMessage({ conversationId: convId, tokens: '', thinking: '', isThinking: false, tools: [] });
 
     let i = 0;
     const interval = setInterval(() => {
@@ -1041,7 +1179,7 @@ function simulateMockStreaming(
         return;
       }
       accumulated += (accumulated ? ' ' : '') + words[i];
-      set(() => ({ streamingMessage: { conversationId: convId, tokens: accumulated, thinking: '', isThinking: false, tools: [] } }));
+      get().setStreamingMessage({ conversationId: convId, tokens: accumulated, thinking: '', isThinking: false, tools: [] });
       i++;
     }, 20 + Math.random() * 15);
   }, 500);

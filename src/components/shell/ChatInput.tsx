@@ -29,7 +29,7 @@ import { VoiceButton } from '@/components/voice/VoiceButton';
 import { SpeakingIndicator } from '@/components/voice/SpeakingIndicator';
 import { ThinkingLevelIndicator } from './ThinkingLevelIndicator';
 import { useIsMobile } from '@/hooks/use-media-query';
-import { api } from '@/services/api';
+import { uploadChatAttachment } from '@/lib/chat-attachments';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import type { ChatAttachment } from '@/types/chat';
 
@@ -127,16 +127,12 @@ export function ChatInput({ onExpand, onCollapse, showExpand, showCollapse, comp
 
   const uploadFile = useCallback(async (file: File): Promise<ChatAttachment | null> => {
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('parent_folder', '/chat-attachments/');
-      const res = await api.upload<{ data: { id: string; filename: string; mime_type: string; size_bytes: number; filepath: string } }>('/files/upload', formData);
-      const d = res.data;
+      const attachment = await uploadChatAttachment(file);
       let previewUrl: string | undefined;
       if (file.type.startsWith('image/')) {
         previewUrl = URL.createObjectURL(file);
       }
-      return { id: d.id, filename: d.filename, mime_type: d.mime_type, size_bytes: d.size_bytes, filepath: d.filepath, preview_url: previewUrl };
+      return { ...attachment, preview_url: previewUrl };
     } catch (err) {
       console.error('[chat] File upload failed:', err);
       return null;
@@ -593,7 +589,7 @@ export function ChatInput({ onExpand, onCollapse, showExpand, showCollapse, comp
         }
         return (
           <div
-            onClick={isProcessing ? cancelStream : undefined}
+            onClick={isProcessing ? () => cancelStream() : undefined}
             title={title}
             style={{
               width: 10,

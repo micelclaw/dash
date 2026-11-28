@@ -17,6 +17,7 @@ import { DEFAULT_APP_KEYS } from '@/config/app-catalog';
 import { useAppAccessStore } from '@/stores/app-access.store';
 import { useAuthStore } from '@/stores/auth.store';
 import { useIsPhone } from '@/hooks/use-media-query';
+import { personalGatewayManagement } from '@/modules/gateway/tabs/native-gateway-navigation';
 
 // Guard de un único punto (rediseño NAS, Fase 1): si el usuario navega por URL
 // directa a un módulo que NO tiene permitido (opt_in no concedida, o adminOnly
@@ -31,6 +32,8 @@ export function AppAccessGate({ children }: { children: ReactNode }) {
   const isPhone = useIsPhone();
 
   const path = location.pathname;
+  // Sessions uses the personal host. The other Gateway tabs remain admin-only.
+  if (role && personalGatewayManagement(path, location.search)) return <>{children}</>;
   const mod = MODULES
     .filter((m) => m.path && (path === m.path || path.startsWith(m.path + '/')))
     .sort((a, b) => b.path!.length - a.path!.length)[0];

@@ -5,6 +5,40 @@ including a regular npm dependency listed below. This is not a complete inventor
 of npm dependencies or a particular distribution: their own licenses apply, and
 `node_modules/` exists only after dependencies are installed.
 
+## OpenClaw — MIT
+
+- Project: <https://github.com/openclaw/openclaw>
+- Copyright (c) 2026 OpenClaw Foundation
+- License: MIT (full text in `LICENSES/OpenClaw-MIT.txt`)
+- Adapted for the personal Sessions query and result types in
+  `src/modules/gateway/lib/personal-sessions.ts`. Source commit
+  `e31bbf056de321127988ec5c1a36ff1b59297de0`.
+- The React port in `src/modules/chat/openclaw/` uses the same commit.
+  The page split view and its retained sessions come from
+  `ui/src/pages/chat/`, with structural styles from `ui/src/styles/chat/`
+  and the resize divider from `ui/src/components/resizable-divider.ts`.
+- Reused in React Chat under `src/lib/openclaw-chat/`. The
+  `parseSessionDiffPatch`, `pairSessionDiffLines`, `diffLineChangeRanges`
+  and `visitTextDiff` functions come from `ui/src/lib/chat/` at the same
+  commit. Only the independent types and diff routines are included.
+- `workspace-split-layout.ts` adapts panel insertion, removal, selection
+  and geometry from `ui/src/pages/chat/split-layout*.ts` at the same
+  commit. The adaptation connects the same transformations to admitted
+  Dash resources, with workspace-scoped persistence and rendering in React.
+- `workspace-dock.ts` adapts dock directions and size bounds from
+  `ui/src/pages/chat/sidebar-layout-types.ts` and `sidebar-layout-geometry.ts`
+  at the same commit.
+- `composer-dictation.ts` adapts audio encoding/capture and draft selection
+  insertion from `ui/src/pages/chat/talk/audio.ts` and
+  `ui/src/pages/chat/composer-dictation-session.ts` at the same commit.
+
+## TanStack Virtual — MIT
+
+- Project: <https://github.com/TanStack/virtual>
+- `@tanstack/virtual-core` 3.19.2 is the direct, headless dependency used
+  to measure and render the Chat transcript, matching OpenClaw 11.7.
+- License: MIT (full text in `node_modules/@tanstack/virtual-core/LICENSE`).
+
 ## foliate-js — MIT
 
 - Project: <https://github.com/johnfactotum/foliate-js>

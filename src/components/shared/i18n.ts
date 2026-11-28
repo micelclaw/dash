@@ -56,6 +56,7 @@ export const sharedMessages = {
     'shared.assign.none': 'No apps available.',
     'shared.assign.loadError': 'Could not load available apps.',
     'shared.assign.updated': 'Apps updated.',
+    'shared.assign.savedPending':'Assignment saved. Runtime publication could not be confirmed.',
     'shared.assign.updateError': 'Could not update apps.',
     'shared.assign.saveCount': 'Save ({count} apps)',
 
@@ -208,6 +209,7 @@ export const sharedMessages = {
     'shared.assign.none': 'No hay aplicaciones disponibles.',
     'shared.assign.loadError': 'No se pudieron cargar las aplicaciones disponibles.',
     'shared.assign.updated': 'Aplicaciones actualizadas.',
+    'shared.assign.savedPending':'Asignación guardada. Falta confirmar su publicación en el entorno de ejecución.',
     'shared.assign.updateError': 'No se pudieron actualizar las aplicaciones.',
     'shared.assign.saveCount': 'Guardar ({count} aplicaciones)',
 

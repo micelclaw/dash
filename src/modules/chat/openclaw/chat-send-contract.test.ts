@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createChatPaneCommitFence } from './chat-pane-runtime-view.ts';
+import { captureOrdinaryChatSend, matchChatAdmission } from './chat-send-contract.ts';
+import { createChatHistoryOwner } from './chat-history-state.ts';
+import { createChatOutboxAdmissions, projectChatReceipt, runtimeChangedNotice } from './chat-outbox-admissions.ts';
+import type { NativeChatStartup } from '../../../services/openclaw-react-chat.service';
+import { readChatAdmissionEvidence } from '../../../lib/chat-composer-draft.ts';
+import { createChatTurnQueue } from './chat-outbox-queue.ts';
+
+const conversationId = '35122222-ba21-4a56-930e-01561d6ec72e';
+const scope = { principal: 'qa-1', conversationId, sessionKey: `agent:francis:webchat:${conversationId}`, sessionId: 'physical-first' };
+const input = { id: 'submission-one', text: 'Cambiar esto', action: 'queue' as const, createdAt: 1, ordinary: true };
+
+test('snapshots escaped Office reference data at submit; an edit keeps that reference', () => {
+  const surface = { page: 'office', selection: 'A'.repeat(500) + '\\'.repeat(300), detail: { revision: 'v1', range: 'A1:A4' } };
+  let reads = 0;
+  const host = { getWorkContext: () => { reads++; return surface; } };
+  const item = captureOrdinaryChatSend(host, scope, input)!;
+  surface.page = 'calendar';
+  surface.detail.range = 'B2';
+  assert.equal(item.workContext?.page, 'office');
+  assert.equal(item.workContext?.detail?.range, 'A1:A4');
+  assert.ok(item.workContext?.selection?.startsWith('A'));
+  assert.ok(JSON.stringify(item.workContext.selection).length <= 640);
+  assert.equal(Object.isFrozen(item.workContext), true);
+  const edited = captureOrdinaryChatSend(host, scope, { ...input, editedItem: item, text: 'Cambio editado' });
+  assert.deepEqual(edited?.workContext, item.workContext);
+  assert.equal(captureOrdinaryChatSend(host, { ...scope, principal: 'qa-2' }, { ...input, editedItem: item }), null);
+  assert.equal(captureOrdinaryChatSend(host, scope, { ...input, ordinary: false })?.workContext, undefined);
+  assert.equal(reads, 1);
+});
+
+test('only the matching receipt admits input in the same incarnation and actor', () => {
+  const item = captureOrdinaryChatSend({}, scope, input)!;
+  const accepted = { conversation_id: conversationId, client_temp_id: item.id, gateway_run_id: item.id,
+    method: 'chat.send', status: 'started', native_session_id: scope.sessionId };
+  assert.equal(matchChatAdmission(item, scope, { accepted: true }), null);
+  assert.equal(matchChatAdmission(item, scope, { ...accepted, gateway_run_id: 'another-run' }), null);
+  assert.equal(matchChatAdmission(item, scope, { ...accepted, status: 'timeout' }), null);
+  assert.equal(matchChatAdmission(item, scope, { ...accepted, native_session_id: 'other' }), null);
+  assert.equal(matchChatAdmission(item, { ...scope, sessionId: 'physical-second' }, accepted), null);
+  assert.equal(matchChatAdmission(item, { ...scope, principal: 'qa-2' }, accepted), null);
+  assert.deepEqual(matchChatAdmission(item, scope, accepted), { method: 'chat.send', runId: item.id, status: 'started' });
+  const bridged = { ...accepted, method: 'agent', status: 'accepted', gateway_run_id: 'registered-agent-run' };
+  assert.equal(matchChatAdmission(item, scope, { ...bridged, native_session_id: undefined }), null);
+  assert.equal(matchChatAdmission(item, scope, bridged)?.runId, 'registered-agent-run');
+});
+
+test('two consumers cannot send the same unresolved input; a late receipt settles without a retry', async () => {
+  const item = captureOrdinaryChatSend({}, scope, input)!;
+  const receipt = { conversation_id: conversationId, client_temp_id: item.id, gateway_run_id: item.id,
+    native_session_id: scope.sessionId, method: 'chat.send', status: 'started' };
+  let writes = 0;
+  let reads = 0;
+  let receiptAvailable = false;
+  const owner = createChatOutboxAdmissions({ deadlineMs: 1, send: () => { writes++; return true; },
+    readReceipt: async () => { reads++; return receiptAvailable ? receipt : undefined; } });
+  assert.equal(owner.begin(item, scope), true);
+  assert.equal(owner.begin(item, scope), false);
+  assert.equal(owner.observeTerminal(scope, item.id), true);
+  await new Promise<void>(resolve => setTimeout(resolve, 10));
+  assert.equal(owner.snapshot(scope)?.state, 'unconfirmed');
+  assert.equal(owner.snapshot(scope)?.terminal, true);
+  assert.equal(reads, 1);
+  receiptAvailable = true;
+  assert.equal(await owner.reconcile(scope), true);
+  assert.equal(owner.snapshot(scope)?.state, 'admitted');
+  assert.equal(owner.snapshot(scope)?.terminal, true);
+  assert.equal(writes, 1);
+  owner.clear();
+});
+
+test('a lost terminal frame is settled only by a matching durable Gateway result', async () => {
+  const item = captureOrdinaryChatSend({}, scope, input)!;
+  assert.deepEqual(readChatAdmissionEvidence({ method: 'agent', status: 'accepted', runId: 'registered', sessionId: scope.sessionId }),
+    { method: 'agent', status: 'accepted', run: 'registered', session: scope.sessionId });
+  const admitted = { conversation_id: conversationId, client_temp_id: item.id, gateway_run_id: 'registered',
+    native_session_id: scope.sessionId, method: 'agent', status: 'accepted' };
+  const admission = { method: 'agent', status: 'accepted', run_id: 'registered', session_id: scope.sessionId };
+  const terminal = { run_id: 'registered', session_id: scope.sessionId };
+  let receipt = projectChatReceipt(item, { id: item.id, admission, terminal: { ...terminal, run_id: 'other' } }, false);
+  let sends = 0;
+  const owner = createChatOutboxAdmissions({ deadlineMs: 5000, send: () => { sends++; return true; }, readReceipt: async () => receipt });
+  assert.equal(owner.begin(item, scope), true);
+  assert.equal(owner.observeReceipt(scope, admitted), true);
+  assert.equal(await owner.reconcile(scope), false);
+  assert.equal(owner.snapshot(scope)?.terminal, false);
+  assert.equal(projectChatReceipt(item, { id: item.id, admission: { ...admission, session_id: 'other' }, terminal }, false), undefined);
+  receipt = projectChatReceipt(item, { id: item.id, admission, terminal }, false);
+  assert.equal(await owner.reconcile(scope), true);
+  assert.equal(owner.snapshot(scope)?.terminal, true);
+  assert.equal(sends, 1);
+  owner.clear();
+});
+
+test('a durable pre-dispatch rejection releases only the original scope without replaying a queued message', async () => {
+  const item = captureOrdinaryChatSend({ getWorkContext: () => ({ page: 'notes', file: 'original' }) }, scope, input)!;
+  const queued = createChatTurnQueue();
+  queued.enqueue(scope, item);
+  assert(queued.drain(scope, () => true));
+  const rejection = { code: 'CORE_CHAT_RUNTIME_CHANGED', session_id: 'other' };
+  let durable = { id: item.id, rejection };
+  let released = 0;
+  const owner = createChatOutboxAdmissions({ deadlineMs: 200,
+    send: () => assert.fail('checking a failed submission must not send'),
+    readReceipt: async candidate => projectChatReceipt(candidate, durable, false),
+    onRejected: rejected => { released++; queued.hold(rejected.scope, rejected.id, 'corrected-submission'); },
+  });
+  assert(owner.restore(item, scope));
+  assert.equal(await owner.reconcile(scope), false);
+  assert.equal(queued.read(scope)[0]?.state, 'pending');
+  durable = { ...durable, rejection: { ...rejection, session_id: scope.sessionId } };
+  assert.equal(await owner.reconcile(scope), true);
+  assert.deepEqual(owner.snapshot(scope), { item, state: 'rejected', detail: runtimeChangedNotice });
+  assert.equal(await owner.reconcile(scope), false);
+  assert.equal(released, 1);
+  assert.equal(queued.drain(scope, () => assert.fail('automatic retry is forbidden')), false);
+  assert(queued.drain(scope, retry => retry.id === 'corrected-submission' && retry.workContext?.file === 'original', true));
+});
+
+test('the queued owner holds edits and uncertain delivery across panes and reload', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); }, removeItem: (key: string) => { store.delete(key); } };
+  const id = '5377aac0-62a4-4c6c-b4cb-809391492329';
+  const item = captureOrdinaryChatSend({ getWorkContext: () => ({ page: 'notes', file: 'note-a' }) }, scope, { ...input, id })!;
+  const owner = createChatTurnQueue(storage);
+  assert(owner.enqueue(scope, item));
+  assert.equal(owner.enqueue(scope, item), false);
+  assert(owner.beginEdit(scope, id));
+  assert.equal(owner.beginEdit(scope, id), false);
+  assert.equal(owner.hasEdit(scope.principal, scope.conversationId), true);
+  assert.equal(owner.hasEdit('other-actor', scope.conversationId), false);
+  assert.equal(owner.remove(scope, id), false);
+  assert.equal(owner.drain(scope, () => assert.fail('an edited item cannot dispatch')), false);
+  assert(owner.replace(scope, { ...item, text: 'edited', workContext: { page: 'notes', file: 'note-b' } }));
+  owner.endEdit(scope, id);
+  assert.equal(owner.hasEdit(scope.principal, scope.conversationId), false);
+  let dispatched = 0;
+  assert(owner.drain(scope, sent => { dispatched++; assert.equal(sent.workContext?.file, 'note-a'); return true; }));
+  assert.equal(owner.drain(scope, () => assert.fail('one pending dispatch per item')), false);
+  const restored = createChatTurnQueue(storage);
+  assert.equal(restored.read(scope)[0]?.state, 'pending');
+  assert.equal(restored.drain(scope, () => assert.fail('reload must not resend'), true), false);
+  assert.equal(restored.read({ ...scope, principal: 'other-actor' }).length, 0);
+  assert.equal(restored.read({ ...scope, sessionId: 'replacement' }).length, 0);
+  assert.equal(restored.remove(scope, id), false);
+  assert.equal(restored.remove(scope, id, true), true);
+  assert.equal(dispatched, 1);
+});
+
+test('queue ordering never passes an uncertain head and preserves the captured source after reload', () => {
+  const entries = new Map<string, string>();
+  const persistence = { getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); }, removeItem: (key: string) => { entries.delete(key); } };
+  const queue = createChatTurnQueue(persistence);
+  const first = '5377aac0-62a4-4c6c-b4cb-809391492329';
+  const second = '5377aac0-62a4-4c6c-b4cb-809391492330';
+  for (const id of [first, second]) queue.enqueue(scope, captureOrdinaryChatSend({
+    getWorkContext: () => ({ page: 'notes', file: id }),
+  }, scope, { ...input, id })!);
+  assert(queue.move(scope, second, -1));
+  assert(queue.drain(scope, sent => sent.id === second && sent.workContext?.file === second));
+  assert.equal(queue.move(scope, first, -1), false);
+  const restored = createChatTurnQueue(persistence).read(scope);
+  assert.deepEqual(restored.map(row => [row.item.id, row.item.workContext?.file, row.state]),
+    [[second,second,'pending'], [first,first,'held']]);
+});
+
+test('hidden DOM commit is parked, completed at reveal and cancelled when a pane is disposed', async () => {
+  const fence = createChatPaneCommitFence();
+  let result: boolean | undefined;
+  const work = fence.awaitDomCommit().then(value => { result = value; });
+  fence.commitRender(false, () => assert.fail('hidden pane is parked'));
+  await Promise.resolve();
+  assert.equal(result, undefined);
+  fence.commitRender(true, () => assert.equal(result, undefined));
+  await work;
+  assert.equal(result, true);
+  const later = fence.awaitDomCommit();
+  fence.dispose();
+  assert.equal(await later, false);
+  assert.equal(await fence.awaitDomCommit(), false);
+});
+
+test('history waits for presentation and rejects a previous connection or revoked result', async () => {
+  const requests: { signal: AbortSignal; complete: (snapshot: NativeChatStartup) => void }[] = [];
+  const history = createChatHistoryOwner(scope, (_id, signal) =>
+    new Promise(complete => { requests.push({ signal, complete }); }));
+  const historyResult = (session_id: string) => ({ session_key: scope.sessionKey, session_id, history: { messages: [] } });
+  history.present({ connected: true, presented: false, epoch: 1 });
+  assert.equal(history.snapshot().phase, 'pending-presentation');
+  assert.equal(requests.length, 0);
+  history.present({ connected: true, presented: true, epoch: 1 });
+  history.present({ connected: false, presented: true, epoch: 1 });
+  assert.equal(requests[0]?.signal.aborted, true);
+  history.present({ connected: true, presented: true, epoch: 2 });
+  requests[0]?.complete(historyResult('old'));
+  requests[1]?.complete(historyResult('current'));
+  await Promise.resolve();
+  assert.equal(history.snapshot().snapshot?.session_id, 'current');
+  history.refresh();
+  history.revoke();
+  requests[2]?.complete(historyResult('revoked'));
+  await Promise.resolve();
+  assert.deepEqual(history.snapshot(), { phase: 'denied' });
+  history.dispose();
+});

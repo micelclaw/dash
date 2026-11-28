@@ -1,5 +1,5 @@
 import { useAuthStore } from '@/stores/auth.store';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy, SortableContext } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -38,7 +38,8 @@ export function NativeCanvasHub({ onSelectConversation }: { onSelectConversation
   </div>;
 }
 
-export function NativeCanvasBoardPanel({ conversationId, onSelectConversation }: { conversationId: string; onSelectConversation?: (conversationId: string) => void }) {
+export function NativeCanvasBoardPanel({ conversationId, onSelectConversation, sendWidgetPrompt }: { conversationId: string;
+  onSelectConversation?: (conversationId: string) => void; sendWidgetPrompt?: (text: string) => boolean }) {
   const state = useNativeCanvasBoardStore((s) => s.byConversation.get(conversationId));
   const previews = useNativeCanvasBoardStore((s) => s.previews.get(conversationId) ?? EMPTY_NATIVE_CANVAS_PREVIEWS);
   const setLoading = useNativeCanvasBoardStore((s) => s.setLoading);
@@ -69,6 +70,7 @@ export function NativeCanvasBoardPanel({ conversationId, onSelectConversation }:
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const load = async () => {
+    if (useNativeCanvasBoardStore.getState().byConversation.get(conversationId)?.loading) return;
     const requestEpoch = setLoading(conversationId);
     const generation = useAuthStore.getState().sessionGeneration;
     const current = () => useAuthStore.getState().sessionGeneration === generation && useNativeCanvasBoardStore.getState().byConversation.get(conversationId)?.epoch === requestEpoch;
@@ -175,11 +177,11 @@ export function NativeCanvasBoardPanel({ conversationId, onSelectConversation }:
     if (source < 0 || target < 0) return;
     void mutateBoard({ kind: 'widget_move', name: active, tabId: activeTabId ?? undefined, position: target });
   };
-  return <div className="native-canvas-board-container" data-board-revision={state.revision ?? ''} style={{ padding: 14, overflow: 'auto' }}><DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleWidgetDrag}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}><span>DASHBOARD · ESTA CONVERSACIÓN</span><span style={{ display: 'flex', gap: 6 }}><NativeCanvasGallery activeConversationId={conversationId} onSelectConversation={onSelectConversation} />{canManage && <NativeCanvasMembers conversationId={conversationId} />}<button onClick={() => void toggleActivity()}><Activity size={13} /> Actividad</button></span></div>{tabs.length > 0 && <nav aria-label="Pestañas del dashboard" style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 10 }}>{tabs.map((tab, index) => { const tabId = typeof tab.tab_id === 'string' ? tab.tab_id : String(index); const title = typeof tab.title === 'string' ? tab.title : `Pestaña ${index + 1}`; return <span key={tabId} style={{ display: 'inline-flex', gap: 2 }}><button aria-pressed={tabId === activeTabId} onClick={() => setSelectedTabId(tabId)}>{title}</button><button type="button" aria-label={`Renombrar ${title}`} title="Renombrar pestaña" onClick={() => { setTabTitle(title); setTabDialog({ mode: 'rename', tabId }); }}><Pencil size={12} /></button></span>; })}<button type="button" onClick={() => { setTabTitle(''); setTabDialog({ mode: 'create' }); }}>+ Pestaña</button></nav>}<SortableContext items={visibleWidgets.map((widget) => String(widget.name ?? ''))} strategy={verticalListSortingStrategy}><div className="native-canvas-board-grid">
+  return <div className="native-canvas-board-container" data-board-revision={state.revision ?? ''} style={{ padding: 14, overflow: 'auto' }}><DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleWidgetDrag}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}><span>DASHBOARD · ESTA CONVERSACIÓN</span><span style={{ display: 'flex', gap: 6 }}><NativeCanvasGallery activeConversationId={conversationId} onSelectConversation={onSelectConversation} />{canManage && <NativeCanvasMembers conversationId={conversationId} />}<button onClick={() => void toggleActivity()}><Activity size={13} /> Actividad</button></span></div>{(tabs.length > 0 || canEdit) && <nav aria-label="Pestañas del dashboard" style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 10 }}>{tabs.map((tab, index) => { const tabId = typeof tab.tab_id === 'string' ? tab.tab_id : String(index); const title = typeof tab.title === 'string' ? tab.title : `Pestaña ${index + 1}`; return <span key={tabId} style={{ display: 'inline-flex', gap: 2 }}><button aria-pressed={tabId === activeTabId} onClick={() => setSelectedTabId(tabId)}>{title}</button>{canEdit && <button type="button" aria-label={`Renombrar ${title}`} title="Renombrar pestaña" onClick={() => { setTabTitle(title); setTabDialog({ mode: 'rename', tabId }); }}><Pencil size={12} /></button>}</span>; })}{canEdit && <button type="button" onClick={() => { setTabTitle(''); setTabDialog({ mode: 'create' }); }}>+ Pestaña</button>}</nav>}<SortableContext items={visibleWidgets.map((widget) => String(widget.name ?? ''))} strategy={verticalListSortingStrategy}><div className="native-canvas-board-grid">
     {widgets.length === 0 && previews.length === 0 && <div style={{ ...emptyStyle, gridColumn: '1 / -1' }}><LayoutDashboard size={18} />Aún no hay dashboard. Pide un informe o fija un preview.</div>}{visibleWidgets.map((widget, index) => <SortableWidget key={String(widget.name ?? index)} id={String(widget.name ?? index)} sizeW={Number(widget.size_w ?? 12)}><section style={cardStyle} data-canvas-frame={canvasWidgetFrame(widget)} data-canvas-position={Number(widget.position ?? 0)} data-canvas-size-w={Number(widget.size_w ?? 4)}><div style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span className="canvas-widget-drag-handle" title={canEdit ? 'Arrastra para reorganizar' : 'Solo lectura'}><GripVertical size={15} /></span><strong>{typeof widget.title === 'string' ? widget.title : typeof widget.name === 'string' ? widget.name : 'Widget'}</strong></div>{widget.plugin_kind === 'session:report' ? <NativeCanvasReport props={widget.props} /> : typeof widget.name === 'string' ? <NativeCanvasWidgetFrame conversationId={conversationId} name={widget.name} title={typeof widget.title === 'string' ? widget.title : widget.name} onPrompt={(text) => {
-      if (activeConversationId !== conversationId) throw new Error('Abre esta conversación antes de enviar el prompt del widget');
+      if (!sendWidgetPrompt && activeConversationId !== conversationId) throw new Error('Abre esta conversación antes de enviar el prompt del widget');
       if (!window.confirm(`El widget quiere enviar este mensaje a la conversación:\n\n${text}`)) return false;
-      return sendMessage(text).accepted;
+      return sendWidgetPrompt ? sendWidgetPrompt(text) : sendMessage(text).accepted;
     }} /> : <p style={hintStyle}>Widget sin nombre válido.</p>}{typeof widget.name === 'string' && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>{canEdit && <><button type="button" onClick={() => void mutateBoard({ kind: 'widget_move', name: widget.name, tabId: activeTabId ?? undefined, position: Math.max(0, index - 1) })} disabled={index === 0}>↑ Mover</button><button type="button" onClick={() => void mutateBoard({ kind: 'widget_move', name: widget.name, tabId: activeTabId ?? undefined, position: index + 1 })}>↓ Mover</button><button type="button" onClick={() => void mutateBoard({ kind: 'widget_resize', name: widget.name, sizeW: Math.min(12, Number(widget.size_w ?? 4) + 1), sizeH: Math.min(20, Number(widget.size_h ?? 3) + 1) })}>Ampliar</button><button type="button" onClick={() => void mutateBoard({ kind: 'widget_resize', name: widget.name, sizeW: Math.max(1, Number(widget.size_w ?? 4) - 1), sizeH: Math.max(1, Number(widget.size_h ?? 3) - 1) })}>Reducir</button><button type="button" onClick={() => void mutateBoard({ kind: 'widget_remove', name: widget.name })}>Quitar</button></>}<span style={hintStyle}>Los permisos del widget se revisan en el chat.</span></div>}</section></SortableWidget>)}
     {previews.map((preview) => <section key={preview.viewId} style={{ ...cardStyle, gridColumn: '1 / -1' }}><strong>{preview.title ?? 'Preview'}</strong><button type="button" onClick={() => void openPreview(preview.documentId, preview.title)} style={{ marginTop: 8 }}>Abrir preview</button></section>)}
   </div></SortableContext>{mutationError && <p style={hintStyle}>{mutationError}</p>}{documentError && <p style={hintStyle}>{documentError}</p>}{document && <><NativeCanvasDocumentFrame document={document} /><div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}><button onClick={() => void exportDocument('html')}><Download size={14} /> HTML</button><button onClick={() => void exportDocument('pdf')}>PDF</button><button onClick={() => void exportDocument('png')}>PNG</button><button onClick={() => void exportDocument('svg')}>SVG</button><button onClick={() => void exportDocument('json')}>JSON</button><button onClick={() => void exportDocument('report')}>Informe</button></div>{exportMessage && <p style={hintStyle}>{exportMessage}</p>}</>}{activityOpen && <section style={{ marginTop: 14, borderTop: '1px solid var(--border)', paddingTop: 10 }}><strong style={{ fontSize: 12 }}>ACTIVIDAD</strong>{activityError ? <p style={hintStyle}>{activityError}</p> : activity === null ? <p style={hintStyle}>Cargando…</p> : activity.length === 0 ? <p style={hintStyle}>Aún no hay actividad.</p> : <ol style={{ paddingLeft: 18 }}>{activity.map((item) => <li key={item.id} style={hintStyle}>{new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(item.created_at))} · {humanizeActivity(item)}</li>)}</ol>}</section>}<Dialog open={tabDialog !== null} onOpenChange={(open) => { if (!open) setTabDialog(null); }}><DialogContent><DialogHeader><DialogTitle>{tabDialog?.mode === 'rename' ? 'Renombrar pestaña' : 'Nueva pestaña'}</DialogTitle></DialogHeader><input aria-label="Nombre de la pestaña" autoFocus value={tabTitle} maxLength={80} onChange={(event) => setTabTitle(event.target.value)} style={{ ...inputStyle, width: '100%', boxSizing: 'border-box' }} onKeyDown={(event) => { if (event.key === 'Enter') void saveTab(); }} /><DialogFooter><Button variant="outline" onClick={() => setTabDialog(null)}>Cancelar</Button><Button disabled={!tabTitle.trim() || !canEdit} onClick={() => void saveTab()}>Guardar</Button></DialogFooter></DialogContent></Dialog></DndContext></div>;
@@ -331,25 +333,37 @@ export function NativeCanvasDocumentFrame({ document }: { document: NativeCanvas
 }
 
 /** Two opaque frames keep widget code away from Dash and the Core auth surface. */
-function NativeCanvasWidgetFrame({ conversationId, name, title, onPrompt }: { conversationId: string; name: string; title: string; onPrompt: (text: string) => boolean }) {
+export function NativeCanvasWidgetFrame({ conversationId, name, title, onPrompt, presented = true }: {
+  conversationId: string; name: string; title: string; onPrompt: (text: string) => boolean; presented?: boolean;
+}) {
   const [view, setView] = useState<NativeCanvasWidgetView | null>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const outerFrame = useRef<HTMLIFrameElement>(null);
+  const sendPrompt = useEffectEvent(onPrompt);
+  const isPresented = useEffectEvent(() => presented);
   useEffect(() => {
     let active = true;
-    setView(null); setHtml(null); setError(null);
-    void nativeCanvasService.createWidgetView(conversationId, name)
-      .then(async (nextView) => {
-        const nextHtml = await nativeCanvasService.widgetHtml(conversationId, name, nextView.frameId);
-        if (active) { setView(nextView); setHtml(nextHtml); }
-      })
-      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'No se pudo abrir el widget'); });
+    // Only a retained mount needs a view lease. StrictMode can clean up and
+    // replay this effect before its first microtask.
+    queueMicrotask(() => {
+      if (!active) return;
+      setView(null); setHtml(null); setError(null);
+      void nativeCanvasService.createWidgetView(conversationId, name)
+        .then(async (nextView) => {
+          if (!active) return;
+          const nextHtml = await nativeCanvasService.widgetHtml(conversationId, name, nextView.frameId);
+          if (active) { setView(nextView); setHtml(nextHtml); }
+        })
+        .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'No se pudo abrir el widget'); });
+    });
     return () => { active = false; };
   }, [conversationId, name]);
   useEffect(() => {
     if (!view) return;
+    let active = true;
     const respond = (id: string, ok: boolean, result?: unknown, message?: string) => {
+      if (!active) return;
       outerFrame.current?.contentWindow?.postMessage({ type: 'micelclaw:canvas-bridge-response', frame_id: view.frameId, id, ok, ...(ok ? { result } : { error: message ?? 'Widget request failed' }) }, '*');
     };
     const handler = (event: MessageEvent<unknown>) => {
@@ -359,22 +373,26 @@ function NativeCanvasWidgetFrame({ conversationId, name, title, onPrompt }: { co
       // Keep the narrowed value outside asynchronous callbacks below.
       // `data` originates in an untrusted postMessage event.
       const requestId = data.id;
+      if (!isPresented()) { respond(requestId, false, undefined, 'El widget no está activo'); return; }
       if (data.method === 'prompt.send') {
         const params = data.params && typeof data.params === 'object' && !Array.isArray(data.params) ? data.params as Record<string, unknown> : {};
         if (typeof params.text !== 'string' || !params.text.trim() || params.text.length > 8_000) { respond(data.id, false, undefined, 'Prompt de widget inválido'); return; }
-        try { respond(data.id, onPrompt(params.text.trim())); } catch (cause) { respond(data.id, false, undefined, cause instanceof Error ? cause.message : 'Prompt de widget rechazado'); }
+        try { respond(data.id, sendPrompt(params.text.trim())); } catch (cause) { respond(data.id, false, undefined, cause instanceof Error ? cause.message : 'Prompt de widget rechazado'); }
         return;
       }
       let command: NativeCanvasBridgeCommand;
       try { command = commandForWidgetBridge(data.method, data.params); }
       catch (cause) { respond(data.id, false, undefined, cause instanceof Error ? cause.message : 'Widget command rejected'); return; }
       void nativeCanvasService.bridgeWidget(conversationId, name, view.frameId, command)
-        .then((result) => respond(requestId, true, result))
+        .then((result) => isPresented() ? respond(requestId, true, result) : respond(requestId, false, undefined, 'El widget no está activo'))
         .catch((cause) => respond(requestId, false, undefined, cause instanceof Error ? cause.message : 'Widget command failed'));
     };
     window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
-  }, [conversationId, name, onPrompt, view]);
+    return () => {
+      active = false;
+      window.removeEventListener('message', handler);
+    };
+  }, [conversationId, name, view]);
   if (error) return <p style={hintStyle}>{error}</p>;
   if (!view || !html) return <p style={hintStyle}>Cargando widget…</p>;
   const escapedHtml = JSON.stringify(html).replace(/</g, '\\u003c');
@@ -393,7 +411,7 @@ function commandForWidgetBridge(method: string, rawParams: unknown): NativeCanva
 }
 
 /** The 9.4 native report is structured data, never arbitrary report HTML. */
-function NativeCanvasReport({ props }: { props: unknown }) {
+export function NativeCanvasReport({ props }: { props: unknown }) {
   const blocks = props && typeof props === 'object' && !Array.isArray(props) && Array.isArray((props as Record<string, unknown>).blocks)
     ? (props as { blocks: unknown[] }).blocks : [];
   if (blocks.length === 0) return <p style={hintStyle}>Informe nativo sin bloques visibles.</p>;

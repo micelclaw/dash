@@ -35,13 +35,14 @@ interface AssignAppsModalProps {
   agentAvatar?: string;
   /** Current skill IDs assigned to the agent */
   currentSkillIds: string[];
+  initialSkillId?:string;
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
 
 export function AssignAppsModal({
-  agentId, agentName, agentAvatar, currentSkillIds, open, onClose, onSaved,
+  agentId, agentName, agentAvatar, currentSkillIds, initialSkillId, open, onClose, onSaved,
 }: AssignAppsModalProps) {
   const { t } = useI18n();
   const [available, setAvailable] = useState<AvailableSkill[]>([]);
@@ -67,12 +68,14 @@ export function AssignAppsModal({
           if (match) initialSelected.add(match.id);
           else initialSelected.add(skillId); // keep as-is if no match
         }
+        const target=initialSkillId&&res.data.find(skill=>skill.id===initialSkillId);
+        if(target){initialSelected.add(target.id);setSearch(target.name);}
         setSelected(initialSelected);
       })
       .catch(() => toast.error(t('shared.assign.loadError')))
       .finally(() => setLoading(false));
     setSearch('');
-  }, [open, currentSkillIds, t]);
+  }, [open, currentSkillIds, initialSkillId, t]);
 
   const toggleSkill = useCallback((id: string) => {
     setSelected(prev => {
@@ -85,11 +88,19 @@ export function AssignAppsModal({
   const handleSave = useCallback(async () => {
     setSaving(true);
     try {
-      await api.patch(`/managed-agents/${agentId}/skills`, { skills: [...selected] });
+      await api.patch(`/managed-agents/${agentId}/skills`, { skills: [...selected] },{timeout:120_000});
       toast.success(t('shared.assign.updated'));
       onSaved();
       onClose();
     } catch {
+      // Publication can fail after Core has committed the actor's selection.
+      try {
+        const {data}=await api.get<{data:{skills:Array<{id:string;skill_id?:string}>}}>(`/managed-agents/${agentId}`);
+        const actual=new Set(data.skills.map(skill=>skill.skill_id??skill.id));
+        if(actual.size===selected.size&&[...selected].every(id=>actual.has(id))){
+          toast.warning(t('shared.assign.savedPending'));onSaved();onClose();return;
+        }
+      } catch { /* Keep the editor open when the writer cannot be confirmed. */ }
       toast.error(t('shared.assign.updateError'));
     } finally {
       setSaving(false);

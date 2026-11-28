@@ -1,0 +1,28 @@
+export const clawInstallMessages={
+  en:{
+    'micelhub.claw.updated':'Application version updated.',
+    'micelhub.claw.projectionPending':'Package files were saved, but skills or tools still need reconciliation. The operation has not been retried.',
+    'micelhub.claw.reviewUpdate':'Review .claw update','micelhub.claw.reviewInstall':'Review .claw installation',
+    'micelhub.claw.installed':'Installed version','micelhub.claw.selected':'Selected version','micelhub.claw.absent':'Not installed',
+    'micelhub.claw.currentState':'Current state','micelhub.claw.active':'Active','micelhub.claw.inactive':'Inactive',
+    'micelhub.claw.requires':'Requirements','micelhub.claw.permissions':'Declared permissions','micelhub.claw.noneDeclared':'No permissions declared',
+    'micelhub.claw.added':'Added','micelhub.claw.removed':'Removed','micelhub.claw.previousUnknown':'Previous permission details are unavailable.',
+    'micelhub.claw.preserve':'The update preserves data and the current active or inactive state. A restart may be needed to load the changes.',
+    'micelhub.claw.explicitInstall':'Confirm to install this exact downloaded package. A restart may be needed to load it.',
+    'micelhub.claw.changed':'The package, installation or authority could not be confirmed. Refresh the catalog and review the action again.',
+    'micelhub.claw.unavailable':'No safe installation or newer comparable update is available for this selection.',
+  },
+  es:{
+    'micelhub.claw.updated':'Versión de la aplicación actualizada.',
+    'micelhub.claw.projectionPending':'Los archivos se han guardado, pero falta reconciliar skills o herramientas. La operación no se ha repetido.',
+    'micelhub.claw.reviewUpdate':'Revisar actualización .claw','micelhub.claw.reviewInstall':'Revisar instalación .claw',
+    'micelhub.claw.installed':'Versión instalada','micelhub.claw.selected':'Versión elegida','micelhub.claw.absent':'Sin instalar',
+    'micelhub.claw.currentState':'Estado actual','micelhub.claw.active':'Activa','micelhub.claw.inactive':'Inactiva',
+    'micelhub.claw.requires':'Requisitos','micelhub.claw.permissions':'Permisos declarados','micelhub.claw.noneDeclared':'Sin permisos declarados',
+    'micelhub.claw.added':'Añadidos','micelhub.claw.removed':'Retirados','micelhub.claw.previousUnknown':'No se dispone del detalle de permisos anterior.',
+    'micelhub.claw.preserve':'La actualización conserva los datos y el estado activo o inactivo actual. Puede requerir un reinicio para cargar los cambios.',
+    'micelhub.claw.explicitInstall':'Confirma para instalar este paquete descargado concreto. Puede requerir un reinicio para cargarlo.',
+    'micelhub.claw.changed':'No se pudo confirmar el paquete, la instalación o la autoridad. Actualiza el catálogo y revisa la acción de nuevo.',
+    'micelhub.claw.unavailable':'Esta selección no permite una instalación segura ni una actualización superior comparable.',
+  },
+} as const;

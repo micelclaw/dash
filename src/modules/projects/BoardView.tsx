@@ -31,6 +31,9 @@ import { EntityShareModal } from '@/components/shared/EntityShareModal';
 import { ShortcutsOverlay } from './components/ShortcutsOverlay';
 import { useKanbanKeyboard } from './hooks/use-kanban-keyboard';
 import type { Column } from './types';
+import { loadProjectCard } from '@/services/projects.service';
+import { useAuthStore } from '@/stores/auth.store';
+import { toast } from 'sonner';
 
 export function Component() {
   const { boardId } = useParams<{ boardId: string }>();
@@ -89,13 +92,24 @@ export function Component() {
   useOriginRefresh('tasks', () => boardId ? fetchFullBoard(boardId) : undefined);
 
   // Handle ?card= query param (e.g. from calendar navigation)
+  const linkedCardId = searchParams.get('card');
   useEffect(() => {
-    const cardId = searchParams.get('card');
-    if (cardId && !boardLoading) {
-      selectCard(cardId);
-      setSearchParams({}, { replace: true });
-    }
-  }, [searchParams, setSearchParams, selectCard, boardLoading]);
+    if (!boardId || !linkedCardId || boardLoading || useProjectsStore.getState().boardLoading) return;
+    const request = new AbortController();
+    const generation = useAuthStore.getState().sessionGeneration;
+    const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === generation
+      && useProjectsStore.getState().activeBoardId === boardId;
+    void loadProjectCard(boardId, linkedCardId, request.signal).then((card) => {
+      if (!current()) return;
+      useProjectsStore.setState((state) => ({ cards: { ...state.cards, [card.id]: card } }));
+      selectCard(card.id);
+    }).catch(() => {
+      if (current()) toast.error('La tarjeta ya no está disponible.');
+    }).finally(() => {
+      if (current()) setSearchParams({}, { replace: true });
+    });
+    return () => request.abort();
+  }, [boardId, linkedCardId, setSearchParams, selectCard, boardLoading]);
 
   // Listen for kanban WebSocket events
   const wsEvent = useWebSocket('kanban.*');

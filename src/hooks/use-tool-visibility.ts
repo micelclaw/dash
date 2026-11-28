@@ -10,8 +10,9 @@
  * https://micelclaw.com
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { DEFAULT_VISIBILITY, type ToolVisibility, type Preset } from '@/config/tool-rendering';
+import { useAuthStore } from '@/stores/auth.store';
 
 const LS_KEY = 'claw-tool-visibility';
 
@@ -25,12 +26,16 @@ type VisibilityStorage = {
   visibility: ToolVisibility;
   activeProfileId: string | null;
   profiles: VisibilityProfile[];
+  transcript: TranscriptView;
 };
+type TranscriptView = { reasoning: boolean; tools: boolean; commentary: boolean; progress: boolean; collapseProgress: boolean };
+const DEFAULT_TRANSCRIPT: TranscriptView = { reasoning: true, tools: true, commentary: true, progress: true, collapseProgress: false };
 
 const DEFAULT_STORAGE: VisibilityStorage = {
   visibility: DEFAULT_VISIBILITY,
   activeProfileId: null,
   profiles: [],
+  transcript: DEFAULT_TRANSCRIPT,
 };
 
 function isVisibility(value: unknown): value is ToolVisibility {
@@ -39,12 +44,31 @@ function isVisibility(value: unknown): value is ToolVisibility {
   return preset === 'minimal' || preset === 'default' || preset === 'verbose' || preset === 'custom';
 }
 
-function readFromStorage(): VisibilityStorage {
+function normalizedVisibility(value: ToolVisibility): ToolVisibility {
+  const names = (items: unknown) => Array.isArray(items)
+    ? [...new Set(items.filter((item): item is string => typeof item === 'string' && item.length > 0 && item.length <= 240)
+      .map((item) => item.toLowerCase()))]
+    : undefined;
+  return {
+    preset: value.preset,
+    enabledOverrides: names(value.enabledOverrides),
+    disabledOverrides: names(value.disabledOverrides),
+  };
+}
+
+function readFromStorage(key: string | null): string | null {
+  if (!key) return null;
   try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return DEFAULT_STORAGE;
-    const parsed = JSON.parse(raw) as ToolVisibility | Partial<VisibilityStorage>;
-    if (isVisibility(parsed)) return { ...DEFAULT_STORAGE, visibility: parsed };
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function parseStorage(raw: string | null): VisibilityStorage {
+  if (!raw) return DEFAULT_STORAGE;
+  try {
+    const parsed = JSON.parse(raw) as Partial<VisibilityStorage>;
     if (!parsed || typeof parsed !== 'object' || !isVisibility(parsed.visibility)) return DEFAULT_STORAGE;
     const profiles = Array.isArray(parsed.profiles)
       ? parsed.profiles.filter((profile): profile is VisibilityProfile => Boolean(
@@ -52,30 +76,42 @@ function readFromStorage(): VisibilityStorage {
         && typeof (profile as VisibilityProfile).id === 'string'
         && typeof (profile as VisibilityProfile).name === 'string'
         && isVisibility((profile as VisibilityProfile).visibility),
-      ))
+      )).map((profile) => ({ ...profile, visibility: normalizedVisibility(profile.visibility) }))
       : [];
     const activeProfileId = typeof parsed.activeProfileId === 'string' && profiles.some((profile) => profile.id === parsed.activeProfileId)
       ? parsed.activeProfileId
       : null;
-    return { visibility: parsed.visibility, profiles, activeProfileId };
+    const transcript = parsed.transcript;
+    return { visibility: normalizedVisibility(parsed.visibility), profiles, activeProfileId,
+      transcript: { reasoning: transcript?.reasoning !== false, tools: transcript?.tools !== false, commentary: transcript?.commentary !== false,
+        progress: transcript?.progress !== false, collapseProgress: transcript?.collapseProgress === true } };
   } catch {
     return DEFAULT_STORAGE;
   }
 }
 
-function writeToStorage(value: VisibilityStorage): void {
-  try { localStorage.setItem(LS_KEY, JSON.stringify(value)); } catch { /* ignore */ }
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  window.addEventListener('storage', listener);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener('storage', listener);
+  };
 }
 
-const listeners = new Set<(value: VisibilityStorage) => void>();
-function notify(value: VisibilityStorage) {
-  for (const listener of listeners) listener(value);
+function writeToStorage(key: string, value: VisibilityStorage): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    return;
+  }
+  listeners.forEach((listener) => listener());
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === LS_KEY) notify(readFromStorage());
-  });
+function storageKey(owner: string | null): string | null {
+  // The original preference did not record a principal.
+  return owner ? `${LS_KEY}:v2:${encodeURIComponent(owner)}` : null;
 }
 
 function createProfileId(): string {
@@ -92,26 +128,29 @@ export function useToolVisibility(): {
   createVisibilityProfile: (name: string) => VisibilityProfile | null;
   toggleTool: (name: string, enabled: boolean) => void;
   clearToolOverride: (name: string) => void;
+  transcript: TranscriptView;
+  setTranscriptView: (key: keyof TranscriptView, show: boolean) => void;
   reset: () => void;
 } {
-  const [storage, setStorage] = useState<VisibilityStorage>(() => readFromStorage());
-
-  useEffect(() => {
-    const listener = (value: VisibilityStorage) => setStorage(value);
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
-  }, []);
+  const owner = useAuthStore((state) =>
+    state.isAuthenticated && state.logoutState === 'idle' ? state.user?.id ?? null : null,
+  );
+  const key = storageKey(owner);
+  const getSnapshot = useCallback(() => readFromStorage(key), [key]);
+  const raw = useSyncExternalStore(subscribe, getSnapshot, () => null);
+  const storage = useMemo(() => parseStorage(raw), [raw]);
 
   const persist = useCallback((next: VisibilityStorage) => {
-    writeToStorage(next);
-    setStorage(next);
-    notify(next);
-  }, []);
+    const current = useAuthStore.getState();
+    if (key && current.isAuthenticated && current.user?.id === owner && current.logoutState === 'idle') {
+      writeToStorage(key, next);
+    }
+  }, [key, owner]);
 
   const updateVisibility = useCallback((visibility: ToolVisibility, detachProfile = false) => {
     const activeProfileId = detachProfile ? null : storage.activeProfileId;
     const profiles = storage.profiles.map((profile) => profile.id === activeProfileId ? { ...profile, visibility } : profile);
-    persist({ visibility, profiles, activeProfileId });
+    persist({ ...storage, visibility, profiles, activeProfileId });
   }, [persist, storage]);
 
   const setPreset = useCallback((preset: Preset) => {
@@ -145,7 +184,6 @@ export function useToolVisibility(): {
     }
     updateVisibility({
       ...storage.visibility,
-      preset: 'custom',
       enabledOverrides: Array.from(enabledOverrides),
       disabledOverrides: Array.from(disabledOverrides),
     });
@@ -160,7 +198,10 @@ export function useToolVisibility(): {
     });
   }, [storage.visibility, updateVisibility]);
 
-  const reset = useCallback(() => persist(DEFAULT_STORAGE), [persist]);
+  const reset = useCallback(() => persist({ ...DEFAULT_STORAGE, transcript: storage.transcript }), [persist, storage.transcript]);
+  const setTranscriptView = useCallback((key: keyof TranscriptView, show: boolean) => {
+    persist({ ...storage, transcript: { ...storage.transcript, [key]: show } });
+  }, [persist, storage]);
 
   return {
     visibility: storage.visibility,
@@ -171,6 +212,8 @@ export function useToolVisibility(): {
     createVisibilityProfile,
     toggleTool,
     clearToolOverride,
+    transcript: storage.transcript,
+    setTranscriptView,
     reset,
   };
 }

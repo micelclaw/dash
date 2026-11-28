@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createChatHistoryOwner } from './chat-history-state.ts';
+import { coalesceChatActivity, groupChatHistory } from './chat-thread-grouping.ts';
+import { coalesceAgentRunFrames, splitActiveRunActivity } from './chat-agent-run-grouping.ts';
+import { projectNativeHistoryActivity } from './chat-history-activity.ts';
+import { stripInternalRuntimeContext } from './chat-display-text.ts';
+import type { NativeChatPendingInput, NativeChatStartup } from '../../../services/openclaw-react-chat.service';
+
+const route = { principal: 'qa-ordinary', conversationId: 'conversation' };
+const session_key = 'agent:qa:webchat:conversation';
+const row = (id: string, text: string) => ({ role: 'user', content: text, __openclaw: { id } });
+const snapshot = (session_id: string, messages: unknown[], olderCursor?: string) =>
+  ({ session_key, session_id, history: { messages, olderCursor } });
+
+test('shared pending input custody pages once and checks an uncertain dismissal by reading only', async () => {
+  const cancelled: NativeChatPendingInput = { id: 'cancelled', state: 'cancelled', queued: false, accepted_at: 100, text: 'Primer mensaje' };
+  const active: NativeChatPendingInput = { id: 'live', state: 'queued', queued: true, accepted_at: 110, text: 'En cola' };
+  const current: NativeChatStartup = { ...snapshot('durable', [row('past', 'Historial')]), access: 'owner',
+    pending_inputs: { items: [active, cancelled], total: 3, next_before: 90, queued_count: 1 } };
+  let writes = 0;
+  let reads = 0;
+  let pageReads = 0;
+  const owner = createChatHistoryOwner(route, async () => {
+    reads++;
+    return current;
+  }, undefined, {
+    read: async (scope, before) => {
+      assert.deepEqual(scope, { conversationId: route.conversationId, sessionId: 'durable', sessionKey: session_key });
+      assert.equal(before, 90);
+      pageReads++;
+      return { items: [cancelled, { ...cancelled, id: 'past-cancelled' }], total: 3, queued_count: 1 };
+    },
+    dismiss: async (scope, id) => {
+      assert.equal(scope.sessionId, 'durable');
+      assert.equal(id, cancelled.id);
+      writes++;
+      throw new Error('RPC reply lost');
+    },
+  });
+  owner.present({ connected: true, presented: true, epoch: 1 });
+  await Promise.resolve();
+  const page = owner.loadPending();
+  assert.equal(await owner.loadPending(), false);
+  assert.equal(await page, true);
+  assert.equal(pageReads, 1);
+  assert.deepEqual(owner.snapshot().snapshot?.pending_inputs?.items.map(item => item.id), ['live', 'cancelled', 'past-cancelled']);
+  assert.equal(await owner.dismissPending('live'), false);
+  assert.equal(await owner.dismissPending('cancelled'), false);
+  assert.equal(owner.snapshot().pending, 'unconfirmed');
+  assert.equal(await owner.dismissPending('cancelled'), false);
+  owner.refresh();
+  await Promise.resolve();
+  assert.equal(reads, 2);
+  assert.equal(writes, 1);
+  assert.deepEqual(owner.snapshot().snapshot?.history.messages, current.history.messages);
+});
+
+test('transcript independently folds adjacent operations and hides only explicitly phased commentary', () => {
+  const signature = (phase: string) => JSON.stringify({ v: 1, phase });
+  const groups = groupChatHistory([row('question', 'Pregunta'),
+    { role: 'assistant', phase: 'commentary', content: 'Buscando…', __openclaw: { id: 'activity-a', runId: 'r1' } },
+    { role: 'toolResult', content: 'Operación' },
+    { role: 'assistant', content: '', __openclaw: { id: 'activity-b', runId: 'r1' } },
+    { role: 'assistant', content: [
+      { type: 'text', text: 'Encontrado', textSignature: signature('commentary') },
+      { type: 'text', text: 'Respuesta', textSignature: signature('final_answer') },
+    ], __openclaw: { id: 'answer', runId: 'r1' } },
+  ], new Set(['activity-a', 'activity-b']), undefined, undefined, false, false);
+  const projected = coalesceChatActivity(groups);
+  assert.deepEqual(projected.flatMap(group => group.messages.map(message => message.text)), ['Pregunta', '', '', 'Respuesta']);
+  assert.deepEqual(projected[1]?.messages.map(message => message.activitySourceId), ['activity-a', 'activity-b']);
+  assert.equal(projected[2]?.messages[0]?.sourceMessageId, 'answer');
+});
+
+test('completed work shares a run frame and leaves actions and attribution with the real reply', () => {
+  const assistant = (id: string, text: string, runId = 'native-run') => ({ role: 'assistant', content: text,
+    __openclaw: { id, runId } });
+  const tools = new Set(['tool-a', 'tool-b', 'tool-c']);
+  const prompt = row('owner', 'Consulta');
+  const before = assistant('tool-a', '');
+  const more = assistant('tool-b', '');
+  const narration = { ...assistant('comment', 'Buscando'), phase: 'commentary' };
+  const later = assistant('tool-c', '');
+  const reply = { ...assistant('final', 'Respuesta completa'), stopReason: 'stop' };
+  const input = [prompt, before, more, narration, later, reply];
+  const result = coalesceAgentRunFrames(groupChatHistory(input, tools));
+  assert.equal(result.length, 2);
+  const frame = result[1];
+  assert.deepEqual(frame?.messages.map(message => message.sourceMessageId), ['tool-a', 'tool-b', 'comment', 'tool-c', 'final']);
+  assert.deepEqual(Array.from(frame?.workChunks?.values() ?? [], chunk => chunk.map(message => message.sourceMessageId)),
+    [['tool-a', 'tool-b'], ['tool-c']]);
+  assert.equal(frame?.messages.at(-1)?.text, 'Respuesta completa');
+  assert.equal(coalesceAgentRunFrames(groupChatHistory(input.slice(3), tools)).at(-1)?.key, frame?.key);
+  for (const [rows, active] of [
+    [input, 'native-run'],
+    [[prompt, before, row('next', 'Otra consulta'), reply]],
+    [[prompt, before, { ...reply, senderSession: { sessionKey: 'other' } }]],
+    [[prompt, before, { ...reply, __openclaw: { ...reply.__openclaw, turnBoundary: true } }]],
+    [[prompt, before, { ...reply, stopReason: 'aborted' }]],
+    [[prompt, before, assistant('final', reply.content, 'different-run')]],
+    [[prompt, before, narration]],
+  ] as const) {
+    const projected = coalesceAgentRunFrames(groupChatHistory(rows, tools), active);
+    assert.ok(projected.every(group => !group.workChunks));
+    assert.equal(projected.flatMap(group => group.messages).find(message => message.sourceMessageId === 'tool-a')?.activitySourceId, 'tool-a');
+  }
+  const executing = groupChatHistory([prompt, before, narration, later], tools);
+  const active = splitActiveRunActivity(executing, 'native-run');
+  assert.deepEqual(active.active.map(message => message.sourceMessageId), ['tool-c']);
+  assert.deepEqual(active.settled.flatMap(group => group.messages.map(message => message.sourceMessageId)), ['owner', 'tool-a', 'comment']);
+  assert.deepEqual(splitActiveRunActivity(executing, 'other-run').active, []);
+});
+
+test('a history response that started before acknowledging the exact marker cannot restore it', async () => {
+  const unread = { unread: true, markedAt: 42, revision: 'r1' };
+  const read = { unread: false, markedAt: null, revision: 'r1' };
+  const initial = { ...snapshot('resident', [row('initial', 'hola')]), session_read_marker: unread };
+  let settle: (page: typeof initial) => void = () => {};
+  let calls = 0;
+  const owner = createChatHistoryOwner(route, async () => ++calls === 1 ? initial : new Promise(resolve => { settle = resolve; }));
+  owner.present({ connected: true, presented: true, epoch: 1 });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  owner.refresh();
+  owner.observeReadMarker(session_key, 'other-incarnation', read);
+  assert.deepEqual(owner.snapshot().snapshot?.session_read_marker, unread);
+  owner.observeReadMarker(session_key, 'resident', read);
+  settle(initial);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(owner.snapshot().snapshot?.session_read_marker, read);
+  assert.equal(owner.snapshot().snapshot?.history.messages.length, 1);
+  owner.dispose();
+});
+
+test('older history keeps distinct siblings, consumes a boundary once and survives same-branch refresh', async () => {
+  const first = row('earlier', 'primero');
+  const overlap = row('tail', 'segundo');
+  const sibling = row('tail', 'proyección distinta');
+  let newest = snapshot('resident', [overlap], 'before');
+  let pages = 0;
+  const owner = createChatHistoryOwner(route, async () => newest, async (conversation, boundary) => {
+    assert.equal(conversation, route.conversationId);
+    assert.deepEqual(boundary, { sessionId: 'resident', cursor: 'before' });
+    pages++;
+    return snapshot('resident', [first, sibling, overlap]);
+  });
+  owner.present({ epoch: 1, connected: true, presented: true });
+  await Promise.resolve();
+  const earlier = owner.loadOlder();
+  assert.equal(await owner.loadOlder(), false);
+  assert.equal(await earlier, true);
+  assert.equal(pages, 1);
+  assert.deepEqual(owner.snapshot().snapshot?.history.messages, [first, sibling, overlap]);
+  assert.equal(await owner.loadOlder(), false);
+
+  const final = row('final', 'tercero');
+  newest = snapshot('resident', [overlap, final], 'before');
+  owner.refresh();
+  await Promise.resolve();
+  assert.deepEqual(owner.snapshot().snapshot?.history.messages, [first, sibling, overlap, final]);
+  newest = snapshot('recreated', [final]);
+  owner.refresh();
+  await Promise.resolve();
+  assert.deepEqual(owner.snapshot().snapshot?.history.messages, [final]);
+});
+
+test('message groups preserve sender, native boundaries and visible errors while filtering service acknowledgements', () => {
+  const raw = [
+    { ...row('1', 'uno'), senderLabel: 'Paco' },
+    { ...row('2', 'dos'), senderLabel: 'Pruebas' },
+    { ...row('3', 'tres'), senderLabel: 'Pruebas', __openclaw: { id: '3', turnBoundary: true } },
+    { role: 'assistant', content: [{ type: 'thinking', text: 'hidden' }, { type: 'output_text', text: 'visible' }] },
+    { role: 'assistant', content: 'HEARTBEAT_OK' },
+    { role: 'assistant', content: '', stopReason: 'aborted' },
+  ];
+  const groups = groupChatHistory(raw);
+  assert.equal(groups.length, 5);
+  assert.deepEqual(groups.map(group => group.senderLabel), ['Paco', 'Pruebas', 'Pruebas', undefined, undefined]);
+  assert.deepEqual(groups.flatMap(group => group.messages.map(message => message.text)), ['uno', 'dos', 'tres', 'visible', '']);
+  assert.equal(groups[4]?.messages[0]?.error, 'Turno interrumpido');
+});
+
+test('historical and streaming projection hide runtime envelopes without losing authored text or reasoning groups', () => {
+  const open = '<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>';
+  const close = '<<<END_OPENCLAW_INTERNAL_CONTEXT>>>';
+  const transport = { ...row('human', `antes\n${open}\nmarco\n${open}\nanidado\n${close}\n${close}\ndespués`),
+    senderLabel: 'micelclaw:user:qa' };
+  const reasoning = { role: 'assistant', content: '<think>Razón</think><final>Resultado</final>' };
+  const visible = groupChatHistory([transport, reasoning]);
+  assert.equal(visible[0]?.messages[0]?.text, 'antes\n\ndespués');
+  assert.equal(visible[0]?.senderLabel, undefined);
+  assert.equal(visible[1]?.messages[0]?.thinking, 'Razón');
+  assert.equal(visible[1]?.messages[0]?.text, 'Resultado');
+  assert.equal(stripInternalRuntimeContext('Visible\n<<<BEGIN_OPENCLAW_', { streaming: true }), 'Visible');
+  assert.equal(groupChatHistory([transport], undefined, undefined, new Map([['human', 'Texto literal <think>']]))[0]
+    ?.messages[0]?.text, 'Texto literal <think>');
+});
+
+test('media-only turns and delivery failures survive grouping without retaining attachment URLs or bytes', () => {
+  const managed = { type: 'attachment', attachment: {
+    kind: 'document', label: 'informe.txt', artifactId: 'artifact:report', sizeBytes: 14,
+    url: 'https://unsafe.invalid/signed-document',
+  } };
+  const memoryImage = { type: 'image', source: { type: 'base64', data: 'raw-image' } };
+  const messages = groupChatHistory([
+    { role: 'user', content: [memoryImage, { type: 'image', artifactId: 'artifact:image', fileName: 'captura.png' }],
+      __openclaw: { id: 'question' } },
+    { role: 'assistant', content: [{ type: 'text', text: 'NO_REPLY' }, managed, managed],
+      __openclaw: { id: 'answer', runId: 'run' } },
+    { role: 'assistant', content: [{ type: 'attachment_error', attachment: {
+      kind: 'image', label: 'perdida.png', code: 'file-not-found', artifactId: 'never-open',
+    } }, { type: 'attachment', attachment: { kind: 'document', label: 'retirado.txt', artifactId: '../etc/passwd' } }],
+    __openclaw: { id: 'failure' } },
+  ], new Set(['answer']));
+  const [question, answer, failure] = messages.flatMap(group => group.messages);
+  assert.deepEqual(question?.attachments?.map(item => item.artifactId), ['artifact:image']);
+  assert.deepEqual(answer?.attachments?.map(item => [item.name, item.artifactId, item.size]), [['informe.txt', 'artifact:report', 14]]);
+  assert.equal(answer?.text, '');
+  assert.equal(answer?.completesTurn, true);
+  assert.equal(answer?.activitySourceId, 'answer');
+  assert.equal(failure?.attachments?.[0]?.failure, 'Archivo no encontrado');
+  assert.ok(failure?.attachments?.every(item => !item.artifactId));
+  assert.doesNotMatch(JSON.stringify(messages), /unsafe\.invalid|raw-image|\/etc\/passwd|never-open/u);
+});
+
+test('terminal ledger frames coalesce during a read and a reset cannot restore the retired branch', async () => {
+  const requests: Array<{ signal: AbortSignal; resolve: (value: ReturnType<typeof snapshot>) => void }> = [];
+  const owner = createChatHistoryOwner(route, (_id, signal) => new Promise(resolve => { requests.push({ signal, resolve }); }));
+  owner.present({ epoch: 1, connected: true, presented: true });
+  owner.observeCommittedTurn();
+  owner.observeCommittedTurn();
+  assert.equal(requests.length, 1);
+  requests[0]!.resolve(snapshot('old', [row('last', 'anterior')]));
+  await Promise.resolve();
+  assert.equal(requests.length, 2);
+  owner.resetHistory();
+  assert.equal(requests[1]!.signal.aborted, true);
+  assert.equal(owner.snapshot().snapshot, undefined);
+  requests[1]!.resolve(snapshot('old', [row('stale', 'descartado')]));
+  requests[2]!.resolve(snapshot('fresh', []));
+  await Promise.resolve();
+  assert.equal(owner.snapshot().snapshot?.session_id, 'fresh');
+  assert.deepEqual(owner.snapshot().snapshot?.history.messages, []);
+});
+
+test('clearing the view preserves the ledger and never applies to a replacement session', async () => {
+  const input = row('kept', 'retained source');
+  let view = snapshot('first', [input]);
+  const owner = createChatHistoryOwner(route, async () => view);
+  owner.present({ epoch: 1, connected: true, presented: true });
+  await Promise.resolve();
+  assert.equal(owner.hidePreviousMessages('foreign'), false);
+  assert.equal(owner.hidePreviousMessages('first'), true);
+  assert.ok(owner.snapshot().hiddenThrough?.has('id:kept'));
+  assert.deepEqual(owner.snapshot().snapshot?.history.messages, [input]);
+  owner.showPreviousMessages();
+  assert.equal(owner.snapshot().hiddenThrough, undefined);
+  assert.equal(owner.hidePreviousMessages('first'), true);
+  view = snapshot('replacement', [row('new-history', 'current')]);
+  owner.refresh();
+  await Promise.resolve();
+  assert.equal(owner.snapshot().hiddenThrough, undefined);
+});
+
+test('only an attributed native /status result receives the complete command card', () => {
+  const notices = groupChatHistory([
+    { ...row('input', '/status'), __openclaw: { id: 'input', idempotencyKey: 'issued:user', contextFreeCommand: true } },
+    { role: 'assistant', content: 'unbound', __openclaw: { id: 'different', idempotencyKey: 'unrelated', contextFreeCommand: true } },
+    { role: 'assistant', content: 'primera línea\núltima línea', __openclaw: { id: 'result', idempotencyKey: 'issued', contextFreeCommand: true } },
+  ]).flatMap(group => group.messages);
+  assert.deepEqual(notices.filter(message => message.command === 'status').map(message => message.text), ['primera línea\núltima línea']);
+});
+
+test('native history groups tool activity without exposing raw arguments or borrowing a later result', () => {
+  const invocation = (id: string, name: string) => ({ type: 'toolCall', id, name, arguments: { private: 'argument' } });
+  const result = (id: string, toolName: string, isError: boolean) => ({
+    role: 'toolResult', toolCallId: id, toolName, isError, content: 'private result',
+  });
+  const history = [
+    row('human', 'uno'),
+    { role: 'assistant', __openclaw: { id: 'original' },
+      content: [{ type: 'text', text: 'primero' }, invocation('read', 'read'), invocation('write', 'write')] },
+    result('read', 'read', true),
+    row('later', 'dos'),
+    result('write', 'write', false),
+    { role: 'assistant', __openclaw: { id: 'second' }, content: [invocation('write', 'write')] },
+    result('write', 'read', false),
+  ];
+  const projected = projectNativeHistoryActivity(history);
+  assert.deepEqual(projected.get('original'), [
+    { id: 'read', tool: 'read', text_offset: 7, sequence_index: 0, status: 'error' },
+    { id: 'write', tool: 'write', text_offset: 7, sequence_index: 1, status: 'pending' },
+  ]);
+  assert.equal(projected.get('second')?.[0]?.status, 'pending');
+  assert.deepEqual(groupChatHistory(history, new Set(projected.keys())).flatMap(group =>
+    group.messages.flatMap(message => message.activitySourceId ?? [])), ['original', 'second']);
+});
+
+test('the retained owner retries a transient startup read once without reopening a retired pane', async () => {
+  const committed = snapshot('retained', [row('1', 'Historial')]);
+  let attempts = 0;
+  const owner = createChatHistoryOwner(route, async () => {
+    if (++attempts === 1) throw { status: 503 };
+    return committed;
+  });
+  const ready = new Promise<void>(resolve => {
+    const cancel = owner.subscribe(() => {
+      if (owner.snapshot().phase === 'committed') { cancel(); resolve(); }
+    });
+  });
+  owner.present({ connected: true, presented: true, epoch: 1 });
+  await ready;
+  assert.equal(attempts, 2);
+  assert.equal(owner.snapshot().snapshot, committed);
+  owner.dispose();
+
+  let staleReads = 0;
+  const retiring = createChatHistoryOwner(route, async () => {
+    staleReads++;
+    throw { status: 503 };
+  });
+  retiring.present({ connected: true, presented: true, epoch: 1 });
+  await Promise.resolve();
+  retiring.dispose();
+  await new Promise(resolve => setTimeout(resolve, 475));
+  assert.equal(staleReads, 1);
+});

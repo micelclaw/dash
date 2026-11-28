@@ -61,7 +61,7 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   const ProviderIcon = getProviderIcon(model.provider);
   // Sin credencial (no_auth) o provider inexistente (orphan) no hay nada que
   // testear: se conservan esos warnings y se oculta el TestButton.
-  const testable = model.status !== 'no_auth' && !model.orphan;
+  const testable = !model.orphan && (model.selectable ?? model.status !== 'no_auth');
   const modelKey = model.id || `${model.provider}/${model.model}`;
   const removal = useGatewayStore(state => state.removalOperation);
   const checkRemoval = useGatewayStore(state => state.checkRemovalOperation);
@@ -70,7 +70,16 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   const removalForModel = modelIdentity && removal?.models.some(key => canonicalModelAddKey(key) === modelIdentity) ? removal : null;
   const removalPending = removalQueued || queuedForModel || !!removalForModel;
   const assignedIds = new Set(assignedAgents.map((a) => a.id));
-  const assignable = !model.orphan && model.status !== 'no_auth';
+  const assignable = testable;
+  const statusLabels: Record<string, string> = {
+    no_auth: 'Sin credencial disponible',
+    availability_unknown: 'Disponibilidad sin confirmar',
+    not_offered: 'No ofrecido para este agente',
+    not_selectable: 'Selección restringida',
+    not_available: model.unavailable_reason === 'auth-failed' ? 'Fallo de autenticación'
+      : model.unavailable_reason === 'cooldown' ? 'En pausa temporal'
+      : model.unavailable_reason === 'unsupported-runtime' ? 'Entorno de ejecución incompatible' : 'No disponible',
+  };
 
   return (
     <div
@@ -141,7 +150,7 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
           {/* Warnings de credencial (no_auth/expired/error) se conservan; el
               antiguo pill "available" (= había credencial) se sustituye por el
               resultado del TEST real (si existe) o azul "Testing…" en curso. */}
-          {model.status && model.status !== 'available' && <StatusPill status={model.status} />}
+          {model.status && model.status !== 'available' && <StatusPill status={model.status} label={statusLabels[model.status]} />}
           {testable && <TestResultPill result={testResult} testing={isTesting} />}
           {model.orphan && (
             <span title="Provider no existe en openclaw.json. Esta entrada es basura residual: b\u00f3rrala o configura el provider." style={{

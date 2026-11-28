@@ -1,0 +1,16 @@
+/* e31bbf0 · ui/src/styles/mcp-app-view.css, inline inactive surface. */
+.chat-inline-app { inline-size: 100%; min-inline-size: 0; }
+.chat-inline-app__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.chat-inline-app__status button { flex: none; white-space: nowrap; }

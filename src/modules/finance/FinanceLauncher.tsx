@@ -10,16 +10,10 @@
  * https://micelclaw.com
  */
 
-// ─── Finance Launcher ────────────────────────────────────────────────
-// Módulo Finance con dos LENTES nativas: "Personal" (F1: cuentas,
-// movimientos, resumen) y "Invoicing" (clientes, facturas, pagos). El
-// selector de lente es un control segmentado prominente (pills); cada lente
-// renderiza sus propias sub-pestañas (underline) debajo. Las apps embebidas
-// (Firefly III / SolidInvoice / Crypto) viven en el sidebar, no aquí.
+// Finance nativo: Personal, Facturación y Contabilidad.
 
 import { useSearchParams } from 'react-router';
-import { Wallet, Loader2, User, Receipt, Scale } from 'lucide-react';
-import { useFinanceStore } from '@/stores/finance.store';
+import { Wallet, User, Receipt, Scale } from 'lucide-react';
 import { PersonalLens } from './personal/PersonalLens';
 import { FacturacionLens } from './facturacion/FacturacionLens';
 import { ContabilidadLens } from './contabilidad/ContabilidadLens';
@@ -39,7 +33,6 @@ const LENSES: { id: LensId; message: string; icon: React.ComponentType<{ size?: 
 export function Component() {
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
-  const { loading } = useFinanceStore();
   // Perfil ERP activo: al cambiarlo, se remonta el contenido (key) → re-fetch por perfil.
   const activeProfileId = useProfileStore((s) => s.activeProfileId);
   const rawTab = params.get('tab');
@@ -53,7 +46,6 @@ export function Component() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Wallet size={20} style={{ color: 'var(--mod-finance)' }} />
           <h1 style={{ fontSize: 20, fontWeight: 600, color: 'var(--text)', margin: 0 }}>{t('finance.title')}</h1>
-          {loading && <Loader2 size={14} style={{ animation: 'spin 1s linear infinite', color: 'var(--text-muted)' }} />}
         </div>
 
         {/* Selector de PERFIL ERP (multi-perfil) — re-scopea Finanzas + Inventario */}
@@ -116,7 +108,6 @@ export function Component() {
         {lens === 'contabilidad' && <ContabilidadLens />}
       </div>
       <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
         /* Móvil (<768px): la cabecera se apila y el selector de lente pasa a fila
            propia con scroll horizontal en vez de desbordar la página. Escritorio
            intacto (solo dentro del media query). */
