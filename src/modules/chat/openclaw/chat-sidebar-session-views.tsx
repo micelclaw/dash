@@ -33,7 +33,11 @@ import { CompanionImagePreview, encodeCompanionImage, prepareCompanionImage, res
 import { ChatSessionPicker, type CompanionPickerPatch } from './chat-composer-session-controls';
 import { resolveChatModelSpeed } from './chat-model-speed';
 import { FramedMessageGroup } from './chat-message-group-view';
-import type { ThreadGroup } from './chat-thread-grouping';
+import { coalesceChatActivity, groupChatHistory, type ThreadGroup } from './chat-thread-grouping';
+import { useToolVisibility } from '@/hooks/use-tool-visibility';
+import { shouldRenderPresentedTool } from '@/config/tool-rendering';
+import type { ToolCallRecord } from '@/types/chat';
+import { ChatToolOutputView, type ChatToolOutput } from './chat-tool-output-view';
 import { companionDraftKey, readCompanionDraft, retireCompanionLaunch, trackCompanionImages, updateCompanionDraft, useCompanionDrafts,
   type CompanionAttempt, type CompanionExchange } from './chat-companion-drafts';
 
@@ -686,7 +690,7 @@ function SubagentPreview({ target, name, duration, back }: {
     const invalidate = () => { request.abort(); setObservation(undefined); setRevision(value => value + 1); };
     const stop = ['chat.access.revoked', 'chat.collaboration.changed', 'gateway.sessions.invalidate']
       .map(event => client?.on(event, invalidate));
-    void readSessionHistory({ key, sessionId: id }, request.signal).then(data => {
+    void readSessionHistory({ key, sessionId: id, includeActivity: true }, request.signal).then(data => {
       if (!request.signal.aborted) setObservation({ principal, revision, data });
     }, error => {
       if (!request.signal.aborted) setObservation({ principal, revision,
@@ -704,16 +708,65 @@ function SubagentPreview({ target, name, duration, back }: {
       <strong>{name}</strong>
       {current?.data && <Link to={nativeGatewaySessionHref({ session_key: key, session_id: id }, true)}>Abrir sesión</Link>}
     </header>
-    {!current ? <p role="status">{connected ? 'Consultando la sesión…' : 'Esperando conexión con Core…'}</p> : current.data ? <div className="chat-subagents__transcript chat-thread chat-thread--direct">
-      {current.data.hasMore && <p>Se muestran los mensajes recientes.</p>}
-      {current.data.messages.length ? current.data.messages.map((row, index, messages) =>
-        <FramedMessageGroup key={index} group={companionGroup(row.role, row.text, row.timestamp, String(index))}
-          duration={row.role === 'assistant' && index === messages.length - 1 ? duration : undefined} companion />) :
-        <p>Esta sesión todavía no tiene mensajes.</p>}
-    </div> : <p role="status">{current.denied ? 'Esta sesión ya no está disponible para tu cuenta.' : 'No se pudo consultar esta sesión.'}
+    {!current ? <p role="status">{connected ? 'Consultando la sesión…' : 'Esperando conexión con Core…'}</p> : current.data ?
+      <SubagentTranscript key={revision} data={current.data} duration={duration} /> :
+    <p role="status">{current.denied ? 'Esta sesión ya no está disponible para tu cuenta.' : 'No se pudo consultar esta sesión.'}
       {!current.denied && <button type="button" onClick={() => setRevision(value => value + 1)}>Reintentar</button>}
     </p>}
   </section>;
+}
+
+function SubagentTranscript({ data, duration }: {
+  data: Awaited<ReturnType<typeof readSessionHistory>>;
+  duration?: string;
+}) {
+  const { visibility, transcript } = useToolVisibility();
+  const [output, setOutput] = useState<{ content: ChatToolOutput; trigger: HTMLElement }>();
+  const backButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (output) backButton.current?.focus();
+  }, [output]);
+  const { tools, groups } = useMemo(() => {
+    const tools = new Map<string, ToolCallRecord[]>();
+    const visibleSources = new Set<string>();
+    const messages = data.messages.map((row, index) => {
+      const source = String(index);
+      if (row.tools?.length) {
+        tools.set(source, row.tools);
+        if (row.tools.some(tool => tool.entity_refs?.length || shouldRenderPresentedTool(tool, visibility, transcript.tools))) {
+          visibleSources.add(source);
+        }
+      }
+      return { role: row.role, content: row.text, timestamp: row.timestamp, __openclaw: { id: source } };
+    });
+    return { tools, groups: coalesceChatActivity(groupChatHistory(messages, visibleSources)) };
+  }, [data, visibility, transcript.tools]);
+  const last = groups.at(-1);
+  const back = () => {
+    const trigger = output?.trigger;
+    setOutput(undefined);
+    requestAnimationFrame(() => {
+      if (trigger?.isConnected && !trigger.closest('[inert], [hidden]')) trigger.focus({ preventScroll: true });
+    });
+  };
+  return <>
+    <div className="chat-subagents__transcript chat-thread chat-thread--direct" hidden={Boolean(output)} inert={Boolean(output)}>
+      {data.hasMore && <p>Se muestran los mensajes recientes.</p>}
+      {groups.length ? groups.map(group => <FramedMessageGroup key={group.key} group={group}
+        duration={group === last && group.role === 'assistant' ? duration : undefined} companion
+        toolsBySource={tools} showTools={transcript.tools} visibility={visibility}
+        openToolOutput={(content, trigger) => setOutput({ content, trigger })} />) :
+        <p>Esta sesión todavía no tiene mensajes.</p>}
+    </div>
+    {output && <div className="chat-subagents__transcript" onKeyDown={event => {
+      if (event.key === 'Escape') { event.stopPropagation(); back(); }
+    }}>
+      <button ref={backButton} type="button" className="btn btn--ghost" onClick={back}>
+        <ChevronLeft size={16} aria-hidden />Volver a la actividad del subagente
+      </button>
+      <ChatToolOutputView content={output.content} />
+    </div>}
+  </>;
 }
 
 export function ChatProcessesView(props: PanelProps) {

@@ -3,6 +3,7 @@ import { mcpAppsService } from '@/services/mcp-apps.service';
 import type { NativeSessionAttention } from '@/services/openclaw-react-chat.service';
 import type { MutationReceipt, ObservedSession, SessionDetail, SessionListResult, SessionModel, SessionPatch, SessionTarget } from '../lib/personal-sessions';
 import { readSession } from './native-session-actions';
+import type { ToolCallRecord } from '@/types/chat';
 
 const prefix = '/conversations/native-sessions';
 const post = async <T>(endpoint: string, data: unknown, options?: { timeout?: number; signal?: AbortSignal }) =>
@@ -51,8 +52,9 @@ export const addSessionSection = (target: SessionTarget, selection: SectionSelec
   post<MutationReceipt>('/sections/add', { target, selection }, { timeout: 34000 });
 export const removeSessionSection = (target: SessionTarget, id: string) =>
   post<MutationReceipt>('/sections/remove', { target, id }, { timeout: 34000 });
-export const readSessionHistory = (target: SessionTarget & { cron?: { jobId: string; runId: string } }, signal: AbortSignal) =>
-  post<{ messages: { role: 'user' | 'assistant'; text: string; timestamp?: number }[]; hasMore: boolean }>('/history', target, { signal });
+export const readSessionHistory = (target: SessionTarget & { cron?: { jobId: string; runId: string }; includeActivity?: true }, signal: AbortSignal) =>
+  post<{ messages: { role: 'user' | 'assistant'; text: string; timestamp?: number; tools?: ToolCallRecord[] }[]; hasMore: boolean }>(
+    '/history', target, { signal });
 export const readSessionMarkdown = (target: SessionTarget, locale: 'es' | 'en', signal: AbortSignal) =>
   post<{ markdown: string | null }>('/transcript-markdown', { ...target, locale }, { signal, timeout: 90000 });
 export const readSessionModels = (target: SessionTarget, signal: AbortSignal) =>

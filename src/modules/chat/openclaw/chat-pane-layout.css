@@ -722,7 +722,7 @@
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
 .chat-subagents__detail-pane > p { padding: 12px; color: var(--text-muted); }
-.chat-subagents__transcript.chat-thread {
+.chat-subagents__transcript {
   flex: 1 1 auto; min-height: 0; overflow: auto; padding: 22px clamp(14px, 9%, 42px) 20px;
   overscroll-behavior-y: contain;
 }
