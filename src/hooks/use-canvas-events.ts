@@ -154,8 +154,9 @@ async function discoverNativeBoard(chat: string, generation: number, autoOpen = 
     if (!status.native_canvas_enabled) throw new Error('Los tableros no están disponibles.');
     const value = await nativeCanvasService.board(chat);
     if (!current()) return;
-    useNativeCanvasBoardStore.getState().setBoard(chat, value, nativeEpoch);
-    if (value.widgets?.length || value.tabs?.length) useChatWorkspaceStore.getState().upsert(chat,
+    useNativeCanvasBoardStore.getState().setBoard(chat, value, nativeEpoch, 'load');
+    const observed = useNativeCanvasBoardStore.getState().byConversation.get(chat);
+    if (!observed?.error && (observed?.board?.widgets?.length || observed?.board?.tabs?.length)) useChatWorkspaceStore.getState().upsert(chat,
       { id: `board:${chat}`, kind: 'board', title: 'Tablero', sourceConversationId: chat }, autoOpen ? false : 'remember');
   } catch (error) {
     if (current()) useNativeCanvasBoardStore.getState().setError(chat, error instanceof Error ? error.message : 'No se pudo cargar el tablero', nativeEpoch);

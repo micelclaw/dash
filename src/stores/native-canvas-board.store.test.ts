@@ -54,3 +54,24 @@ test('a late board response cannot resurrect permissions after downgrade, clear,
   store.setBoard(chat, { revision: 5, can_edit: true }, afterClear);
   assert.equal(useNativeCanvasBoardStore.getState().byConversation.get(chat)?.board, null);
 });
+
+test('a stale Gateway board ends the active load and can be retried', () => {
+  const chat = 'stale-board-retry';
+  const store = useNativeCanvasBoardStore.getState();
+  const board = () => useNativeCanvasBoardStore.getState().byConversation.get(chat);
+  store.invalidate(chat, 5);
+  const epoch = store.setLoading(chat);
+  store.setBoard(chat, { revision: 4, can_edit: true }, epoch);
+  assert.equal(board()?.loading, true);
+  store.setBoard(chat, { revision: 4, can_edit: true }, epoch, 'load');
+
+  assert.equal(board()?.loading, false);
+  assert.equal(board()?.revision, 5);
+  assert.equal(board()?.board, null);
+  assert.ok(board()?.error);
+  assert.equal(shouldFetchNativeCanvasBoard(board()), false);
+
+  store.setBoard(chat, { revision: 5, can_edit: false }, store.setLoading(chat));
+  assert.equal(board()?.error, null);
+  assert.equal(board()?.board?.can_edit, false);
+});

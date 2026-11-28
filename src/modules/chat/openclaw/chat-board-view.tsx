@@ -106,7 +106,7 @@ export function ChatBoardView({ scope, presented, readOnly, sendWidgetPrompt, co
     const current = () => isCurrentActor() && useNativeCanvasBoardStore.getState().byConversation.get(conversationId)?.epoch === epoch;
     try {
       const board = await nativeCanvasService.board(conversationId);
-      if (current()) store.setBoard(conversationId, board, epoch);
+      if (current()) store.setBoard(conversationId, board, epoch, 'load');
     } catch (error) {
       if (!current()) return;
       if (object(error)?.status === 403) store.revoke(conversationId);

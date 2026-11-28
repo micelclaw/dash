@@ -74,7 +74,7 @@ export function NativeCanvasBoardPanel({ conversationId, onSelectConversation, s
     const requestEpoch = setLoading(conversationId);
     const generation = useAuthStore.getState().sessionGeneration;
     const current = () => useAuthStore.getState().sessionGeneration === generation && useNativeCanvasBoardStore.getState().byConversation.get(conversationId)?.epoch === requestEpoch;
-    try { const board = await nativeCanvasService.board(conversationId); if (current()) setBoard(conversationId, board, requestEpoch); }
+    try { const board = await nativeCanvasService.board(conversationId); if (current()) setBoard(conversationId, board, requestEpoch, 'load'); }
     catch (error) {
       if (!current()) return;
       const status = typeof error === 'object' && error !== null && 'status' in error ? (error as { status?: number }).status : undefined;

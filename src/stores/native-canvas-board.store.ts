@@ -15,7 +15,7 @@ export function canvasWidgetNeedsGrantDecision(widget: Record<string, unknown>):
 type Store = {
   byConversation: Map<string, NativeCanvasBoardState>;
   setLoading: (conversationId: string) => number;
-  setBoard: (conversationId: string, board: NativeCanvasBoard, expectedEpoch?: number) => void;
+  setBoard: (conversationId: string, board: NativeCanvasBoard, expectedEpoch?: number, source?: 'load') => void;
   setError: (conversationId: string, error: string, expectedEpoch?: number) => void;
   invalidate: (conversationId: string, revision?: number) => void;
   clear: (conversationId: string) => void;
@@ -33,10 +33,15 @@ export const useNativeCanvasBoardStore = create<Store>()((set, get) => ({
     set((s) => { const next = new Map(s.byConversation); next.set(conversationId, { ...state, loading: true, error: null }); return { byConversation: next }; });
     return epoch;
   },
-  setBoard: (conversationId, board, expectedEpoch) => set((s) => {
+  setBoard: (conversationId, board, expectedEpoch, source) => set((s) => {
     const current = s.byConversation.get(conversationId) ?? initial();
     if (expectedEpoch !== undefined && current.epoch !== expectedEpoch || current.error === 'Ya no tienes acceso a este Canvas.') return s;
-    if (typeof board.revision === 'number' && current.revision !== null && board.revision < current.revision) return s;
+    if (typeof board.revision === 'number' && current.revision !== null && board.revision < current.revision) {
+      if (source !== 'load' || !current.loading) return s;
+      const byConversation = new Map(s.byConversation);
+      byConversation.set(conversationId, { ...current, loading: false, error: 'La revisión del panel aún no está disponible.' });
+      return { byConversation };
+    }
     const next = new Map(s.byConversation);
     const previous = next.get(conversationId)?.board;
     // OpenClaw's PATCH response currently contains the board but not the
