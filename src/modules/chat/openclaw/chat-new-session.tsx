@@ -325,7 +325,6 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       focusEditor.current = control === 'editor';
       setInitialControl(composerControl(control));
       setWaiting(true);
-      setNotice(undefined);
       setReadRevision(value => value + 1);
       return;
     }
@@ -347,9 +346,6 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     const sourceDraft = readChatDraft(existing ? draftKey : stagedDraftKey ?? null);
     writeChatDraft(draftKey, { ...sourceDraft, text: previewText.current });
     setWaiting(true);
-    setNotice(undefined);
-    setPreparationAbsent(false);
-    setThinkingUnconfirmed(false);
     try {
       const next = await prepareOpenClawChat(target.conversationId, target.initialAgent, abort.signal, intent,
         target.model, target.thinking, target.account?.authProfileId);
@@ -381,6 +377,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
           try { sessionStorage.removeItem(storageKey); } catch { /* Safe to keep checking this untouched attempt. */ }
           attemptRef.current = undefined;
           setAttempt(undefined);
+          setNotice(undefined);
           setModelRejected(true);
           return;
         }
@@ -495,9 +492,12 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
             }} />}
           notices={<>{waiting && <p role="status">Preparando conversación…</p>}
             {attachmentNotice && <p role="alert">{attachmentNotice}</p>}{notice ? <p role="alert">{notice} <button type="button" className="btn"
-            onClick={() => void prepare(composerControl(attempt?.control ?? 'editor') ?? 'editor', preparationAbsent ? undefined : 'observe')}>
+            aria-disabled={waiting} onClick={() => {
+              if (!waiting) void prepare(composerControl(attempt?.control ?? 'editor') ?? 'editor', preparationAbsent ? undefined : 'observe');
+            }}>
             {preparationAbsent ? 'Preparar esta conversación' : 'Volver a comprobar'}
-          </button>{thinkingUnconfirmed && <button type="button" className="btn" onClick={() => void prepare('editor', 'observe', true)}>
+          </button>{thinkingUnconfirmed && <button type="button" className="btn" aria-disabled={waiting}
+            onClick={() => { if (!waiting) void prepare('editor', 'observe', true); }}>
             Abrir borrador</button>}</p> : modelRejected ? <p role="alert">El modelo elegido ya no está disponible para este agente. Elige otro modelo.</p>
             : commandDraft && commandsHere && !commandsHere.commands ? <p role="status">
             No se pudieron consultar los comandos de este agente. <button type="button" className="btn"
