@@ -86,14 +86,14 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
       refreshAfterRead = true;
       return;
     }
+    const uncertainty = state.pending === 'unconfirmed' || state.pending === 'dismissing' ? 'unconfirmed' : undefined;
     if (!presentation.connected || !presentation.presented) {
-      publish({ phase: presentation.connected ? 'pending-presentation' : 'pending-connection', snapshot: state.snapshot });
+      publish({ phase: presentation.connected ? 'pending-presentation' : 'pending-connection', snapshot: state.snapshot, pending: uncertainty });
       return;
     }
     const request = new AbortController();
     const epoch = presentation.epoch;
     const observedMarkerVersion = markerVersion;
-    const uncertainty = state.pending === 'unconfirmed' ? state.pending : undefined;
     active = request;
     refreshAfterRead = false;
     publish({ phase: 'in-flight', snapshot: state.snapshot, pending: uncertainty });

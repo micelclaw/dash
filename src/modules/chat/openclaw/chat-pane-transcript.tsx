@@ -330,10 +330,12 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
     </button>}
   </div>;
   const pendingBlocked = history.phase !== 'committed' || history.older === 'loading' || Boolean(history.pending && history.pending !== 'failed');
+  const canCheckPending = history.phase === 'committed' || history.phase === 'failed';
   const custodyControls = (snapshot?.pending_inputs?.next_before !== undefined || history.pending === 'unconfirmed') &&
     <div className="chat-history-boundary">
       {history.pending === 'unconfirmed' ? <p role="status">No se confirmó si se ocultó el mensaje.{' '}
-        <button type="button" className="btn" onClick={history.retry}>Comprobar estado</button></p>
+        <button type="button" className="btn aria-disabled:opacity-50" aria-disabled={!canCheckPending || undefined}
+          onClick={() => { if (canCheckPending) history.retry(); }}>Comprobar estado</button></p>
         : <button type="button" className="btn" disabled={pendingBlocked} onClick={() => void history.loadPending()}>
           {history.pending === 'loading' ? 'Cargando entradas anteriores…' : history.pending === 'failed'
             ? 'Volver a intentar entradas anteriores' : 'Cargar entradas retenidas anteriores'}</button>}
