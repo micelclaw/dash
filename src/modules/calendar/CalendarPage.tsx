@@ -195,12 +195,15 @@ export function Component() {
     if (!linkedEventId || opensNewEvent) return;
     const request = new AbortController();
     const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === identityGeneration;
-    setSelectedEvent(null);
-    setModalOpen(false);
-    void api.get<{ data: CalendarEvent }>(
-      `/events/${encodeURIComponent(linkedEventId)}`, undefined, { signal: request.signal },
-    ).then(({ data: event }) => {
+    void Promise.resolve().then(async () => {
       if (!current()) return;
+      setSelectedEvent(null);
+      setModalOpen(false);
+      const { data: event } = await api.get<{ data: CalendarEvent }>(
+        `/events/${encodeURIComponent(linkedEventId)}`, undefined, { signal: request.signal },
+      );
+      if (!current()) return;
+      if (event?.id !== linkedEventId) throw new Error('La lectura devolvió otro evento.');
       const date = new Date(event.start_at);
       if (!Number.isNaN(date.getTime())) setCurrentDate(date);
       setSelectedEvent(event);
