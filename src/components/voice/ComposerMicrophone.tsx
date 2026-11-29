@@ -129,6 +129,27 @@ function SessionMicrophone({ actorId, generation, conversationId, nativeSessionI
     return () => window.removeEventListener('keydown', escape, true);
   }, [phase, talkStatus, realtimeStatus]);
 
+  // e31bbf0 · ComposerDictationOwner.handleWindowLeave. Permission
+  // prompts can blur the window before the microphone has opened.
+  useEffect(() => {
+    if (phase === 'idle' && !holding) return;
+    const leave = (event: Event) => {
+      if (event.type === 'visibilitychange' ? document.visibilityState !== 'hidden' : record.current?.phase === 'starting') return;
+      clearTimeout(hold.current);
+      if (holding) {
+        ignoreClick.current = true;
+        setHolding(false);
+      }
+      record.current?.cancel();
+    };
+    document.addEventListener('visibilitychange', leave);
+    window.addEventListener('blur', leave);
+    return () => {
+      document.removeEventListener('visibilitychange', leave);
+      window.removeEventListener('blur', leave);
+    };
+  }, [holding, phase]);
+
   const stopTalk = () => {
     record.current?.cancel();
     turn.current?.();
