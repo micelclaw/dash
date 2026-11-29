@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · session-menu-snooze.tsx. Uses the personal session owner in Core.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Clock3 } from 'lucide-react';
 import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
@@ -16,7 +16,6 @@ const timeLabel = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle
 type Observation = { until: number | null; revision: string };
 
 export function useChatSessionSnooze(scope: ChatSendScope, trigger: RefObject<HTMLButtonElement | null>) {
-  const { principal, conversationId, sessionId, sessionKey } = scope;
   const [open, setOpen] = useState(false);
   const [anchorTime, setAnchorTime] = useState(() => new Date());
   const [observed, setObserved] = useState<Observation>();
@@ -25,14 +24,15 @@ export function useChatSessionSnooze(scope: ChatSendScope, trigger: RefObject<HT
   const [busy, setBusy] = useState(false);
   const [mustCheck, setMustCheck] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  const request = useRef<AbortController | undefined>(undefined);
+  const request = useRef<{ controller: AbortController; menuRead: boolean }>(undefined);
   const dateField = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => () => { request.current?.abort(); }, []);
-  async function readOrChange(until?: number | null) {
+  useLayoutEffect(() => () => { request.current?.controller.abort(); }, []);
+  async function readOrChange(until?: number | null, menuRead = false) {
     if (request.current || !ownsChatSessionAction(scope) || until !== undefined && (!observed || mustCheck)) return;
     const controller = new AbortController();
-    request.current = controller;
-    const current = () => request.current === controller && !controller.signal.aborted && ownsChatSessionAction(scope);
+    const pending = { controller, menuRead };
+    request.current = pending;
+    const current = () => request.current === pending && !controller.signal.aborted && ownsChatSessionAction(scope);
     const read = async () => {
       const { row, target } = await observeChatMenuSession(scope, controller.signal);
       return { current: { until: row.snoozedUntil ?? null, revision: target.lifecycleRevision }, target };
@@ -64,33 +64,42 @@ export function useChatSessionSnooze(scope: ChatSendScope, trigger: RefObject<HT
     } catch {
       if (current()) { setMustCheck(true); setNotice('No se pudo comprobar el plazo de esta sesión.'); }
     } finally {
-      if (request.current === controller) {
+      if (request.current === pending) {
         request.current = undefined;
         if (!controller.signal.aborted && ownsChatSessionAction(scope)) setBusy(false);
       }
     }
   }
-  useEffect(() => {
-    if (!open) return;
-    const task = requestAnimationFrame(() => void readOrChange());
-    return () => cancelAnimationFrame(task);
-    // Read once at submenu admission, never as a consequence of editing the date.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, open, principal, sessionId, sessionKey]);
+  function setMenuOpen(value: boolean) {
+    setOpen(value);
+    if (value) {
+      setAnchorTime(new Date());
+      void readOrChange(undefined, true);
+    } else if (request.current?.menuRead) {
+      request.current.controller.abort();
+      request.current = undefined;
+      setBusy(false);
+    }
+  }
   const until = observed?.until;
   const postponed = until != null && until > anchorTime.getTime();
-  const choose = (value: number | null) => (event: Event) => { event.preventDefault(); void readOrChange(value); };
   return {
-    menu: <DropdownMenuSub open={open} onOpenChange={value => { if (value) setAnchorTime(new Date()); setOpen(value); }}>
+    menu: <DropdownMenuSub open={open} onOpenChange={setMenuOpen}>
       <DropdownMenuSubTrigger><Clock3 size={15} aria-hidden="true" /> Posponer</DropdownMenuSubTrigger>
       <DropdownMenuSubContent aria-label="Posponer conversación">
         {busy && <p role="status" className="px-2 py-1 text-xs">Comprobando la sesión…</p>}
         {notice && <p role="status" className="max-w-56 px-2 py-1 text-xs">{notice}</p>}
-        {mustCheck && <DropdownMenuItem disabled={busy} onSelect={event => { event.preventDefault(); void readOrChange(); }}>Comprobar estado</DropdownMenuItem>}
-        {observed && (postponed ? <DropdownMenuItem disabled={busy || mustCheck} onSelect={choose(null)}>
+        {mustCheck && <DropdownMenuItem disabled={busy} onSelect={event => { event.preventDefault(); void readOrChange(undefined, true); }}>Comprobar estado</DropdownMenuItem>}
+        {observed && (postponed ? <DropdownMenuItem disabled={busy || mustCheck} onSelect={event => {
+          event.preventDefault();
+          void readOrChange(null);
+        }}>
           Reactivar · {timeLabel.format(until)}
         </DropdownMenuItem> : <>
-          {sessionSnoozePresets(anchorTime).map(option => <DropdownMenuItem key={option.id} disabled={busy || mustCheck} onSelect={choose(option.time)}>
+          {sessionSnoozePresets(anchorTime).map(option => <DropdownMenuItem key={option.id} disabled={busy || mustCheck} onSelect={event => {
+            event.preventDefault();
+            void readOrChange(option.time);
+          }}>
             {labels[option.id]} · {timeLabel.format(option.time)}
           </DropdownMenuItem>)}
           <DropdownMenuItem disabled={busy || mustCheck} onSelect={() => {
