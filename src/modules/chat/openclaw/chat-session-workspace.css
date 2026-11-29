@@ -13,10 +13,19 @@
 .chat-workspace-browser__heading { margin: 0; padding: 4px 6px; min-height: 24px; color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .chat-workspace-browser__file-icon { color: var(--info); }
 .chat-workspace-breadcrumb { display: flex; align-items: center; overflow-x: auto; white-space: nowrap; min-width: 0; }
+nav.chat-workspace-breadcrumb { position: relative; overflow: hidden; }
 .chat-workspace-breadcrumb > span { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.chat-workspace-breadcrumb > :is([data-overflowed], .chat-workspace-breadcrumb__measure) {
+  position: absolute; inset-inline-end: 100%; visibility: hidden; pointer-events: none;
+}
 .chat-workspace-breadcrumb button { background: transparent; border: 0; color: var(--text-muted); padding: .25rem; }
 .chat-workspace-breadcrumb button:hover { color: var(--text); }
 .chat-workspace-breadcrumb__name { color: var(--text); font-weight: 600; padding: .25rem; }
+.chat-workspace-breadcrumb > .chat-workspace-breadcrumb__name:not(.chat-workspace-breadcrumb__measure) {
+  display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.chat-workspace-breadcrumb__overflow > button { display: inline-flex; align-items: center; gap: 2px; padding: 4px 3px; }
+.chat-workspace-breadcrumb__overflow svg { flex: none; }
 .chat-workspace-search { display: flex; align-items: center; gap: .25rem; }
 .chat-workspace-search label { display: flex; min-width: 0; flex: 1 1 0; gap: .25rem; align-items: center; }
 .chat-workspace-search input { min-width: 0; flex: 1 1 0; padding: .375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--background); color: var(--text); }
