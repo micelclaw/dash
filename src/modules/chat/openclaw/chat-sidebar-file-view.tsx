@@ -85,6 +85,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const findField = useRef<HTMLInputElement>(null);
   const findRegion = useRef<HTMLDivElement>(null);
   const findAction = useRef<HTMLButtonElement>(null);
+  const findReturn = useRef<HTMLElement | null>(null);
   const compactActions = useRef<HTMLButtonElement>(null);
   const findFromMenu = useRef(false);
   const readerBody = useRef<HTMLDivElement>(null);
@@ -119,12 +120,15 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     transfer.current?.abort();
   }, [key, presented]);
   const closeFind = useCallback((restoreFocus: boolean) => {
+    const previous = findReturn.current;
+    findReturn.current = null;
     setFind(undefined);
     setQuery('');
     setMatchIndex(0);
     if (restoreFocus) requestAnimationFrame(() => {
-      const target = findAction.current?.getClientRects().length ? findAction.current : compactActions.current;
-      if (target?.getClientRects().length && !target.closest('[inert], [hidden]')) target.focus({ preventScroll: true });
+      const target = [previous, findAction.current, compactActions.current].find(element =>
+        element?.getClientRects().length && !element.closest('[inert], [hidden]'));
+      target?.focus({ preventScroll: true });
     });
   }, []);
   useEffect(() => {
@@ -159,7 +163,9 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const formatted = markdown || html;
   const wrap = narrow ? mobileWrap : desktopWrap ?? (!formatted && file?.mime_type !== 'image/svg+xml');
   const textSource = text !== undefined && (!formatted || source || findOpen);
-  const matches = useMemo(() => findOpen && text !== undefined ? computeChatFileMatches(text, query) : [], [findOpen, query, text]);
+  const searchableText = draft ? canEditDraft ? draft.content : undefined : text;
+  const matches = useMemo(() => findOpen && searchableText !== undefined ? computeChatFileMatches(searchableText, query) : [],
+    [findOpen, query, searchableText]);
   const activeIndex = Math.min(matchIndex, Math.max(0, matches.length - 1));
   const match = matches[activeIndex];
   const activeMatchStart = match?.start;
@@ -284,7 +290,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const actions: { id: FileAction; label: string; icon: typeof MoreHorizontal; pressed?: boolean; disabled?: boolean }[] = file ? [
     ...(formatted ? [{ id: 'mode' as const, label: source || findOpen ? 'Vista previa' : 'Fuente', icon: source || findOpen ? FileText : Code,
       pressed: source || findOpen, disabled: Boolean(draft) }] : []),
-    ...(text !== undefined ? [{ id: 'find' as const, label: 'Buscar', icon: Search, pressed: findOpen, disabled: Boolean(draft) }] : []),
+    ...(searchableText !== undefined ? [{ id: 'find' as const, label: 'Buscar', icon: Search, pressed: findOpen }] : []),
     ...(textSource ? [{ id: 'wrap' as const, label: 'Ajustar líneas', icon: WrapText, pressed: wrap },
       { id: 'highlight' as const, label: 'Resaltado de sintaxis', icon: Code, pressed: highlight, disabled: findOpen || Boolean(draft) }] : []),
     ...(file.edit_revision && file.edit_identity && !draft && text !== undefined ? [{ id: 'edit' as const, label: 'Editar', icon: Pencil }] : []),
@@ -294,7 +300,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     ...(!artifact ? [{ id: 'copy-path' as const, label: 'Copiar ruta', icon: Copy }] : []),
     ...(text !== undefined ? [{ id: 'copy-content' as const, label: 'Copiar contenido', icon: Copy }] : []),
   ] : [];
-  const mobileReadingActions = (['mode', 'edit', 'find'] as const)
+  const mobileReadingActions = draft ? [] : (['mode', 'edit', 'find'] as const)
     .map(id => actions.find(action => action.id === id)).filter(action => action !== undefined);
   function run(id: FileAction) {
     switch (id) {
@@ -316,7 +322,20 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       case 'copy-content': if (text !== undefined) copy(draft?.content ?? text); break;
     }
   }
-  return <section className="chat-workspace-file" aria-label={file?.name ?? artifact?.name ?? path.split('/').at(-1)}>
+  return <section className="chat-workspace-file" aria-label={file?.name ?? artifact?.name ?? path.split('/').at(-1)}
+    onKeyDownCapture={event => {
+      if (!presented || searchableText === undefined || !event.currentTarget.contains(event.target as Node) ||
+          event.defaultPrevented || event.nativeEvent.isComposing ||
+          event.keyCode === 229 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey ||
+          event.key.toLowerCase() !== 'f') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (findOpen) findField.current?.focus({ preventScroll: true });
+      else {
+        findReturn.current = event.target instanceof HTMLElement ? event.target : null;
+        run('find');
+      }
+    }}>
     <header className="chat-workspace-file__chrome">
       {workspaceNavigation && <div className="chat-workspace-file__actions chat-workspace-file__navigation">
         <button type="button" aria-label="Explorador" title="Explorador" aria-pressed={workspaceNavigation.treeVisible}
@@ -356,7 +375,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
         ref={id === 'find' ? findAction : undefined}
         disabled={disabled} onClick={() => run(id)}><Icon size={15} aria-hidden="true" />{label}</button>)}
     </div>}
-    {findOpen && !draft && text !== undefined && <div ref={findRegion} role="search" aria-label="Buscar en el archivo"
+    {findOpen && searchableText !== undefined && <div ref={findRegion} role="search" aria-label="Buscar en el archivo"
       className="chat-workspace-search" onKeyDown={event => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
           event.preventDefault(); event.stopPropagation(); closeFind(true);
@@ -377,6 +396,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     {draft && matchesEdit(read?.file, draft) && <div className="chat-workspace-file__editor" hidden={!canEditDraft} inert={!canEditDraft}>
       <Suspense fallback={<p role="status">Cargando editor…</p>}>
         <ChatWorkspaceSourceEditor path={path} content={draft.content} wrap={wrap} disabled={write === 'saving' || !canEditDraft}
+          findLine={canEditDraft && findOpen ? match?.line : undefined}
           onChange={content => updateEditState({ ...draft, content }, write)} />
       </Suspense>
     </div>}

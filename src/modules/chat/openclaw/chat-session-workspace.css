@@ -113,7 +113,9 @@
 }
 .chat-workspace-file__body pre { white-space: pre; margin: 0; }
 .chat-workspace-file__body pre[data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-workspace-file__body .cm-line.chat-workspace-file__find-line { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.chat-workspace-file :is(.chat-workspace-file__body, .chat-workspace-file__editor) .cm-line.chat-workspace-file__find-line {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
 .chat-workspace-markdown-link {
   position: relative; display: inline-block; max-inline-size: 100%; padding-inline-start: 1.28em;
   background: transparent; color: var(--amber); cursor: pointer; text-align: start; overflow-wrap: anywhere;
