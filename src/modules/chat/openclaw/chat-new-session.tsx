@@ -586,7 +586,10 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
             Abrir borrador</button>}</p> : modelRejected ? <p role="alert">El modelo elegido ya no está disponible para este agente. Elige otro modelo.</p>
             : commandDraft && commandsHere && !commandsHere.commands ? <p role="status">
             No se pudieron consultar los comandos de este agente. <button type="button" className="btn"
-              onClick={() => setCommandCatalog(undefined)}>Volver a comprobar</button></p> : undefined}</>} />}
+              onClick={() => {
+                editor.current?.focus({ preventScroll: true });
+                setCommandCatalog(undefined);
+              }}>Volver a comprobar</button></p> : undefined}</>} />}
       {(recents.length > 0 || offerSuggestions) && <div className="chat-new-session__secondary" data-faded={fadeRecents || undefined}
         aria-hidden={fadeRecents || undefined} inert={fadeRecents}>
         <div className="chat-new-session__secondary-inner">
