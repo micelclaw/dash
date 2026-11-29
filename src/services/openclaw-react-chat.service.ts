@@ -357,9 +357,23 @@ export async function readNewChatDestinations(agent: string, view: DraftDestinat
   const { data } = await api.get<{ data: { agent: string; view: DraftDestinationView; options: DraftDestination[] } }>(
     '/conversations/native-chat/draft-destinations', { agent, view }, { signal });
   signal.throwIfAborted();
-  if (data?.agent !== agent || data.view !== view || !Array.isArray(data.options)) {
+  if (data?.agent !== agent || data.view !== view) {
     throw new ApiError('NATIVE_CHAT_TARGET_MISMATCH', 'Cambió el agente mientras se leían sus destinos.');
   }
+  const kinds = view === 'machines' ? ['gateway', 'node', 'worker'] : ['workspace', 'registered', 'cloned'];
+  const seen = new Set<string>();
+  let hasDefault = false;
+  if (!Array.isArray(data.options) || data.options.length > 64 || data.options.some(row => {
+    if (!row || !kinds.includes(row.kind) || typeof row.id !== 'string' || !row.id.trim() || row.id.length > 256 ||
+        typeof row.label !== 'string' || !row.label.trim() || row.label.length > 256 ||
+        (view === 'machines' || row.available !== undefined) && typeof row.available !== 'boolean') return true;
+    const key = `${row.kind}:${row.id}`;
+    const isDefault = row.kind === 'gateway' || row.kind === 'workspace';
+    if (seen.has(key) || isDefault && hasDefault || row.kind === 'gateway' && row.id !== 'gateway') return true;
+    seen.add(key);
+    hasDefault ||= isDefault;
+    return false;
+  })) throw new ApiError('NATIVE_CHAT_DESTINATIONS_INVALID', 'El catálogo de destinos no se pudo confirmar.');
   return data.options;
 }
 

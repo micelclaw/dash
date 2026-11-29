@@ -4,13 +4,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronsUpDown, Folder, House } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { ApiError } from '@/services/api';
 import { readNewChatDestinations, type DraftDestination, type DraftDestinationView } from '@/services/openclaw-react-chat.service';
 
 const controls = {
   machines: { name: 'Máquina', initial: 'Máquina predeterminada', icon: House },
   projects: { name: 'Proyecto o carpeta', initial: 'Espacio del agente', icon: Folder },
 };
+const unknownDestination = 'Sin destino confirmado';
 
 export function ChatDraftDestinations({ agent, disabled }: { agent: string; disabled: boolean }) {
   return <div className="chat-new-session__destinations" role="group" aria-label="Destino de ejecución">
@@ -31,13 +31,12 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
     const request = new AbortController();
     void readNewChatDestinations(agent, view, request.signal).then(options => {
       if (request.signal.aborted) return;
-      setConfirmedLabel(options.find(row => row.kind === defaultKind)?.label);
+      const confirmed = options.find(row => row.kind === defaultKind);
+      setConfirmedLabel(confirmed ? confirmed.label : unknownDestination);
       setState({ options });
-    }).catch(error => {
+    }).catch(() => {
       if (request.signal.aborted) return;
-      if (error instanceof ApiError && (
-        error.code === 'NATIVE_CHAT_TARGET_MISMATCH' || [401, 403, 404, 410].includes(error.status ?? 0)
-      )) setConfirmedLabel(undefined);
+      setConfirmedLabel(unknownDestination);
       setState({ failed: true });
     });
     return () => request.abort();
@@ -61,7 +60,9 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
         <Check size={14} aria-hidden="true" />{defaultOption.label}{defaultOption.available === false && <small>No disponible</small>}
       </button>}
       {!state.options && !state.failed && <p role="status">Consultando destinos…</p>}
-      {state.failed && <p role="alert">No se pudieron consultar los destinos.
+      {(state.failed || state.options && !defaultOption) && <p role="alert">
+        <span>{state.failed ? 'No se pudieron consultar los destinos.' : view === 'machines'
+          ? 'El catálogo no confirmó la máquina predeterminada.' : 'El catálogo no confirmó el espacio del agente.'}</span>
         <button type="button" className="btn btn--ghost" onClick={() => {
           picker.current?.focus({ preventScroll: true });
           setState({});
@@ -72,7 +73,7 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
         <p>Estos destinos están pendientes de habilitar para Nuevo chat.</p>
         <ul>{other.map(row => <li key={`${row.kind}:${row.id}`}><span>{row.label}</span>
           {row.available === false && <small>No disponible</small>}</li>)}</ul>
-      </> : <p>{view === 'machines' ? 'El catálogo no ofrece otras máquinas.' : 'El catálogo no ofrece otros proyectos.'}</p>)}
+      </> : defaultOption && <p>{view === 'machines' ? 'El catálogo no ofrece otras máquinas.' : 'El catálogo no ofrece otros proyectos.'}</p>)}
     </PopoverContent>
   </Popover>;
 }
