@@ -2,7 +2,7 @@
  * e31bbf0 · ui/src/components/resizable-divider.ts
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 type Props = {
   orientation: 'horizontal' | 'vertical';
@@ -23,13 +23,10 @@ export function ResizableDivider({ orientation, splitRatio, className = '', labe
   const dimension = horizontal ? 'height' : 'width';
   const position = (event: PointerEvent) => horizontal ? event.clientY : event.clientX;
   const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ pointerId: number; start: number; size: number; ratio: number; pending?: number; frame?: number }>(undefined);
+  const drag = useRef<{ target: HTMLDivElement; pointerId: number; start: number; size: number; ratio: number;
+    pending?: number; frame?: number }>(undefined);
   const clamp = (ratio: number) => Math.min(maxRatio, Math.max(minRatio, ratio));
   const currentRatio = () => clamp(measureRatio?.() ?? splitRatio);
-
-  useEffect(() => () => {
-    if (drag.current?.frame !== undefined) cancelAnimationFrame(drag.current.frame);
-  }, []);
 
   const startDragging = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || drag.current) return;
@@ -40,7 +37,7 @@ export function ResizableDivider({ orientation, splitRatio, className = '', labe
     if (!size) return;
     event.preventDefault();
     node.setPointerCapture(event.pointerId);
-    drag.current = { pointerId: event.pointerId, start: position(event), size, ratio: currentRatio() };
+    drag.current = { target: node, pointerId: event.pointerId, start: position(event), size, ratio: currentRatio() };
     setDragging(true);
   };
   const flush = () => {
@@ -56,15 +53,28 @@ export function ResizableDivider({ orientation, splitRatio, className = '', labe
     state.pending = position(event);
     state.frame ??= requestAnimationFrame(flush);
   };
-  const finish = (event: PointerEvent<HTMLDivElement>) => {
+  const finish = (pointerId?: number) => {
     const state = drag.current;
-    if (!state || state.pointerId !== event.pointerId) return;
+    if (!state || (pointerId !== undefined && state.pointerId !== pointerId)) return;
     if (state.frame !== undefined) cancelAnimationFrame(state.frame);
     flush();
     drag.current = undefined;
+    if (state.target.hasPointerCapture(state.pointerId)) state.target.releasePointerCapture(state.pointerId);
     setDragging(false);
     onResizeEnd();
   };
+  const finishOnBlur = useEffectEvent(() => finish());
+  useEffect(() => {
+    const onBlur = () => finishOnBlur();
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      const state = drag.current;
+      drag.current = undefined;
+      if (state?.frame !== undefined) cancelAnimationFrame(state.frame);
+    };
+  }, []);
+  const finishPointer = (event: PointerEvent<HTMLDivElement>) => finish(event.pointerId);
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 0.05 : 0.02;
     let ratio: number;
@@ -83,5 +93,5 @@ export function ResizableDivider({ orientation, splitRatio, className = '', labe
   return <div className={`chat-resizable-divider ${className}${dragging ? ' dragging' : ''}`} role="separator" tabIndex={0}
     aria-label={label} aria-orientation={orientation} aria-valuemin={Math.round(minRatio * 100)} aria-valuemax={Math.round(maxRatio * 100)}
     aria-valuenow={Math.round(clamp(splitRatio) * 100)} onKeyDown={keyDown} onPointerDown={startDragging}
-    onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />;
+    onPointerMove={move} onPointerUp={finishPointer} onPointerCancel={finishPointer} onLostPointerCapture={finishPointer} />;
 }
