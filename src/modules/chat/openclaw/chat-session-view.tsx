@@ -84,6 +84,8 @@ type Props = {
 type PanelLayout = { dock: 'left' | 'right' | 'bottom'; open: boolean; width: number; height: number;
   panelMode?: 'expanded' | 'promoted'; expandedFrom?: 'promoted' };
 const defaultLayout: PanelLayout = { dock: 'right', open: false, width: 480, height: 340 };
+const sidebarMinWidth = 260; // e31bbf0 · sidebar-layout-geometry.ts
+const sidebarMinHeight = 220;
 
 function savedPanelLayout(key: string | undefined): PanelLayout | undefined {
   if (!key) return;
@@ -310,12 +312,12 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
       canSaveBoardDefault={snapshot.access === 'owner' && !archived && !narrow}
       startAtBoard={Boolean(boardDefault && !legacy?.visible)}
       request={panelRequest?.sessionId === scope.sessionId && panelRequest.principal === scope.principal ? panelRequest : undefined} />,
-    width: Math.min(frame.width, Math.round(dimensions.width * 0.85)),
+    width: Math.min(Math.max(sidebarMinWidth, frame.width), Math.round(Math.max(sidebarMinWidth, dimensions.width * .6))),
   } : undefined;
   const sidePanel = side ?? workspace;
   const hasSide = Boolean(sidePanel);
   const hasObservedBoard = useChatBoardPresence(narrow && workspace && presented ? conversationId : null);
-  const height = Math.min(frame.height, Math.round(dimensions.height * 0.85));
+  const height = Math.min(Math.max(sidebarMinHeight, frame.height), Math.round(Math.max(sidebarMinHeight, dimensions.height * .6)));
   const width = sidePanel?.width ?? frame.width;
   const toggle = () => {
     if (narrow && mobileInspector === key && key) {
@@ -427,6 +429,21 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
     ? (trigger: HTMLButtonElement) => openMobileDetailsAt(trigger, 'progress') : undefined;
   const connection = history.phase === 'pending-connection'
     ? { kind: 'offline' as const, message: 'Esperando conexión con Core' } : undefined;
+  const measureSidebarSplit = () => {
+    const shell = region.current;
+    const main = shell?.querySelector(':scope > [data-region="main"]')?.getBoundingClientRect();
+    const panel = shell?.querySelector(':scope > .chat-mobile-host [data-region="side"]:not([hidden])')?.getBoundingClientRect();
+    if (!shell || !main || !panel) return;
+    const resized = resourceMain ? main : panel;
+    const remaining = resourceMain ? panel : main;
+    const horizontal = frame.dock === 'bottom';
+    const dimension = horizontal ? 'height' : 'width';
+    const resizedFirst = horizontal ? resized.top < remaining.top : resized.left < remaining.left;
+    const total = resized[dimension] + remaining[dimension];
+    if (total <= 0) return;
+    const regionSize = horizontal ? shell.clientHeight : shell.clientWidth;
+    return { total, resizedFirst, ratio: (resizedFirst ? resized[dimension] : remaining[dimension]) / total, regionSize };
+  };
   const toggleMobileSize = () => {
     setMobileHeight(undefined);
     setMobileMode(mode => mode === 'dock' ? 'expanded' : 'dock');
@@ -478,14 +495,19 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
     sideWidth: sidePanel?.width,
     sideHeight: height,
     resize: hasSide && !narrow ? {
-      ratio: Math.max(.15, Math.min(.85, frame.dock === 'bottom' ? 1 - height / dimensions.height :
-        frame.dock === 'left' ? width / dimensions.width : 1 - width / dimensions.width)),
-      measureSize: () => frame.dock === 'bottom' ? region.current?.clientHeight ?? 0 : region.current?.clientWidth ?? 0,
+      ratio: frame.dock === 'bottom' ? 1 - height / dimensions.height :
+        frame.dock === 'left' ? width / dimensions.width : 1 - width / dimensions.width,
+      measureRatio: () => measureSidebarSplit()?.ratio,
+      measureSize: () => measureSidebarSplit()?.total ?? 0,
       change: ratio => {
-        if (!region.current) return;
-        const patch = frame.dock === 'bottom'
-          ? { height: Math.round(Math.min(720, Math.max(140, (1 - ratio) * region.current.clientHeight))) }
-          : { width: Math.round(Math.min(900, Math.max(240, (frame.dock === 'left' ? ratio : 1 - ratio) * region.current.clientWidth))) };
+        const measured = measureSidebarSplit();
+        if (!measured) return;
+        const bottom = frame.dock === 'bottom';
+        const minimum = bottom ? sidebarMinHeight : sidebarMinWidth;
+        const size = measured.total * (measured.resizedFirst ? ratio : 1 - ratio);
+        const limit = Math.min(bottom ? 720 : 900, measured.regionSize * .6);
+        const next = Math.round(Math.max(minimum, Math.min(size, limit)));
+        const patch = bottom ? { height: next } : { width: next };
         pendingResize.current = { key, layout: { ...frame, ...patch } };
         setFrame(patch, false);
       },

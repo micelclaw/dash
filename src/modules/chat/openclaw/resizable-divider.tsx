@@ -8,21 +8,24 @@ type Props = {
   orientation: 'horizontal' | 'vertical';
   splitRatio: number;
   className?: string;
+  label?: string;
+  minRatio?: number;
+  maxRatio?: number;
+  measureRatio?: () => number | undefined;
   measureSize?: () => number;
   onResize: (ratio: number) => void;
   onResizeEnd: () => void;
 };
 
-const MIN = 0.15;
-const MAX = 0.85;
-const clamp = (ratio: number) => Math.min(MAX, Math.max(MIN, ratio));
-
-export function ResizableDivider({ orientation, splitRatio, className = '', measureSize, onResize, onResizeEnd }: Props) {
+export function ResizableDivider({ orientation, splitRatio, className = '', label = 'Cambiar tamaño',
+  minRatio = .15, maxRatio = .85, measureRatio, measureSize, onResize, onResizeEnd }: Props) {
   const horizontal = orientation === 'horizontal';
   const dimension = horizontal ? 'height' : 'width';
   const position = (event: PointerEvent) => horizontal ? event.clientY : event.clientX;
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ pointerId: number; start: number; size: number; ratio: number; pending?: number; frame?: number }>(undefined);
+  const clamp = (ratio: number) => Math.min(maxRatio, Math.max(minRatio, ratio));
+  const currentRatio = () => clamp(measureRatio?.() ?? splitRatio);
 
   useEffect(() => () => {
     if (drag.current?.frame !== undefined) cancelAnimationFrame(drag.current.frame);
@@ -37,7 +40,7 @@ export function ResizableDivider({ orientation, splitRatio, className = '', meas
     if (!size) return;
     event.preventDefault();
     node.setPointerCapture(event.pointerId);
-    drag.current = { pointerId: event.pointerId, start: position(event), size, ratio: splitRatio };
+    drag.current = { pointerId: event.pointerId, start: position(event), size, ratio: currentRatio() };
     setDragging(true);
   };
   const flush = () => {
@@ -66,10 +69,10 @@ export function ResizableDivider({ orientation, splitRatio, className = '', meas
     const step = event.shiftKey ? 0.05 : 0.02;
     let ratio: number;
     switch (event.key) {
-      case 'Home': ratio = MIN; break;
-      case 'End': ratio = MAX; break;
-      case horizontal ? 'ArrowUp' : 'ArrowLeft': ratio = splitRatio - step; break;
-      case horizontal ? 'ArrowDown' : 'ArrowRight': ratio = splitRatio + step; break;
+      case 'Home': ratio = minRatio; break;
+      case 'End': ratio = maxRatio; break;
+      case horizontal ? 'ArrowUp' : 'ArrowLeft': ratio = currentRatio() - step; break;
+      case horizontal ? 'ArrowDown' : 'ArrowRight': ratio = currentRatio() + step; break;
       default: return;
     }
     event.preventDefault();
@@ -78,7 +81,7 @@ export function ResizableDivider({ orientation, splitRatio, className = '', meas
   };
 
   return <div className={`chat-resizable-divider ${className}${dragging ? ' dragging' : ''}`} role="separator" tabIndex={0}
-    aria-label="Cambiar tamaño" aria-orientation={orientation} aria-valuemin={15} aria-valuemax={85}
-    aria-valuenow={Math.round(splitRatio * 100)} onKeyDown={keyDown} onPointerDown={startDragging}
+    aria-label={label} aria-orientation={orientation} aria-valuemin={Math.round(minRatio * 100)} aria-valuemax={Math.round(maxRatio * 100)}
+    aria-valuenow={Math.round(clamp(splitRatio) * 100)} onKeyDown={keyDown} onPointerDown={startDragging}
     onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />;
 }

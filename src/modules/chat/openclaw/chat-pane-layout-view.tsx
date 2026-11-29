@@ -29,7 +29,7 @@ type SidebarRegionProps = {
   headerRef?: Ref<HTMLDivElement>;
   onTogglePanels?: (open: boolean) => void;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
-  resize?: { ratio: number; measureSize: () => number; change: (ratio: number) => void; commit: () => void };
+  resize?: { ratio: number; measureRatio: () => number | undefined; measureSize: () => number; change: (ratio: number) => void; commit: () => void };
   mobile?: {
     mode: 'dock' | 'expanded';
     visible: boolean;
@@ -107,6 +107,7 @@ function SidebarRegion({ dock, presented, conversationVisible, open, expanded, e
       </div>
     </section>
     {sideVisible && !mobile && !expanded && resize && <ResizableDivider className="sidebar-column__divider"
+      label="Cambiar tamaño del panel" minRatio={.05} maxRatio={.95} measureRatio={resize.measureRatio}
       orientation={dock === 'bottom' || narrow ? 'horizontal' : 'vertical'} splitRatio={resize.ratio} measureSize={resize.measureSize}
       onResize={resize.change} onResizeEnd={resize.commit} />}
   </div>;
