@@ -150,7 +150,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       setHandledRequest(incomingRequest);
       setEditRequest(tab && typeof requestedAction === 'object' ? { path: tab.id, identity: requestedAction.editIdentity } : undefined);
       const current = liveWorkspace.current;
-      const next = reveal ? { ...current, folder: reveal.split('/').slice(0, -1).join('/'), treeVisible: true }
+      const next = reveal ? { ...current, folder: reveal.split('/').slice(0, -1).join('/'), activeId: null, treeVisible: true }
         : tab ? { ...current, tabs: openFileTab(current.tabs, tab), activeId: tab.id,
           treeVisible: !narrow && current.activeId !== null && current.treeVisible }
         : { ...current, folder: '', activeId: null, treeVisible: true };
@@ -176,7 +176,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   }
   function revealFile(path: string) {
     if (!relativePath(path)) return;
-    browse(path.split('/').slice(0, -1).join('/'));
+    update({ ...workspace, folder: path.split('/').slice(0, -1).join('/'), activeId: null, treeVisible: true });
     setRevealed(previous => ({ path, version: previous.version + 1 }));
   }
   function openFile(entry: ChatFileEntry) {
@@ -298,7 +298,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       <div ref={catalog} hidden={!tree} className="chat-session-workspace__catalog">
         <WorkspaceCatalog narrow={narrow} key={revealed.version} scope={scope} presented={presented && tree && !applyingRequest} accessEpoch={presentationEpoch}
           path={workspace.folder} reveal={revealed.path} revealArtifact={revealed.artifactId} onBrowsePath={browse}
-          openFile={openFile} openArtifact={openArtifact} selected={workspace.activeId ?? undefined} searchRequest={searchRequest} />
+          openFile={openFile} openArtifact={openArtifact} selected={workspace.activeId ?? revealed.path} searchRequest={searchRequest} />
       </div>
       {workspace.tabs.map(tab => {
         const visible = workspace.activeId === tab.id && (!narrow || !tree);

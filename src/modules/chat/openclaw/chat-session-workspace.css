@@ -142,7 +142,10 @@ nav.chat-workspace-breadcrumb { position: relative; overflow: hidden; }
 .chat-session-workspace__tabs[hidden] { display: none; }
 .chat-session-workspace__content { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
 .chat-session-workspace__catalog { flex: 0 1 15rem; min-width: min(100%, 9rem); border-inline-end: 1px solid var(--border); }
-.chat-session-workspace__catalog:only-child { flex: 1 1 0; }
+.chat-session-workspace__content:not(:has(> .chat-session-workspace__reader:not([hidden]))) > .chat-session-workspace__catalog {
+  flex: 1 1 0;
+  border-inline-end: 0;
+}
 .chat-session-workspace__reader { flex: 1 1 0; min-width: 0; min-height: 0; container: workspace-file / inline-size; }
 .chat-workspace-file__actions--compact { display: none; }
 .chat-workspace-file__mobile-reading {
