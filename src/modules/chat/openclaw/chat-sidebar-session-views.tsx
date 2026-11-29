@@ -191,6 +191,11 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
     session_id: string; exchanges: CompanionExchange[]; default_model?: string;
     attachment_limits?: CompanionImageLimits;
   }>(props, 'companion', undefined, draft.resetRevision);
+  const denied = observed?.failure === 'denied';
+  const authorityEpoch = useRef(0);
+  useLayoutEffect(() => {
+    if (denied || readOnly) authorityEpoch.current++;
+  }, [denied, readOnly]);
   const [catalogRefresh, refreshCatalog] = useState(0);
   const catalogKey = JSON.stringify([key, props.accessEpoch, catalogRefresh]);
   const [catalog, setCatalog] = useState<{ key: string; models?: ChatModelChoice[] }>();
@@ -313,23 +318,31 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
       startedAt: Date.now(), imageIds: sentImages.map(image => image.id) };
     setImageNotice(undefined);
     updateCompanionDraft(key, state => ({ ...state, launch: undefined, attempt: sent, delivery: 'sending' }));
+    const requestAuthority = authorityEpoch.current;
     let submitted = false;
+    const settleIfAuthorityChanged = () => {
+      if (!authorized()) return true;
+      if (authorityEpoch.current === requestAuthority) return false;
+      updateCompanionDraft(key, state => state.attempt === sent ? { ...state, attempt: submitted ? sent : undefined,
+        delivery: submitted ? 'unknown' : 'rejected' } : state);
+      return true;
+    };
     try {
       const attachments = await Promise.all(sentImages.map(encodeCompanionImage));
-      if (!authorized()) return;
+      if (settleIfAuthorityChanged()) return;
       submitted = true;
       const { data } = await api.post<{ data: { session_id: string; answer: string; ts: number } }>(
         panelRoute(scope.conversationId, 'companion'),
         { session_id: scope.sessionId, question, ...selection, model: selection?.model ?? null,
           ...(attachments.length && { attachments }) }, { timeout: 67_000 });
-      if (!authorized()) return;
+      if (settleIfAuthorityChanged()) return;
       if (data.session_id !== scope.sessionId) throw new Error('The side chat incarnation changed.');
       updateCompanionDraft(key, state => state.attempt === sent ? { text: state.text.trim() === question ? '' : state.text,
         selection: state.selection, images: state.images?.filter(image => !sent.imageIds?.includes(image.id)),
         receipt: { question, answer: data.answer, ts: data.ts } } : state);
       refresh();
     } catch (error) {
-      if (!authorized()) return;
+      if (settleIfAuthorityChanged()) return;
       const rejected = !submitted || error instanceof ApiError && error.status && error.status < 500;
       if (!submitted) setImageNotice('No se pudo leer una de las imágenes. El borrador se conserva.');
       else if (sentImages.length && error instanceof ApiError && [
@@ -484,7 +497,7 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
         <button type="button" className="btn" onClick={refresh}>Volver a consultar el chat lateral</button>
       </div>}
     </div>
-    {!readOnly && observed?.failure !== 'denied' && <div className="chat-session-rail__composer">
+    {!readOnly && !denied && <div className="chat-session-rail__composer">
       <ChatComposerView companion mobile={narrow} scopeKey={key} placeholder="Haz una pregunta" editorRef={editor}
         draft={draft.text} setDraft={text => updateCompanionDraft(key, state => ({ ...state, text: text.slice(0, 400) }))}
         send={() => {
