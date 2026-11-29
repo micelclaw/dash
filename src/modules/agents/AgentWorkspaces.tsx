@@ -87,6 +87,8 @@ export function AgentWorkspaces({ agents, isMobile, initialAgentId, initialFileP
   // Editor panel state
   const [openFile, setOpenFile] = useState<{ filepath: string; filename: string } | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
+  const [fileRevision, setFileRevision] = useState<string | undefined>();
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -181,6 +183,8 @@ export function AgentWorkspaces({ agents, isMobile, initialAgentId, initialFileP
     setCurrentPath('');
     setOpenFile(null);
     setFileContent(null);
+    setFileRevision(undefined);
+    setSaveError(null);
     setIsEditing(false);
     setIsDirty(false);
   }, [selectedId]);
@@ -237,10 +241,11 @@ export function AgentWorkspaces({ agents, isMobile, initialAgentId, initialFileP
     setIsDirty(false);
 
     try {
-      const res = await api.get<{ data: { content: string } }>(
+      const res = await api.get<{ data: { content: string; revision?: string } }>(
         `/managed-agents/${selectedAgent.id}/workspace-file?path=${encodeURIComponent(file.filepath)}`
       );
       setFileContent(res.data.content);
+      setFileRevision(res.data.revision);
       setEditContent(res.data.content);
     } catch {
       setFileContent('Failed to load file.');
@@ -290,19 +295,22 @@ export function AgentWorkspaces({ agents, isMobile, initialAgentId, initialFileP
   const handleSave = useCallback(async () => {
     if (!selectedAgent || !openFile) return;
     setIsSaving(true);
+    setSaveError(null);
     try {
-      await api.put(`/managed-agents/${selectedAgent.id}/workspace-file`, {
+      const result = await api.put<{ data: { revision?: string } }>(`/managed-agents/${selectedAgent.id}/workspace-file`, {
         path: openFile.filepath,
         content: editContent,
+        ...(openFile.filepath === 'USER.md' && fileRevision ? { expected_revision: fileRevision } : {}),
       });
       setFileContent(editContent);
+      setFileRevision(result.data.revision);
       setIsDirty(false);
-    } catch {
-      // could show toast, but for now just ignore
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'No se pudo guardar el documento.');
     } finally {
       setIsSaving(false);
     }
-  }, [selectedAgent, openFile, editContent]);
+  }, [selectedAgent, openFile, editContent, fileRevision]);
 
   // Close editor panel
   const handleClosePanel = useCallback(() => {
@@ -916,6 +924,7 @@ export function AgentWorkspaces({ agents, isMobile, initialAgentId, initialFileP
 
           {/* Panel body */}
           <div style={{ flex: 1, overflow: 'auto' }}>
+            {saveError && <p role="alert" className="px-5 pt-2 text-sm text-red-400">{saveError}</p>}
             {fileContent === null ? (
               <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.875rem' }}>
                 {t('agents.workspaces.loading')}

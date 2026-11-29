@@ -108,7 +108,14 @@ export const useInitialSetupStore = create<InitialSetupState>()((set,get)=>{
    if(!valid())return;
    const task={id:user.id,generation:sessionGeneration,promise:(async()=>{
     set({agents:'preparing',agentsError:null});
-    try{const result=await provisionAgents();if(!valid())return;if(result.skipped&&result.reason!=='agents_already_exist')throw new Error(result.reason??'Preparación de agentes omitida');if(!result.skipped&&result.provisioned<1)throw new Error('La preparación no confirmó agentes');await syncUserProfile();if(valid())set({agents:'prepared',agentsError:null});}
+    try{
+     const result=await provisionAgents();
+     if(!valid())return;
+     if(result.skipped&&result.reason!=='agents_already_exist')throw new Error(result.reason??'Preparación de agentes omitida');
+     if(!result.skipped&&result.provisioned<1)throw new Error('La preparación no confirmó agentes');
+     const profile=await syncUserProfile();
+     if(valid())set({agents:'prepared',agentsError:profile.pending ? 'La sincronización del perfil humano requiere revisión. Se conservaron los documentos existentes.' : null});
+    }
     catch(e){if(valid())set({agents:'error',agentsError:e instanceof Error?e.message:'Falló la preparación de agentes'});}
    })()};flight=task;try{await task.promise;}finally{if(flight===task)flight=null;}
   }

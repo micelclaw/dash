@@ -68,19 +68,23 @@ export function useAgentDetail(agentId: string | null) {
 
 export function useAgentFile(agentId: string | null, filename: string) {
   const [content, setContent] = useState<string | null>(null);
+  const [revision, setRevision] = useState<string | undefined>();
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!agentId) { setContent(null); return; }
+    setContent(null);
+    setRevision(undefined);
+    if (!agentId) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
       try {
-        const res = await api.get<{ data: { content: string } }>(
+        const res = await api.get<{ data: { content: string; revision?: string } }>(
           `/managed-agents/${agentId}/workspace-file?path=${encodeURIComponent(filename)}`
         );
         if (!cancelled) {
           setContent(res.data.content);
+          setRevision(res.data.revision);
           setLoading(false);
         }
       } catch {
@@ -93,11 +97,13 @@ export function useAgentFile(agentId: string | null, filename: string) {
 
   const save = async (newContent: string) => {
     if (!agentId) return;
-    await api.put(`/managed-agents/${agentId}/workspace-file`, {
+    const result = await api.put<{ data: { revision?: string } }>(`/managed-agents/${agentId}/workspace-file`, {
       path: filename,
       content: newContent,
+      ...(filename === 'USER.md' && revision ? { expected_revision: revision } : {}),
     });
     setContent(newContent);
+    setRevision(result.data.revision);
   };
 
   return { content, loading, save };

@@ -35,6 +35,7 @@ function FileCard({ filename, agentId }: FileRowProps) {
   const { content, loading, save } = useAgentFile(agentId, filename);
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [hover, setHover] = useState(false);
@@ -45,16 +46,18 @@ function FileCard({ filename, agentId }: FileRowProps) {
 
   const handleOpen = useCallback((edit: boolean) => {
     if (content === null) return;
+    setSaveError(null);
     if (edit) { setEditContent(content); setIsEditing(true); } else { setIsEditing(false); }
     setShowModal(true);
   }, [content]);
 
   const handleSave = useCallback(async () => {
     setIsSaving(true);
+    setSaveError(null);
     try {
       await save(editContent);
       setIsEditing(false);
-    } catch { /* ignore */ }
+    } catch (error) { setSaveError(error instanceof Error ? error.message : 'No se pudo guardar el documento.'); }
     finally { setIsSaving(false); }
   }, [editContent, save]);
 
@@ -187,6 +190,7 @@ function FileCard({ filename, agentId }: FileRowProps) {
 
             {/* Body */}
             <div style={{ flex: 1, overflow: 'auto' }}>
+              {saveError && <p role="alert" className="px-5 pt-2 text-sm text-red-400">{saveError}</p>}
               {isEditing ? (
                 <textarea
                   value={editContent}

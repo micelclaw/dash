@@ -834,6 +834,8 @@ export interface SyncUserProfileResult {
   synced: string[];
   skipped: string[];
   source: string;
+  pending?: boolean;
+  conflicts?: string[];
 }
 
 export async function syncUserProfile(): Promise<SyncUserProfileResult> {
