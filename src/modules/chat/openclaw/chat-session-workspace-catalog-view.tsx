@@ -5,13 +5,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, FileText, Folder, Image, Paperclip, Search, X } from 'lucide-react';
 import { formatFileSize } from '@/lib/file-utils';
 import { ApiError } from '@/services/api';
-import { listChatArtifacts, listChatFiles, type ChatFileEntry, type ChatFileList, type ChatFileScope,
+import { listChatArtifacts, listChatFiles, type ChatFileActivity, type ChatFileEntry, type ChatFileList, type ChatFileScope,
   type ChatSessionArtifact, type ChatSessionArtifacts } from '@/services/openclaw-chat-files.service';
 import { useChatStore } from '@/stores/chat.store';
 import { WorkspaceBreadcrumb } from './chat-session-workspace-breadcrumb';
 import './chat-session-workspace.css';
 
 type ReadState = { key: string; list?: ChatFileList; error?: 'denied' | 'failed' };
+const matchesActivity = (activity: ChatFileActivity, filter: 'modified' | 'read' | 'all' | 'artifact') =>
+  (filter === 'modified' || filter === 'read') && (activity === filter || activity === 'mixed');
 type Props = {
   scope: ChatFileScope;
   presented: boolean;
@@ -115,10 +117,11 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
   const filters = [
     { value: 'modified', label: 'Modificados' }, { value: 'read', label: 'Leídos' }, { value: 'artifact', label: 'Archivos de la sesión' },
   ] as const;
-  const availableFilters = filters.filter(choice => choice.value === 'artifact' ? artifacts.length : activity.some(file => file.activity === choice.value));
+  const availableFilters = filters.filter(choice => choice.value === 'artifact' ? artifacts.length :
+    activity.some(file => matchesActivity(file.activity, choice.value)));
   const effectiveFilter = availableFilters.some(choice => choice.value === filter) ? filter : 'all';
   const visibleEntries = effectiveFilter === 'all' ? current?.list?.entries ?? [] : activity.filter(file =>
-    file.activity === effectiveFilter && (!search || `${file.name} ${file.path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())));
+    matchesActivity(file.activity, effectiveFilter) && (!search || `${file.name} ${file.path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())));
   useEffect(() => {
     if ((current?.list && reveal || attachmentCatalog?.list && revealArtifact) && target.current && !revealed.current) {
       revealed.current = true;

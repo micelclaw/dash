@@ -4,7 +4,8 @@ import { useAuthStore } from '@/stores/auth.store';
 
 export type ChatFileScope = { conversationId: string; sessionId: string };
 export type ChatFileEntry = { path: string; name: string; kind: 'file' | 'directory'; size?: number };
-export type ChatFileList = { path: string; entries: ChatFileEntry[]; activity?: (ChatFileEntry & { activity: 'modified' | 'read' })[]; truncated: boolean };
+export type ChatFileActivity = 'modified' | 'read' | 'mixed';
+export type ChatFileList = { path: string; entries: ChatFileEntry[]; activity?: (ChatFileEntry & { activity: ChatFileActivity })[]; truncated: boolean };
 export type ChatSessionArtifact = { id: string; name: string; mime_type?: string; size?: number; downloadable: boolean };
 export type ChatArtifactReference = Pick<ChatSessionArtifact, 'id' | 'name'> & { playback?: 'transcode'; voiceNote?: true };
 export type ChatSessionArtifacts = { artifacts: ChatSessionArtifact[]; truncated: boolean };
