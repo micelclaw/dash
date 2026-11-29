@@ -73,8 +73,8 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const [matchIndex, setMatchIndex] = useState(0);
   const [draft, setDraft] = useState(() => draftKey ? readChatFileDraft(draftKey)?.draft : undefined);
   const [write, setWrite] = useState<ChatFileWriteState | undefined>(() => draftKey ? readChatFileDraft(draftKey)?.write : undefined);
-  const [observed, setObserved] = useState<'same-bytes' | 'changed' | 'unavailable'>();
-  const [comparison, setComparison] = useState<{ key: string; file: ChatFilePreview }>();
+  const [comparison, setComparison] = useState<{ key: string; file: ChatFilePreview } |
+    { key: string; issue: 'identity-changed' | 'unavailable' }>();
   const operation = useRef<AbortController | undefined>(undefined);
   const findField = useRef<HTMLInputElement>(null);
   const findRegion = useRef<HTMLDivElement>(null);
@@ -166,7 +166,14 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     else if (markRect.bottom > bodyRect.bottom) body.scrollTop += markRect.bottom - bodyRect.bottom;
   }, [activeMatchStart, presented]);
 
-  const compared = comparison?.key === key ? comparison.file : undefined;
+  const currentComparison = comparison?.key === key ? comparison : undefined;
+  const compared = currentComparison && 'file' in currentComparison ? currentComparison.file : undefined;
+  const comparisonMessage = compared ? compared.content === draft?.content
+    ? 'La última lectura contiene tu edición. El recibo original sigue sin confirmarse.'
+    : 'El contenido actual es distinto de tu edición.'
+    : currentComparison && 'issue' in currentComparison && currentComparison.issue === 'identity-changed'
+      ? 'La identidad o el permiso de edición del archivo cambió. Se conserva tu borrador.'
+      : currentComparison ? 'No se pudo comprobar el archivo.' : undefined;
   const canOverwrite = Boolean(write === 'conflict' && compared?.edit_identity && compared.edit_identity === draft?.identity &&
     compared.edit_revision && compared.content !== draft?.content);
   const updateEditState = (next?: ChatFileDraft, state?: ChatFileWriteState) => {
@@ -186,7 +193,6 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     operation.current = request;
     updateEditState(draft, 'saving');
     setComparison(undefined);
-    setObserved(undefined);
     try {
       const saved = await saveChatFile(scope, { path, revision, content: draft.content }, request.signal);
       if (request.signal.aborted) return false;
@@ -225,11 +231,16 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     try {
       const fresh = await readChatFile(scope, path, request.signal);
       if (!request.signal.aborted) {
-        setComparison({ key, file: fresh });
-        setObserved(fresh.content === draft.content ? 'same-bytes' : 'changed');
+        setComparison(draft.identity && fresh.edit_identity === draft.identity && fresh.edit_revision
+          ? { key, file: fresh } : { key, issue: 'identity-changed' });
       }
-    } catch {
-      if (!request.signal.aborted) { setComparison(undefined); setObserved('unavailable'); }
+    } catch (error) {
+      if (!request.signal.aborted) {
+        const denied = error instanceof ApiError && ([403, 404, 409, 410].includes(error.status ?? 0) ||
+          error.code === 'NATIVE_FILE_SESSION_CHANGED' || error.code === 'NATIVE_FILE_TARGET_CHANGED');
+        if (denied) setRead({ key, error: fileUnavailable });
+        setComparison(denied ? undefined : { key, issue: 'unavailable' });
+      }
     } finally {
       if (operation.current === request) operation.current = undefined;
     }
@@ -240,7 +251,6 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const edit = () => {
     if (!file?.edit_revision || text === undefined) return;
     updateEditState({ content: text, original: text, revision: file.edit_revision, identity: file.edit_identity });
-    setObserved(undefined);
     setComparison(undefined);
   };
   const attachFile = useCallback((file: ChatFilePreview) => {
@@ -359,8 +369,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     {draft && file?.edit_revision ? <>
       {write && write !== 'saving' && <p role="alert">{write === 'conflict' ? 'El archivo cambió. Se conserva tu edición.' :
         write === 'uncertain' ? 'El guardado no se pudo confirmar. Comprueba el archivo antes de volver a guardar.' : 'No se pudo guardar el archivo.'}</p>}
-      {observed && <p role="status">{observed === 'same-bytes' ? 'La última lectura contiene tu edición. El recibo original sigue sin confirmarse.' :
-        observed === 'changed' ? 'El contenido actual es distinto de tu edición.' : 'No se pudo comprobar el archivo.'}</p>}
+      {comparisonMessage && <p role="status">{comparisonMessage}</p>}
       <div className="chat-workspace-file__actions">
         <button type="button" disabled={write === 'saving' || write === 'conflict' || write === 'uncertain' || draft.content === draft.original}
           onClick={() => void save()}>{write === 'saving' ? 'Guardando…' : 'Guardar'}</button>
@@ -368,10 +377,10 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
         {canOverwrite && <button type="button" onClick={() => void save(true)}>Guardar sobre la revisión comprobada</button>}
         {compared && <button type="button" onClick={() => {
           if (draft.content !== compared.content && !window.confirm('¿Descartar la edición y cargar la versión comprobada?')) return;
-          setRead({ key, file: compared }); updateEditState(); setComparison(undefined); setObserved(undefined);
+          setRead({ key, file: compared }); updateEditState(); setComparison(undefined);
         }}>Cargar la versión comprobada</button>}
         <button type="button" disabled={write === 'saving'} onClick={() => {
-          updateEditState(); setReadEpoch(value => value + 1);
+          updateEditState(); setComparison(undefined); setReadEpoch(value => value + 1);
         }}>Descartar edición</button>
       </div>
     </> : file && <div ref={readerBody} className="chat-workspace-file__body" data-markdown={markdown && !textSource || undefined}>
