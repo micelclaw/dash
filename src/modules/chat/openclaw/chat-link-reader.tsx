@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · link-reader-panel.tsx, link-reader-panel-owner.ts and link-reader-target.ts.
  */
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Copy, Globe, Link, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
@@ -60,7 +60,10 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
   const [catalog, setCatalog] = useState<{ key: string; readers: Reader[]; failed: boolean }>();
   const current = presented && catalog?.key === key ? catalog : undefined;
   const [tabs, setTabs] = useState<ReaderTab[]>([{ id: 0, label: 'Nuevo enlace' }]);
-  const [activeId, setActiveId] = useState(0);
+  const [{ id: activeId, activation }, setActiveTab] = useState({ id: 0, activation: 0 });
+  const selectTab = useCallback((id: number) => {
+    setActiveTab(current => current.id === id ? current : { id, activation: current.activation + 1 });
+  }, []);
   const nextId = useRef(0);
   const [focusAddress, setFocusAddress] = useState<number | null>(null);
   const consumed = useRef<number | undefined>(undefined);
@@ -87,12 +90,12 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
       }
       const tabId = existing?.id ?? ++nextId.current;
       if (!existing) setTabs(previous => [...previous, { id: tabId, label: 'Nuevo enlace' }]);
-      setActiveId(tabId);
+      selectTab(tabId);
       setLimitReached(false);
       setQueued({ sequence: intentSequence, target: { tabId, intent: { url: target.href, sequence: intentSequence } } });
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeId, current, intentSequence, intentUrl, tabs]);
+  }, [activeId, current, intentSequence, intentUrl, selectTab, tabs]);
 
   useEffect(() => {
     if (!presented) return;
@@ -113,7 +116,7 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
     const id = ++nextId.current;
     setFocusAddress(id);
     setTabs([...tabs, { id, label: 'Nuevo enlace' }]);
-    setActiveId(id);
+    selectTab(id);
   };
   const closeTab = (id: number) => {
     if (tabs.length === 1) return onClose();
@@ -122,7 +125,7 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
     const remaining = tabs.filter(tab => tab.id !== id);
     setTabs(remaining);
     setLimitReached(false);
-    if (activeId === id) setActiveId(remaining[Math.min(index, remaining.length - 1)]!.id);
+    if (activeId === id) selectTab(remaining[Math.min(index, remaining.length - 1)]!.id);
     return true;
   };
 
@@ -132,7 +135,7 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
           return { id: String(tab.id), domId: `${id}-tab-${tab.id}`, contentId: `${id}-page-${tab.id}`,
             label, closeLabel: `Cerrar ${label}`, icon: <Link size={14} aria-hidden="true" /> };
         })}
-        onSelect={value => setActiveId(Number(value))} onClose={value => closeTab(Number(value))}
+        onSelect={value => selectTab(Number(value))} onClose={value => closeTab(Number(value))}
         onNew={addTab} newLabel="Nuevo enlace" newDisabled={!current?.readers.length || tabs.length >= tabLimit} />;
   return <section className="chat-link-reader link-reader-panel" aria-label="Lector de enlaces" onKeyDown={event => {
     if (!presented || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -151,7 +154,7 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
       const show = active && !resolvingLink && Boolean(current?.readers.length);
       return <div key={tab.id} className="lr-panels" id={`${id}-page-${tab.id}`} role="tabpanel"
         aria-labelledby={`${id}-tab-${tab.id}`} hidden={!show} inert={!show}>
-        <ReaderPage scope={scope} readers={show ? current?.readers : undefined} policy={key}
+        <ReaderPage scope={scope} readers={show ? current?.readers : undefined} policy={`${key}:${activation}`}
           intent={queued?.target?.tabId === tab.id ? queued.target.intent : undefined}
           focusAddress={focusAddress === tab.id}
           onAddressFocus={() => setFocusAddress(null)}
