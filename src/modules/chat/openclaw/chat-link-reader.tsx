@@ -222,13 +222,14 @@ function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFoc
       request.signal.throwIfAborted();
       setLoading({ policy, url: targetUrl });
       setSectionPending(undefined);
-      setSectionErrors({});
       const refresh = reload.url === targetUrl && reload.id > refreshed.current;
+      if (!refresh) setSectionErrors({});
       if (refresh) refreshed.current = reload.id;
       const { data } = await api.post<{ data: { session_id: string; document: ReaderDocument } }>(base,
         { session_id: sessionId, url: targetUrl, refresh }, { signal: request.signal });
       request.signal.throwIfAborted();
       if (data.session_id !== sessionId || data.document?.url !== targetUrl) throw new Error('El lector respondió para otro enlace.');
+      setSectionErrors({});
       setResult(previous => ({
         policy, url: targetUrl, pending: data.document.deferredSections,
         document: retainDeferredDocument(data.document, previous?.policy === policy ? previous.document : undefined),
@@ -239,11 +240,15 @@ function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFoc
       if (request.signal.aborted) return;
       const revoked = protectedResponse(error);
       if (revoked) labelOwner.current('Nuevo enlace');
-      setResult(previous => ({
-        policy, url: targetUrl,
-        document: !revoked && previous?.url === targetUrl && previous.policy === policy ? previous.document : undefined,
-        error: revoked ? 'El lector ya no está autorizado para esta sesión.' : 'No se pudo leer el enlace.',
-      }));
+      setResult(previous => {
+        const retained = !revoked && previous?.url === targetUrl && previous.policy === policy ? previous : undefined;
+        return {
+          policy, url: targetUrl,
+          document: retained?.document,
+          pending: retained?.pending,
+          error: revoked ? 'El lector ya no está autorizado para esta sesión.' : 'No se pudo leer el enlace.',
+        };
+      });
     }).finally(() => {
       if (reading.current === request) reading.current = undefined;
       if (!request.signal.aborted) setLoading(undefined);
