@@ -61,11 +61,13 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
   useLayoutEffect(() => {
     const selected = active && controls.current.get(active.id);
     const viewport = root.current;
-    if (!selected || !viewport) return;
-    if (pendingFocus.current && !tabs.some(tab => tab.id === pendingFocus.current)) {
-      selected.focus({ preventScroll: true });
+    if (pendingFocus.current !== null && !controls.current.has(pendingFocus.current)) {
       pendingFocus.current = null;
+      if (document.activeElement === document.body || document.activeElement === document.documentElement) {
+        selected?.focus({ preventScroll: true });
+      }
     }
+    if (!selected || !viewport) return;
     const bounds = (selected.parentElement ?? selected).getBoundingClientRect();
     const visible = viewport.getBoundingClientRect();
     if (bounds.left < visible.left) viewport.scrollLeft += bounds.left - visible.left;
@@ -165,7 +167,9 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
         {tab.closable !== false && <button type="button" aria-label={tab.closeLabel} title={tab.closeLabel}
           className="tabstrip-tab__close" tabIndex={active?.id === tab.id ? 0 : -1}
           disabled={tab.closeDisabled || closing.has(tab.id)}
-          onClick={event => void close(tab, event.detail === 0)}><X size={14} aria-hidden="true" /></button>}
+          onClick={event => void close(tab, event.detail === 0 || document.activeElement === event.currentTarget)}>
+          <X size={14} aria-hidden="true" />
+        </button>}
       </div>)}
     </div>
     {onNew && <button type="button" className="rail-header__action tabstrip-new" aria-label={newLabel}
