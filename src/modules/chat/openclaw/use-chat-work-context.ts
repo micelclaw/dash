@@ -8,7 +8,8 @@ import { useLocation } from 'react-router';
 import type { ChatWorkContext } from './chat-work-context';
 
 let visibleNote: { owner: string; id: string; title: string } | undefined;
-let visibleOffice: { owner: string; fileId: string; provider: string; context: ChatWorkContext } | undefined;
+type OfficePublication = { fileId: string; provider: string; context: ChatWorkContext | (() => ChatWorkContext) };
+let visibleOffice: (OfficePublication & { owner: string }) | undefined;
 /** Only a mounted Notes editor with an authorized record can publish this context. */
 export function publishNoteChatContext(note: { id: string; title: string | null }) {
   const { user, sessionGeneration } = useAuthStore.getState();
@@ -19,7 +20,7 @@ export function publishNoteChatContext(note: { id: string; title: string | null 
 }
 
 /** Active Office identity is supplied by the authorized host, not URL text alone. */
-export function publishOfficeChatContext(input: { fileId: string; provider: string; context: ChatWorkContext }) {
+export function publishOfficeChatContext(input: OfficePublication) {
   const { user, sessionGeneration } = useAuthStore.getState();
   if (!user) return () => {};
   const published = { ...input, owner: `${user.id}:${sessionGeneration}` };
@@ -40,7 +41,7 @@ export function useChatWorkContext() {
     const current = window.location;
     const search = new URLSearchParams(current.search);
     if (office && active === office.owner && current.pathname === `/app/${office.provider}` &&
-        search.get('file') === office.fileId) return office.context;
+        search.get('file') === office.fileId) return typeof office.context === 'function' ? office.context() : office.context;
     if (current.pathname === '/notes' && note && note.owner === active && search.get('id') === note.id) {
       return { page: 'notes', title: note.title, file: note.id, detail: { itemType: 'note' } };
     }

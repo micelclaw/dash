@@ -181,7 +181,7 @@ export function Component() {
   const frameChrome = useRef<ReturnType<typeof compactOfficeChrome>>(undefined);
   const sessionGeneration = useAuthStore(state => state.sessionGeneration);
   const [officeChatFile, setOfficeChatFile] = useState<{ entry: string; generation: number; id: string; filename: string }>();
-  const [officeSelection, setOfficeSelection] = useState<{ entry: string; generation: number; selection: OfficeChatSelection | null }>();
+  const officeSelection = useRef<{ entry: string; generation: number; selection: OfficeChatSelection | null }>(undefined);
   useEffect(() => {
     if (!officeReady || !liveMod || !officeSlot || !appName || !officeHostFileId(documentsFileId)) return;
     const request = new AbortController();
@@ -195,15 +195,20 @@ export function Component() {
   useEffect(() => {
     if (!officeReady || !liveMod || !officeSlot || !appName || officeChatFile?.entry !== officeEntry ||
       officeChatFile.generation !== sessionGeneration || officeChatFile.id !== documentsFileId) return;
-    const selection = officeSelection?.entry === officeEntry && officeSelection.generation === sessionGeneration ? officeSelection.selection : null;
-    return publishOfficeChatContext({ fileId: officeChatFile.id, provider: appName, context: {
-      page: 'office', file: officeChatFile.id, title: officeChatFile.filename,
-      ...(selection && { selection: selection.text }),
-      detail: selection ? { provider: appName, revision: selection.revision, range: `${selection.start}:${selection.end}`,
-        ...(selection.roomRevision !== undefined && { roomRevision: String(selection.roomRevision) }) }
-        : { documentType: officeSlot, provider: appName },
+    return publishOfficeChatContext({ fileId: officeChatFile.id, provider: appName, context: () => {
+      const current = officeSelection.current;
+      const selection = current?.entry === officeEntry && current.generation === sessionGeneration ? current.selection : null;
+      const detail: Record<string, string> = selection
+        ? { provider: appName, revision: selection.revision, range: `${selection.start}:${selection.end}`,
+          ...(selection.roomRevision !== undefined && { roomRevision: String(selection.roomRevision) }) }
+        : { documentType: officeSlot, provider: appName };
+      return {
+        page: 'office', file: officeChatFile.id, title: officeChatFile.filename,
+        ...(selection && { selection: selection.text }),
+        detail,
+      };
     } });
-  }, [appName, documentsFileId, liveMod, officeChatFile, officeEntry, officeReady, officeSelection, officeSlot, sessionGeneration]);
+  }, [appName, documentsFileId, liveMod, officeChatFile, officeEntry, officeReady, officeSlot, sessionGeneration]);
   useEffect(() => () => { frameBootObserver.current?.disconnect(); frameBootObserver.current = null; frameChrome.current?.destroy(); frameChrome.current = undefined; }, [officeEntry]);
   useEffect(() => {
     if (!isOffice) return;
@@ -216,7 +221,7 @@ export function Component() {
         const auth = useAuthStore.getState();
         if (!auth.user || auth.sessionGeneration !== sessionGeneration) return;
         const read = officeChatSelectionMessage(message, { actor: auth.user.id, fileId: documentsFileId, provider: appName });
-        if (read) setOfficeSelection({ entry: officeEntry, generation: sessionGeneration, selection: read.selection });
+        if (read) officeSelection.current = { entry: officeEntry, generation: sessionGeneration, selection: read.selection };
         return;
       }
       if (message?.type === 'micelclaw:office-state' && message.provider === appName) {
