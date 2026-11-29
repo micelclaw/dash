@@ -55,10 +55,11 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
     return () => controller.abort();
   }, [attempt, key, agentId, sessionId, revision]);
   const current = result?.attempt === attempt.id && result.revision === revision ? result : undefined;
-  const discovering = attempt.discoverAt === revision && !current && result?.revision === revision;
-  const catalog = current?.catalog ?? (discovering ? result.catalog : undefined);
   const reading = attempt.id > 0 && !current;
-  const controlsDisabled = disabled || discovering;
+  const discovering = reading && attempt.discoverAt === revision;
+  const catalog = current?.catalog ?? (reading ? result?.catalog : undefined);
+  const controlsDisabled = disabled || reading;
+  const writeBlocked = controlsDisabled || writeDisabled;
   useLayoutEffect(() => {
     if (!catalog || !focusCatalog.current) return;
     focusCatalog.current = false;
@@ -68,10 +69,11 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
   }, [catalog]);
   const server = catalog?.servers.find(entry => entry.server === selected.server);
   const tool = server?.tools.find(entry => entry.tool === selected.tool);
-  const serverUnapplied = server?.override === false && server.tools.some(entry => entry.offered);
-  const toolUnapplied = tool?.blocked && tool.offered;
-  return <section className="mt-3 space-y-2" aria-label={t('gateway.sessionEdit.mcp')}>
-    {discovering && <p role="status" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpDiscovering')}</p>}
+  const serverUnapplied = !controlsDisabled && server?.override === false && server.tools.some(entry => entry.offered);
+  const toolUnapplied = !controlsDisabled && tool?.blocked && tool.offered;
+  return <section className="mt-3 space-y-2" aria-label={t('gateway.sessionEdit.mcp')} aria-busy={controlsDisabled || undefined}>
+    {(discovering || catalog && reading) && <p role="status" className="text-xs text-muted-foreground">{t(discovering
+      ? 'gateway.sessionEdit.mcpDiscovering' : 'gateway.sessions.loading')}</p>}
     {current?.discoveryIssue && <p role="alert" className="text-xs text-muted-foreground">{t(current.discoveryIssue === 'runtime-unavailable'
       ? 'gateway.sessionEdit.mcpDiscoveryRuntimeUnavailable' : 'gateway.sessionEdit.mcpDiscoveryFailed')}</p>}
     <div className="flex flex-wrap items-center gap-2">
@@ -99,16 +101,22 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
           ? 'gateway.sessionEdit.mcpUnapplied' : server.override === false
           ? 'gateway.sessionEdit.mcpServerBlocked' : server.configured
             ? 'gateway.sessionEdit.mcpServerKnown' : 'gateway.sessionEdit.mcpServerUnavailable')}</span>
-        {server.configured && server.override !== false &&
-          <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || writeDisabled}
-            onClick={() => onChange(catalog.target, { kind: 'server', server: server.server, expected: server.override, blocked: true })}>
-            {t('gateway.sessionEdit.mcpBlockServer')}
-          </Button>}
-        {server.override !== null &&
-          <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || writeDisabled}
-            onClick={() => onChange(catalog.target, { kind: 'server', server: server.server, expected: server.override, blocked: false })}>
-            {t('gateway.sessionEdit.mcpRestoreServer')}
-          </Button>}
+        {(server.configured || server.override === false) &&
+          <Button type="button" size="sm" variant="outline" aria-disabled={writeBlocked}
+            className="aria-disabled:cursor-default aria-disabled:opacity-50"
+            onClick={() => {
+              if (!writeBlocked) onChange(catalog.target, {
+                kind: 'server', server: server.server, expected: server.override, blocked: server.override !== false,
+              });
+            }}>{t(server.override === false ? 'gateway.sessionEdit.mcpRestoreServer' : 'gateway.sessionEdit.mcpBlockServer')}</Button>}
+        {server.override === true &&
+          <Button type="button" size="sm" variant="outline" aria-disabled={writeBlocked}
+            className="aria-disabled:cursor-default aria-disabled:opacity-50"
+            onClick={() => {
+              if (!writeBlocked) onChange(catalog.target, {
+                kind: 'server', server: server.server, expected: server.override, blocked: false,
+              });
+            }}>{t('gateway.sessionEdit.mcpRestoreServer')}</Button>}
       </>}
     </div>
     {catalog && server && <div className="flex flex-wrap items-center gap-2">
@@ -129,10 +137,13 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
         ? 'gateway.sessionEdit.mcpToolBlocked' : tool.offered
           ? 'gateway.sessionEdit.mcpToolOffered' : 'gateway.sessionEdit.mcpToolUnavailable')}</span>}
       {tool && ((tool.offered && server.override !== false) || tool.blocked) &&
-        <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || writeDisabled}
-          onClick={() => onChange(catalog.target, {
-            kind: 'tool', server: server.server, tool: tool.tool, expected: tool.blocked, blocked: !tool.blocked,
-          })}>{t(tool.blocked ? 'gateway.sessionEdit.mcpRestoreTool' : 'gateway.sessionEdit.mcpBlockTool')}</Button>}
+        <Button type="button" size="sm" variant="outline" aria-disabled={writeBlocked}
+          className="aria-disabled:cursor-default aria-disabled:opacity-50"
+          onClick={() => {
+            if (!writeBlocked) onChange(catalog.target, {
+              kind: 'tool', server: server.server, tool: tool.tool, expected: tool.blocked, blocked: !tool.blocked,
+            });
+          }}>{t(tool.blocked ? 'gateway.sessionEdit.mcpRestoreTool' : 'gateway.sessionEdit.mcpBlockTool')}</Button>}
     </div>}
   </section>;
 }
