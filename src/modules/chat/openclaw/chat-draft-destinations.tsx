@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · target-controls-view.tsx, where-chip and project-chip.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronsUpDown, Folder, House } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ApiError } from '@/services/api';
@@ -24,6 +24,7 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ options?: DraftDestination[]; failed?: true }>({});
   const [confirmedLabel, setConfirmedLabel] = useState<string>();
+  const picker = useRef<HTMLDivElement>(null);
   const defaultKind = view === 'machines' ? 'gateway' : 'workspace';
   useEffect(() => {
     if (!open || disabled) return;
@@ -50,10 +51,10 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
     if (value) setState({});
   }}>
     <PopoverTrigger asChild><button type="button" className="btn btn--ghost chat-new-session__destination"
-      aria-label={name} title={current} disabled={disabled}>
+      aria-label={name} aria-description={current} title={current} disabled={disabled}>
       <Icon size={15} aria-hidden="true" /><span>{current}</span><ChevronsUpDown size={11} aria-hidden="true" />
     </button></PopoverTrigger>
-    <PopoverContent aria-label={name} align="start" side="bottom" collisionPadding={12}
+    <PopoverContent ref={picker} aria-label={name} align="start" side="bottom" collisionPadding={12}
       className="chat-session-picker chat-new-session__destination-popover">
       {defaultOption && <button type="button" className="btn btn--ghost chat-new-session__destination-current"
         aria-pressed="true" disabled={defaultOption.available === false} onClick={() => setOpen(false)}>
@@ -61,7 +62,11 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
       </button>}
       {!state.options && !state.failed && <p role="status">Consultando destinos…</p>}
       {state.failed && <p role="alert">No se pudieron consultar los destinos.
-        <button type="button" className="btn btn--ghost" onClick={() => { setState({}); setRevision(value => value + 1); }}>Reintentar</button>
+        <button type="button" className="btn btn--ghost" onClick={() => {
+          picker.current?.focus({ preventScroll: true });
+          setState({});
+          setRevision(value => value + 1);
+        }}>Reintentar</button>
       </p>}
       {state.options && (other.length ? <>
         <p>Estos destinos están pendientes de habilitar para Nuevo chat.</p>
