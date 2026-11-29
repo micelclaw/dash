@@ -20,10 +20,11 @@ const staleDecisionCodes = new Set([
   'SECURITY_POLICY_CHANGED', 'GUARD_APPROVAL_STALE', 'PROTECTED_FLOOR_CHANGED', 'CANONICAL_REQUEST_CHANGED',
 ]);
 
-export function ApprovalCard({ approval, onDecisionSettled, readOnly = false }: {
+export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, revalidating = false }: {
   approval: MessageApproval;
   onDecisionSettled?: (resolved: boolean) => void;
   readOnly?: boolean;
+  revalidating?: boolean;
 }) {
   const [loading, setLoading] = useState(false);
   const [credentialInput, setCredentialInput] = useState('');
@@ -37,6 +38,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false }: 
   const updateApprovalStatus = useChatStore((s) => s.updateApprovalStatus);
 
   const isPending = approval.status === 'pending';
+  const actionsBlocked = readOnly || revalidating || decisionBlocked;
   const isL3 = (approval.core_level ?? approval.level) === 3;
   const authority = approval.authority
     ?? (approval.source === 'openclaw_exec' ? 'openclaw_exec'
@@ -101,7 +103,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false }: 
   }[approval.status];
 
   const handleApprove = async (decision: 'allow_once' | 'allow_session' | 'allow_persistent_rule' = 'allow_once') => {
-    if (readOnly || decisionBlocked || inFlight.current || !isPending || isExpired) return;
+    if (actionsBlocked || inFlight.current || !isPending || isExpired) return;
     if (isL3 && !showCredentialInput) {
       setPendingDecision(decision);
       setShowCredentialInput(true);
@@ -152,7 +154,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false }: 
   };
 
   const handleReject = async () => {
-    if (readOnly || decisionBlocked || inFlight.current || !isPending || isExpired) return;
+    if (actionsBlocked || inFlight.current || !isPending || isExpired) return;
     inFlight.current = true;
     setError('');
     setLoading(true);
@@ -249,12 +251,12 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false }: 
         )}
 
         {/* Actions for pending */}
-        {isPending && !isExpired && (decisionBlocked || readOnly) && (
+        {isPending && !isExpired && actionsBlocked && (
           <p role={decisionBlocked ? 'alert' : 'status'} className="text-xs text-muted-foreground">
-            {decisionBlocked ? error : 'Esta conversación es de sólo lectura.'}
+            {decisionBlocked ? error : readOnly ? 'Esta conversación es de sólo lectura.' : 'La decisión requiere una comprobación nueva.'}
           </p>
         )}
-        {isPending && !isExpired && !decisionBlocked && !readOnly && (
+        {isPending && !isExpired && !actionsBlocked && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {!canAllowOnce && !canAllowAlways && !canDeny && (
               <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>
