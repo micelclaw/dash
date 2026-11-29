@@ -20,7 +20,7 @@ export function ChatSessionRenameDialog({ scope, close, focusReturn }: {
 }) {
   const { principal, conversationId, sessionKey: key, sessionId } = scope;
   const [state, setState] = useState<RenameState>();
-  const [failure, setFailure] = useState(false);
+  const [readState, setReadState] = useState<'initial' | 'failed' | 'retrying'>('initial');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const active = useRef<AbortController | undefined>(undefined);
@@ -39,7 +39,7 @@ export function ChatSessionRenameDialog({ scope, close, focusReturn }: {
       if (request.signal.aborted) return;
       void observe(request.signal).then(observed => {
         if (!request.signal.aborted) setState({ observed, value: observed.label ?? '' });
-      }, () => { if (!request.signal.aborted) setFailure(true); });
+      }, () => { if (!request.signal.aborted) setReadState('failed'); });
     });
     return () => request.abort();
   // Scope and the user who opened the dialog are immutable for this mount.
@@ -102,23 +102,33 @@ export function ChatSessionRenameDialog({ scope, close, focusReturn }: {
       onCloseAutoFocus={event => { event.preventDefault(); focusReturn.current?.focus(); }}>
       <DialogTitle>Renombrar conversación</DialogTitle>
       <DialogDescription>El nombre aparece en esta conversación y en Sesiones. Deja el campo vacío para recuperar el título original.</DialogDescription>
-      {failure && <p role="alert">No se pudo leer el nombre de esta sesión.</p>}
-      {!state && !failure && <p role="status">Consultando la sesión…</p>}
-      {state && <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void settle('save'); }}>
+      {!state && readState === 'failed' && <p role="alert">No se pudo leer el nombre de esta sesión.</p>}
+      {!state && readState !== 'failed' && <p role="status">Consultando la sesión…</p>}
+      {state && <form className="grid gap-3" aria-busy={busy} onSubmit={event => {
+        event.preventDefault();
+        void settle(state.mustCheck ? 'check' : 'save');
+      }}>
         <label className="grid gap-1">Nombre
-          <input ref={editor} className="rounded border border-border bg-background p-2" maxLength={512} value={state.value} disabled={busy}
+          <input ref={editor} className="rounded border border-border bg-background p-2" maxLength={512} value={state.value} readOnly={busy}
             onChange={event => setState({ ...state, value: event.currentTarget.value })} />
         </label>
         {state.message && <p role="status">{state.message} Nombre actual: {state.observed.label ?? 'título original'}.</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancelar</Button>
-          {state.mustCheck ? <Button type="button" disabled={busy} onClick={() => void settle('check')}>Comprobar sesión</Button>
-            : <Button type="submit" disabled={busy || state.value.trim() === (state.observed.label ?? '')}>{busy ? 'Guardando…' : 'Guardar'}</Button>}
+          <Button type="submit" className="aria-disabled:opacity-50" aria-disabled={busy || undefined}
+            disabled={!busy && !state.mustCheck && state.value.trim() === (state.observed.label ?? '')}>
+            {state.mustCheck ? 'Comprobar sesión' : busy ? 'Guardando…' : 'Guardar'}
+          </Button>
         </div>
       </form>}
       {!state && <div className="flex justify-end gap-2">
         <Button ref={cancel} type="button" variant="outline" onClick={close}>Cancelar</Button>
-        {failure && <Button type="button" onClick={() => { setFailure(false); setReload(value => value + 1); }}>Reintentar</Button>}
+        {readState !== 'initial' && <Button type="button" className="aria-disabled:opacity-50"
+          aria-disabled={readState === 'retrying' || undefined} onClick={() => {
+            if (readState === 'retrying') return;
+            setReadState('retrying');
+            setReload(value => value + 1);
+          }}>Reintentar</Button>}
       </div>}
     </DialogContent>
   </Dialog>;
