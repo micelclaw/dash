@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ApiError } from '@/services/api';
 import { mcpAppsService, type McpAppSnapshotView, type McpAppView, type McpWorkspacePreview } from '@/services/mcp-apps.service';
 
 type Json = Record<string, unknown>;
@@ -8,6 +9,13 @@ const sandboxOrigin = (value: string): string | null => {
  catch { return null; }
 };
 const requestId = (id: unknown): id is string | number => typeof id === 'string' || typeof id === 'number' && Number.isSafeInteger(id);
+// A denied tool or file operation can leave an otherwise valid App open.
+const retiredViewErrors = new Set([
+ 'MCP_APP_VIEW_EXPIRED', 'MCP_APP_VIEW_NOT_FOUND', 'MCP_APP_NOT_FOUND', 'MCP_APP_OWNER_ONLY',
+ 'MCP_APP_AUTHORITY_CHANGED', 'MCP_APP_RUNTIME_RETIRED', 'MCP_APP_FILE_REVOKED', 'MCP_APPS_DISABLED',
+ 'MCP_APP_ORIGIN_PENDING', 'MCP_APP_ORIGIN_UNSAFE', 'PRODUCTIVITY_PROFILE_UNAVAILABLE',
+ 'PRODUCTIVITY_PROFILE_CHANGED', 'PRODUCTIVITY_SERVER_CHANGED', 'SESSION_CLOSING', 'SESSION_CHANGED',
+]);
 export interface MCPAppFrameProps {
  conversationId: string; view: McpAppView | McpAppSnapshotView;
  onMessage(text: string): void; onOpenFile(preview: McpWorkspacePreview): Promise<void>;
@@ -41,7 +49,10 @@ export function MCPAppFrame({ conversationId, view, ...callbacks }: MCPAppFrameP
    if (closed) return; closed = true; lifetime.abort(); for (const controller of pending.values()) controller.abort(); pending.clear();
    if (interactive) void mcpAppsService.close(conversationId, interactive).catch(() => {});
   };
-  const fail = (message: string) => { close(); setFailure(message); handlers.current.onRevoked(message); };
+  const fail = (message: string) => {
+   if (closed) return;
+   close(); setFailure(message); handlers.current.onRevoked(message);
+  };
   const rpc = async (operation: Json, signal?: AbortSignal) => {
    if (!interactive) throw new Error('La vista histórica es de solo lectura.');
    return mcpAppsService.request(conversationId, interactive, operation, signal ?? lifetime.signal);
@@ -104,7 +115,14 @@ export function MCPAppFrame({ conversationId, view, ...callbacks }: MCPAppFrameP
     if (record(result).outcome === 'conflict') setConflict(true);
     if (method === 'openai/files/open') { await handlers.current.onOpenFile(result as McpWorkspacePreview); respond(id, {}); }
     else respond(id, result);
-   }).catch(e => { if (!closed && pending.get(id) === controller) reject(id, e instanceof Error ? e.message : 'App request failed'); }).finally(() => { pending.delete(id); });
+   }).catch(error => {
+    if (closed || pending.get(id) !== controller) return;
+    if (error instanceof ApiError && (error.status === 401 || retiredViewErrors.has(error.code))) {
+     fail('La App perdió su autorización. Vuelve a abrirla para continuar.');
+    } else reject(id, error instanceof Error ? error.message : 'App request failed');
+   }).finally(() => {
+    if (pending.get(id) === controller) pending.delete(id);
+   });
   };
   window.addEventListener('message', onMessage);
   const poll = interactive && setInterval(() => {
