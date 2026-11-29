@@ -408,7 +408,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
             requestedArtifact={reviewFile && reviewFile.before === request ? undefined : request?.slot === 'workspace' ? request.artifact : undefined}
             requestedCatalog={request?.slot === 'workspace' && request.workspaceCatalog ? request.sequence : undefined} />}
           {slot === 'context' && <ChatComposerContext scope={scope} historyRevision={contextRevision} presented={active} surface="panel" />}
-          {slot === 'subagents' && <ChatSubagentsView accessEpoch={key} scope={scope} presented={active} narrow={narrow} readOnly={readOnly} />}
+          {slot === 'subagents' && <ChatSubagentsView accessEpoch={key} scope={scope} instance={instance} presented={active} narrow={narrow} readOnly={readOnly} />}
           {slot === 'companion' && <ChatCompanionView accessEpoch={key} scope={scope} presented={active} readOnly={readOnly}
             narrow={narrow} assistantName={assistantName} launchId={request?.slot === 'companion' ? request.companionLaunchId : undefined} />}
           {slot === 'processes' && <ChatProcessesView accessEpoch={key} scope={scope} presented={active} readOnly={readOnly}

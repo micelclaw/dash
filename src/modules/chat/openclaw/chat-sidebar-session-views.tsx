@@ -1,9 +1,9 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · chat-session-companion, chat-subagents-panel, chat-processes-panel and chat details review.
  */
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, Bot, ChevronDown, ChevronLeft, ChevronRight, Columns2, Diff, FileText, GitBranch, List, MoreHorizontal, PanelLeft, RefreshCw, Search, Square, Terminal, WrapText } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub,
   DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ApiError, api } from '@/services/api';
@@ -597,11 +597,27 @@ function useSubagentStop({ presented, readOnly, scope }: PanelProps, refresh: ()
   return { pending, stop, inFlight: [...pending.values()].includes('requesting') };
 }
 
-export function ChatSubagentsView(props: PanelProps & { narrow: boolean }) {
-  return <SubagentsForSession key={JSON.stringify([props.scope.principal, props.scope.sessionKey, props.scope.sessionId])} {...props} />;
+type SubagentSelection = { key: string; id: string };
+type SubagentReturn = { pane: string; target: SubagentSelection; top: number; showAllDone: boolean };
+let subagentReturn: SubagentReturn | undefined;
+function rememberSubagentReturn(value?: SubagentReturn) {
+  subagentReturn = value;
+}
+const stopSubagentReturn = useAuthStore.subscribe((state, previous) => {
+  if (state.sessionGeneration !== previous.sessionGeneration || state.user?.id !== previous.user?.id || state.logoutState !== 'idle') {
+    subagentReturn = undefined;
+  }
+});
+import.meta.hot?.dispose(stopSubagentReturn);
+
+export function ChatSubagentsView(props: PanelProps & { narrow: boolean; instance?: string }) {
+  const location = useLocation();
+  const { principal, conversationId, sessionKey, sessionId } = props.scope;
+  const pane = JSON.stringify([principal, conversationId, sessionKey, sessionId, props.instance, location.key]);
+  return <SubagentsForSession key={pane} {...props} pane={pane} />;
 }
 
-function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
+function SubagentsForSession(props: PanelProps & { narrow: boolean; pane: string }) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   const { observed, connected, reading, refresh } = usePersonalPanelRead<ChatSubagentObservation>(props, 'subagents');
@@ -609,8 +625,9 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
   const rows = observed?.data?.sessions ?? [];
   const local = observed?.data?.native;
   const [doneOpen, setDoneOpen] = useState(true);
-  const [showAllDone, setShowAllDone] = useState(false);
-  const [selection, setSelection] = useState<{ key: string; id: string }>();
+  const [restored] = useState(() => subagentReturn?.pane === props.pane ? subagentReturn : undefined);
+  const [showAllDone, setShowAllDone] = useState(restored?.showAllDone ?? false);
+  const [selection, setSelection] = useState<SubagentSelection | undefined>(restored?.target);
   const returnTarget = useRef<{ button: HTMLButtonElement; top: number } | undefined>(undefined);
   const firstMore = useRef<HTMLButtonElement>(null);
   const previewFallbackAction = useRef<HTMLButtonElement>(null);
@@ -628,7 +645,7 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
     const duration = subagentDuration(row.runtime_ms, props.narrow);
     const status = subagentState(row.status, row.has_active_run === true);
     return <li key={row.session_id ?? row.key} className="chat-subagents__row">
-    {row.session_id && <button className="chat-subagents__open" type="button" ref={more ? firstMore : undefined}
+    {row.session_id && <button className="chat-subagents__open" type="button" data-subagent-id={row.session_id} ref={more ? firstMore : undefined}
       onClick={event => {
         returnTarget.current = { button: event.currentTarget, top: list.current?.scrollTop ?? 0 };
         setSelection({ key: row.key, id: row.session_id! });
@@ -650,12 +667,15 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
     </li>;
   };
   const back = () => {
+    if (subagentReturn?.pane === props.pane) rememberSubagentReturn();
     setSelection(undefined);
     requestAnimationFrame(() => {
       const target = returnTarget.current;
-      if (!target || !list.current || !props.presented) return;
-      list.current.scrollTop = target.top;
-      (target.button.isConnected ? target.button : list.current).focus({ preventScroll: true });
+      if (!list.current || !props.presented) return;
+      list.current.scrollTop = target?.top ?? restored?.top ?? 0;
+      const row = target?.button.isConnected ? target.button : selection &&
+        list.current.querySelector<HTMLButtonElement>(`[data-subagent-id="${CSS.escape(selection.id)}"]`);
+      (row ?? list.current).focus({ preventScroll: true });
       returnTarget.current = undefined;
     });
   };
@@ -712,6 +732,10 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
     </div>
     {selection && selected && props.presented && <SubagentPreview key={`${props.scope.principal}:${props.scope.sessionId}:${selection.id}`}
       target={selection} name={subagentLabel(selected)} back={back}
+      conversationId={props.scope.conversationId} onOpenSession={event => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        rememberSubagentReturn({ pane: props.pane, target: selection, top: returnTarget.current?.top ?? restored?.top ?? 0, showAllDone });
+      }}
       duration={subagentState(selected.status, selected.has_active_run) === 'Terminado' ? subagentDuration(selected.runtime_ms, true) : undefined} />}
     {previewUnavailable && <div className="chat-processes__message">
       <p role="status">{!connected ? 'Esperando conexión para consultar el subagente…'
@@ -725,8 +749,9 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
   </section>;
 }
 
-function SubagentPreview({ target, name, duration, back }: {
-  target: { key: string; id: string }; name: string; duration?: string; back: () => void;
+function SubagentPreview({ target, name, duration, back, conversationId, onOpenSession }: {
+  target: SubagentSelection; name: string; duration?: string; back: () => void;
+  conversationId: string; onOpenSession: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const { key, id } = target;
   const principal = useAuthStore(state => state.logoutState === 'idle' && state.user ? `${state.user.id}:${state.sessionGeneration}` : null);
@@ -767,7 +792,8 @@ function SubagentPreview({ target, name, duration, back }: {
       </button>
       <span className="chat-subagents__detail-agent" aria-hidden="true"><Bot size={15} /></span>
       <strong>{name}</strong>
-      {current?.data && <Link to={nativeGatewaySessionHref({ session_key: key, session_id: id }, true)}>Abrir sesión</Link>}
+      {current?.data && <Link to={nativeGatewaySessionHref({ session_key: key, session_id: id }, true)}
+        state={{ fromChat: conversationId }} onClick={onOpenSession}>Abrir sesión</Link>}
     </header>
     {!current ? <p role="status">{connected ? 'Consultando la sesión…' : 'Esperando conexión con Core…'}</p> : current.data ?
       <SubagentTranscript key={revision} data={current.data} duration={duration} /> :
