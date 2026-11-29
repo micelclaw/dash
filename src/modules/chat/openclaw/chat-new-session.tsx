@@ -285,7 +285,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     try {
       const result = await stageNewChatAttachments(principal, nativeAgent ?? 'default', add, request.signal);
       if (request.signal.aborted) return;
-      setFiles(readChatDraft(stagedDraftKey).files);
+      const storedDraft = readAvailableChatDraft(stagedDraftKey);
+      if (storedDraft) setFiles(storedDraft.files);
       if (result.failed) setAttachmentNotice(result.attached ? 'Algunos archivos no se pudieron adjuntar.' : 'No se pudieron adjuntar los archivos.');
     } finally {
       attachmentUpload.current = undefined;

@@ -1,5 +1,5 @@
 /* Micelclaw boundary for the attachment payload owner from the OpenClaw port. */
-import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
+import { chatDraftKey, readAvailableChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
 import { uploadChatAttachment } from '@/services/chat-attachments.service';
 import { downloadChatArtifact, downloadChatFile, type ChatFilePreview } from '@/services/openclaw-chat-files.service';
 import { useAuthStore } from '@/stores/auth.store';
@@ -28,12 +28,14 @@ export async function stageNewChatAttachments(principal: string, agent: string, 
 
 async function stageFiles(authorizedKey: () => string | undefined, files: readonly File[], signal?: AbortSignal) {
   const draftKey = authorizedKey();
-  if (!draftKey || !files.length || signal?.aborted) return { attached: 0, failed: files.length };
+  if (!draftKey || !files.length || signal?.aborted || !readAvailableChatDraft(draftKey)) {
+    return { attached: 0, failed: files.length };
+  }
   const results = await Promise.allSettled(files.map(file => uploadChatAttachment(file, signal)));
   if (signal?.aborted || authorizedKey() !== draftKey) return { attached: 0, failed: files.length };
   const uploaded = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
-  const draft = readChatDraft(draftKey);
-  const written = uploaded.length && writeChatDraft(draftKey, { ...draft, files: [...draft.files, ...uploaded] });
+  const draft = readAvailableChatDraft(draftKey);
+  const written = draft && uploaded.length && writeChatDraft(draftKey, { ...draft, files: [...draft.files, ...uploaded] });
   return { attached: written ? uploaded.length : 0, failed: files.length - (written ? uploaded.length : 0) };
 }
 
