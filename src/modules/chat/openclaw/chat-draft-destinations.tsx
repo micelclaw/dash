@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
- * e31bbf0 · target-controls-view.tsx, where-chip and project-chip.
+ * e31bbf0 · target-controls-view.tsx, where-chip and project-picker-content.tsx.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronsUpDown, Folder, House } from 'lucide-react';
@@ -24,6 +24,7 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ options?: DraftDestination[]; failed?: true }>({});
   const [confirmedLabel, setConfirmedLabel] = useState<string>();
+  const [projectQuery, setProjectQuery] = useState('');
   const picker = useRef<HTMLDivElement>(null);
   const defaultKind = view === 'machines' ? 'gateway' : 'workspace';
   useEffect(() => {
@@ -46,7 +47,10 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
   const { name, initial, icon: Icon } = controls[view];
   const defaultOption = state.options?.find(row => row.kind === defaultKind);
   const current = confirmedLabel ?? initial;
-  const other = state.options?.filter(row => row.kind !== 'gateway' && row.kind !== 'workspace') ?? [];
+  const query = projectQuery.trim().toLowerCase().normalize('NFC');
+  const visible = query ? state.options?.filter(row => row.label.toLowerCase().normalize('NFC').includes(query)) : state.options;
+  const visibleDefault = visible?.find(row => row.kind === defaultKind);
+  const other = visible?.filter(row => row.kind !== defaultKind) ?? [];
   const unavailable = defaultOption?.available === false;
   const issue = state.failed ? 'No se pudieron consultar los destinos.'
     : unavailable ? (view === 'machines' ? 'La máquina predeterminada no está disponible.' : 'El espacio del agente no está disponible.')
@@ -54,18 +58,30 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
       ? 'El catálogo no confirmó la máquina predeterminada.' : 'El catálogo no confirmó el espacio del agente.') : undefined;
   return <Popover open={open && !disabled} onOpenChange={value => {
     setOpen(value);
-    if (value) setState({});
+    if (value) {
+      setState({});
+      setProjectQuery('');
+    }
   }}>
     <PopoverTrigger asChild><button type="button" className="btn btn--ghost chat-new-session__destination"
       aria-label={name} aria-description={current} title={current} disabled={disabled}>
       <Icon size={15} aria-hidden="true" /><span>{current}</span><ChevronsUpDown size={11} aria-hidden="true" />
     </button></PopoverTrigger>
     <PopoverContent ref={picker} aria-label={name} align="start" side="bottom" collisionPadding={12}
+      style={view === 'projects' ? { width: 'min(420px, calc(100vw - 24px))', padding: '8px 4px' } : undefined}
       className="chat-session-picker chat-new-session__destination-popover">
-      {defaultOption && <button type="button" className="btn btn--ghost chat-new-session__destination-current"
+      {view === 'projects' && <p className="chat-new-session__project-heading">Proyectos</p>}
+      {visibleDefault && <button type="button" className="btn btn--ghost chat-new-session__destination-current"
         aria-pressed="true" disabled={unavailable} onClick={() => setOpen(false)}>
-        <Check size={14} aria-hidden="true" />{defaultOption.label}
+        {view === 'projects' ? <><Folder size={14} aria-hidden="true" /><span>{visibleDefault.label}</span>
+          <Check size={14} aria-hidden="true" className="chat-new-session__project-check" /></>
+          : <><Check size={14} aria-hidden="true" />{visibleDefault.label}</>}
       </button>}
+      {view === 'projects' && <label className="chat-new-session__project-search">
+        <span className="sr-only">Buscar proyectos</span>
+        <input type="search" placeholder="Buscar proyectos" value={projectQuery}
+          onChange={event => setProjectQuery(event.currentTarget.value)} />
+      </label>}
       {!state.options && !state.failed && <p role="status">Consultando destinos…</p>}
       {issue && <p role="alert">
         <span>{issue}</span>
@@ -79,7 +95,9 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
         <p>Estos destinos están pendientes de habilitar para Nuevo chat.</p>
         <ul>{other.map(row => <li key={`${row.kind}:${row.id}`}><span>{row.label}</span>
           {row.available === false && <small>No disponible</small>}</li>)}</ul>
-      </> : defaultOption && <p>{view === 'machines' ? 'El catálogo no ofrece otras máquinas.' : 'El catálogo no ofrece otros proyectos.'}</p>)}
+      </> : query
+        ? !visibleDefault && <p role="status">Ningún proyecto coincide con la búsqueda.</p>
+        : defaultOption && <p>{view === 'machines' ? 'El catálogo no ofrece otras máquinas.' : 'El catálogo no ofrece otros proyectos.'}</p>)}
     </PopoverContent>
   </Popover>;
 }
