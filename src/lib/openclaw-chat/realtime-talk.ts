@@ -3,6 +3,8 @@ import { RealtimeTalkPcmInputPump } from './composer-dictation';
 
 const sampleRate = 24_000;
 const queueLimitSeconds = 20;
+// Core can wait for relay allocation, provider readiness, and an authority recheck.
+const startupDeadlineMs = 90_000;
 const notices: Record<string, string> = {
   'not-configured': 'El perfil local para conversar en tiempo real aún no está disponible.',
   denied: 'La sesión ya no autoriza la conversación en tiempo real.',
@@ -30,6 +32,7 @@ export function startRealtimeTalk(input: {
   const current = () => !lifetime.signal.aborted && input.current();
   let stream: MediaStream | undefined;
   let started = false;
+  let requested = false;
   let sequence = 0;
   let scheduledEnd = 0;
   let outputTurn: string | undefined;
@@ -56,8 +59,9 @@ export function startRealtimeTalk(input: {
   function stop(notice?: string) {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
+    clearTimeout(startupTimer);
     removeEvents();
-    send('stop');
+    if (requested) send('stop');
     clearPlayback();
     pump.stop();
     stream?.getTracks().forEach(track => track.stop());
@@ -116,6 +120,7 @@ export function startRealtimeTalk(input: {
         if (buffered && !send('audio', { sequence: sequence++, ...buffered })) return stop(notices.error);
         if (!send('audio', { sequence: sequence++, audio, timestamp })) stop(notices.error);
       });
+      clearTimeout(startupTimer);
     } catch (error) {
       if (current()) stop(error instanceof DOMException && error.name === 'NotAllowedError'
         ? 'El navegador denegó el permiso del micrófono.' : 'No se pudo abrir el micrófono.');
@@ -178,11 +183,16 @@ export function startRealtimeTalk(input: {
     else if (typeof state === 'string' && notices[state]) stop(notices[state]);
   });
 
+  const startupTimer = setTimeout(() => {
+    stop('No se pudo confirmar el inicio de la conversación en tiempo real. Vuelve a intentarlo.');
+  }, startupDeadlineMs);
   input.status('checking');
   void context.resume().then(() => {
     if (!current()) return stop();
-    if (context.sampleRate !== sampleRate || !send('start', { conversation_id: input.conversationId,
-      ...(input.expectedSessionId && { expected_native_session_id: input.expectedSessionId }) })) stop(notices.error);
+    if (context.sampleRate !== sampleRate) return stop(notices.error);
+    requested = send('start', { conversation_id: input.conversationId,
+      ...(input.expectedSessionId && { expected_native_session_id: input.expectedSessionId }) });
+    if (!requested) stop(notices.error);
   }, () => stop('El navegador no pudo preparar el audio en tiempo real.'));
   return () => stop();
 }
