@@ -40,10 +40,12 @@ const composerControl = (control: StartControl): ComposerControl | undefined =>
   control === 'add' || control === 'permissions' || control === 'model' ? control : undefined;
 const isDraftCommand = (command: NativeChatCommand) => command.name === 'status' && command.source === 'native';
 const archivedPreparation = 'La sesión preparada está archivada. El borrador se conserva.';
+const rejectedDraftNotice = 'No se pudo devolver el borrador a Nuevo chat. Tu texto y adjuntos siguen en el intento anterior.';
 const validModel = (value: unknown): value is string => typeof value === 'string' && value.length <= 512 && /^[\w.-]+\/[\w.:/-]+$/u.test(value);
 type PreparationRecord = {
   principal: string; conversationId: string; initialAgent: string; control?: StartControl;
   sessionKey?: string; sessionId?: string; model?: string; account?: ChatModelAccount; thinking?: NewChatThinking; plusSection?: ChatPlusSection;
+  modelRejected?: true;
 };
 type DraftModel = { agent: string; id: string; account?: ChatModelAccount; implicit?: true };
 type DraftThinking = NewChatThinking & { agent: string };
@@ -91,6 +93,7 @@ function readPreparation(storageKey: string, principal: string): PreparationReco
       sessionId: value.sessionId, sessionKey: value.sessionKey, model: validModel(value.model) ? value.model : undefined,
       account: readDraftAccount(value.account),
       thinking: validThinking(value.thinking) ? value.thinking : undefined,
+      modelRejected: value.modelRejected === true && !value.sessionId ? true : undefined,
       plusSection: plusSection === 'skills' || plusSection === 'connectors' || plusSection === 'web' ? plusSection : undefined,
       control: control === 'add' || control === 'permissions' || control === 'model' ? control : undefined };
   } catch { return undefined; }
@@ -156,8 +159,9 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const [waiting, setWaiting] = useState(Boolean(saved?.sessionId));
   const [readRevision, setReadRevision] = useState(0);
   const [notice, setNotice] = useState<string | undefined>(saved && !saved.sessionId
-    ? 'La preparación anterior sigue sin confirmarse.' : undefined);
+    ? saved.modelRejected ? rejectedDraftNotice : 'La preparación anterior sigue sin confirmarse.' : undefined);
   const [storageFailed, setStorageFailed] = useState(false);
+  const rejectedDraftRecovery = attempt?.modelRejected === true;
   const [preparationAbsent, setPreparationAbsent] = useState(false);
   const welcomeDraftKey = attempt && userId ? chatDraftKey(userId, attempt.conversationId, '') : stagedDraftKey;
   const [preview, setPreview] = useState(() => readChatDraft(welcomeDraftKey ?? null).text);
@@ -330,8 +334,34 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     }
   }, [scope]);
 
+  function recoverRejectedDraft() {
+    const rejected = attemptRef.current;
+    if (!rejected || !userId || !stagedDraftKey) return;
+    const key = chatDraftKey(userId, rejected.conversationId, '');
+    const failed = () => {
+      const retained = { ...rejected, modelRejected: true as const };
+      rememberPreparation(storageKey, retained);
+      attemptRef.current = retained;
+      setAttempt(retained);
+      setNotice(rejectedDraftNotice);
+    };
+    if (!writeChatDraft(stagedDraftKey, { ...readChatDraft(key), text: previewText.current })) {
+      failed();
+      return;
+    }
+    try { sessionStorage.removeItem(storageKey); } catch {
+      failed();
+      return;
+    }
+    writeChatDraft(key, { text: '', files: [] });
+    attemptRef.current = undefined;
+    setAttempt(undefined);
+    setNotice(undefined);
+    setModelRejected(true);
+  }
+
   const prepare = async (control: StartControl, intent?: 'observe', reviewThinking = false, plusSection?: ChatPlusSection) => {
-    if (dictating || attachmentUpload.current || control === 'send' && unsupportedDraftCommand) return;
+    if (rejectedDraftRecovery || dictating || attachmentUpload.current || control === 'send' && unsupportedDraftCommand) return;
     if (saved?.sessionId && !scope && !preparation.current) {
       focusEditor.current = control === 'editor';
       setInitialControl(composerControl(control));
@@ -404,14 +434,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     } catch (error) {
       if (!abort.signal.aborted) {
         if (error instanceof ApiError && error.code === 'CORE_CHAT_INITIAL_MODEL_NOT_AVAILABLE') {
-          if (stagedDraftKey && writeChatDraft(stagedDraftKey, { ...readChatDraft(draftKey), text: previewText.current })) {
-            writeChatDraft(draftKey, { text: '', files: [] });
-          }
-          try { sessionStorage.removeItem(storageKey); } catch { /* Safe to keep checking this untouched attempt. */ }
-          attemptRef.current = undefined;
-          setAttempt(undefined);
-          setNotice(undefined);
-          setModelRejected(true);
+          recoverRejectedDraft();
           return;
         }
         const absent = error instanceof ApiError && error.code === 'CORE_CHAT_PREPARATION_NOT_OBSERVED';
@@ -530,10 +553,12 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
             {storageFailed && <p role="alert">No se pudo guardar el borrador para preparar la sesión. Vuelve a intentarlo.</p>}
             {attachmentNotice && <p role="alert">{attachmentNotice}</p>}{notice ? <p role="alert">{notice} <button type="button" className="btn"
             aria-disabled={waiting} onClick={() => {
-              if (!waiting) void prepare(composerControl(attempt?.control ?? 'editor') ?? 'editor', preparationAbsent ? undefined : 'observe');
+              if (waiting) return;
+              if (rejectedDraftRecovery) recoverRejectedDraft();
+              else void prepare(composerControl(attempt?.control ?? 'editor') ?? 'editor', preparationAbsent ? undefined : 'observe');
             }}>
-            {preparationAbsent ? 'Preparar esta conversación' : 'Volver a comprobar'}
-          </button>{thinkingUnconfirmed && <button type="button" className="btn" aria-disabled={waiting}
+            {rejectedDraftRecovery ? 'Recuperar borrador' : preparationAbsent ? 'Preparar esta conversación' : 'Volver a comprobar'}
+          </button>{!rejectedDraftRecovery && thinkingUnconfirmed && <button type="button" className="btn" aria-disabled={waiting}
             onClick={() => { if (!waiting) void prepare('editor', 'observe', true); }}>
             Abrir borrador</button>}</p> : modelRejected ? <p role="alert">El modelo elegido ya no está disponible para este agente. Elige otro modelo.</p>
             : commandDraft && commandsHere && !commandsHere.commands ? <p role="status">
