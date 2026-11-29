@@ -7,8 +7,8 @@ import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 import { api } from '@/services/api';
 import type { MessageApproval } from '@/types/chat';
 
-export function NativeChatApprovals({ conversationId, showHistory, historyOnly = false }: {
-  conversationId: string; showHistory?: boolean; historyOnly?: boolean;
+export function NativeChatApprovals({ conversationId, showHistory, historyOnly = false, readOnly = false }: {
+  conversationId: string; showHistory?: boolean; historyOnly?: boolean; readOnly?: boolean;
 }) {
   const client = useWebSocketStore((state) => state.client);
   const connection = useWebSocketStore((state) => state.status);
@@ -79,7 +79,7 @@ export function NativeChatApprovals({ conversationId, showHistory, historyOnly =
   </section>;
   if (historyOnly) return past;
   return <>{pending.length > 0 && <section aria-label="Aprobaciones pendientes" className="max-h-52 overflow-y-auto border-b">
-    {pending.map((approval) => <ApprovalCard key={approval.id} approval={{ ...approval, status: 'pending' }}
+    {pending.map((approval) => <ApprovalCard key={approval.id} approval={{ ...approval, status: 'pending' }} readOnly={readOnly}
       onDecisionSettled={(resolved) => {
         activeRead.current?.abort();
         if (resolved) setPending((entries) => entries.filter((entry) => entry.id !== approval.id));

@@ -10,21 +10,28 @@
  * https://micelclaw.com
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { MessageApproval } from '@/types/chat';
 import { useSecurityStore } from '@/stores/security.store';
 import { useChatStore } from '@/stores/chat.store';
 import { ApiError } from '@/services/api';
 
-export function ApprovalCard({ approval, onDecisionSettled }: {
+const staleDecisionCodes = new Set([
+  'SECURITY_POLICY_CHANGED', 'GUARD_APPROVAL_STALE', 'PROTECTED_FLOOR_CHANGED', 'CANONICAL_REQUEST_CHANGED',
+]);
+
+export function ApprovalCard({ approval, onDecisionSettled, readOnly = false }: {
   approval: MessageApproval;
   onDecisionSettled?: (resolved: boolean) => void;
+  readOnly?: boolean;
 }) {
   const [loading, setLoading] = useState(false);
   const [credentialInput, setCredentialInput] = useState('');
   const [showCredentialInput, setShowCredentialInput] = useState(false);
   const [pendingDecision, setPendingDecision] = useState<'allow_once' | 'allow_session' | 'allow_persistent_rule' | null>(null);
   const [error, setError] = useState('');
+  const [decisionBlocked, setDecisionBlocked] = useState(false);
+  const inFlight = useRef(false);
   const approveApproval = useSecurityStore((s) => s.approveApproval);
   const rejectApproval = useSecurityStore((s) => s.rejectApproval);
   const updateApprovalStatus = useChatStore((s) => s.updateApprovalStatus);
@@ -94,12 +101,14 @@ export function ApprovalCard({ approval, onDecisionSettled }: {
   }[approval.status];
 
   const handleApprove = async (decision: 'allow_once' | 'allow_session' | 'allow_persistent_rule' = 'allow_once') => {
+    if (readOnly || decisionBlocked || inFlight.current || !isPending || isExpired) return;
     if (isL3 && !showCredentialInput) {
       setPendingDecision(decision);
       setShowCredentialInput(true);
       return;
     }
     const effectiveDecision = pendingDecision ?? decision;
+    inFlight.current = true;
     setError('');
     setLoading(true);
     let terminal = false;
@@ -112,6 +121,12 @@ export function ApprovalCard({ approval, onDecisionSettled }: {
       setPendingDecision(null);
     } catch (e: unknown) {
       const code = e instanceof ApiError ? e.code : e instanceof Error ? e.message : 'Error';
+      if (staleDecisionCodes.has(code)) {
+        setDecisionBlocked(true);
+        setShowCredentialInput(false);
+        setCredentialInput('');
+        setPendingDecision(null);
+      }
       const messages: Record<string, string> = {
         INVALID_CREDENTIAL: 'Core no pudo validar el PIN o la contraseña de esta cuenta.',
         INVALID_PIN: 'Core no pudo validar el PIN o la contraseña de esta cuenta.',
@@ -130,12 +145,15 @@ export function ApprovalCard({ approval, onDecisionSettled }: {
       };
       setError(messages[code] ?? (e instanceof ApiError ? `No se pudo resolver la aprobación (${code}).` : 'No se pudo aprobar.'));
     } finally {
+      inFlight.current = false;
       setLoading(false);
       onDecisionSettled?.(terminal);
     }
   };
 
   const handleReject = async () => {
+    if (readOnly || decisionBlocked || inFlight.current || !isPending || isExpired) return;
+    inFlight.current = true;
     setError('');
     setLoading(true);
     let terminal = false;
@@ -145,9 +163,15 @@ export function ApprovalCard({ approval, onDecisionSettled }: {
         terminal = true;
         updateApprovalStatus(approval.id, resolved.status, resolved.resolution);
       }
-    } catch {
-      setError('Failed to reject');
+    } catch (error: unknown) {
+      if (error instanceof ApiError && staleDecisionCodes.has(error.code)) {
+        setDecisionBlocked(true);
+        setCredentialInput('');
+        setPendingDecision(null);
+        setError('La política cambió. Consulta el estado de esta solicitud.');
+      } else setError('No se pudo denegar la aprobación.');
     } finally {
+      inFlight.current = false;
       setLoading(false);
       onDecisionSettled?.(terminal);
     }
@@ -225,7 +249,12 @@ export function ApprovalCard({ approval, onDecisionSettled }: {
         )}
 
         {/* Actions for pending */}
-        {isPending && !isExpired && (
+        {isPending && !isExpired && (decisionBlocked || readOnly) && (
+          <p role={decisionBlocked ? 'alert' : 'status'} className="text-xs text-muted-foreground">
+            {decisionBlocked ? error : 'Esta conversación es de sólo lectura.'}
+          </p>
+        )}
+        {isPending && !isExpired && !decisionBlocked && !readOnly && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {!canAllowOnce && !canAllowAlways && !canDeny && (
               <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>

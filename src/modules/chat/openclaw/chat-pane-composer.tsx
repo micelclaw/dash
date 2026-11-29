@@ -345,7 +345,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
       }}
       getWorkContext={getWorkContext ?? getDashWorkContext} />}
     questionDock={allowed && scope && !scope.initialAgent && presented && connected && <NativeChatApprovals key={JSON.stringify(scope)}
-      conversationId={scope.conversationId} />}
+      conversationId={scope.conversationId} readOnly={props.readOnly} />}
     queue={allowed && scope && <>
       {queued.length > 0 && <ChatComposerQueue key={JSON.stringify(scope)} rows={queued} scope={scope}
         canAct={connected && !props.readOnly} canDispatch={!pending} />}
