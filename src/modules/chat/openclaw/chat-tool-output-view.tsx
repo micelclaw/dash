@@ -65,7 +65,8 @@ export function ChatToolOutputView({ content, scope, presented = true }: {
   const current = presented && read?.key === requestKey ? read : undefined;
   const loading = Boolean(requestKey && !current);
   const denied = current?.issue === 'denied';
-  const text = denied ? undefined : current?.data ? asText(current.data.output) : preview;
+  const canDisplay = presented && !loading && !denied;
+  const text = canDisplay ? current?.data ? asText(current.data.output) : preview : undefined;
   const absent = content.state === 'error' ? 'La operación falló sin entregar detalles para esta vista.'
     : content.state === 'running' || content.state === 'pending' ? 'Todavía no hay salida.'
     : content.technical.output_present ? 'La operación devolvió una salida vacía.' : 'No hay una salida disponible para esta operación.';
@@ -102,14 +103,14 @@ export function ChatToolOutputView({ content, scope, presented = true }: {
     {current?.issue === 'unavailable' && <p role="status">Gateway ya no ofrece el resultado original.</p>}
     {current?.issue === 'failed' && <p role="alert">No se pudo consultar la salida original.{' '}
       <button type="button" className="btn btn--sm" onClick={() => { setFeedback(undefined); setAttempt(value => value + 1); }}>Reintentar</button></p>}
-    {!denied && <ChatToolInput technical={content.technical} />}
+    {canDisplay && <ChatToolInput technical={content.technical} />}
     {!loading && text !== undefined && <div className="chat-tool-output__actions">
       <button type="button" className="btn btn--sm" onClick={() => void copy()}><Clipboard size={14} aria-hidden /> Copiar salida</button>
       <button type="button" className="btn btn--sm" onClick={download}><Download size={14} aria-hidden /> Descargar salida</button>
     </div>}
-    {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-    {text ? <pre className="chat-tool-output__text"><code>{text}</code></pre> : !denied && !loading && <p role="status">{absent}</p>}
-    {!denied && (current?.data?.truncated ?? content.technical.truncated) &&
+    {canDisplay && feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    {text ? <pre className="chat-tool-output__text"><code>{text}</code></pre> : canDisplay && <p role="status">{absent}</p>}
+    {canDisplay && (current?.data?.truncated ?? content.technical.truncated) &&
       <p role="status">Parte de la salida se omitió por el límite de esta vista.</p>}
   </section>;
 }
