@@ -164,6 +164,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const [attachmentNotice, setAttachmentNotice] = useState<string>();
   const [uploading, setUploading] = useState(false);
   const previewText = useRef(preview);
+  const draftRevision = useRef(0);
   const preparation = useRef<AbortController | undefined>(undefined);
   const attachmentUpload = useRef<AbortController | undefined>(undefined);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -252,6 +253,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   }, [choice, commandOwner, readingCommands]);
 
   const updatePreview = (value: string) => {
+    if (previewText.current !== value) draftRevision.current++;
     previewText.current = value;
     setPreview(value);
     const prepared = attemptRef.current;
@@ -348,6 +350,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     if (!nativeAgentId || preparation.current || scope || !userId) return;
     const expectedSessionKey = `agent:${nativeAgentId}:webchat:${target.conversationId}`;
     const prompt = control === 'send' ? previewText.current.trim() : undefined;
+    const confirmedRevision = draftRevision.current;
     const context = control === 'send' ? getWorkContext() : undefined;
     const workContext = context ? captureChatWorkContext(context) : undefined;
     const draftKey = chatDraftKey(userId, target.conversationId, '');
@@ -384,8 +387,11 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       if (reviewThinking) chooseDraftThinking();
       if (actor.user) {
         const latest = { ...readChatDraft(draftKey), text: previewText.current };
-        const id = prompt !== undefined && previewText.current.trim() === prompt
-          ? submitNativeTurn(prepared, prompt, () => workContext, latest.files) : undefined;
+        const sameAttachments = latest.files.length === sourceDraft.files.length && sourceDraft.files.every(
+          (file, index) => file.id === latest.files[index]?.id && file.filepath === latest.files[index]?.filepath,
+        );
+        const id = prompt !== undefined && draftRevision.current === confirmedRevision && sameAttachments
+          ? submitNativeTurn(prepared, prompt, () => workContext, sourceDraft.files) : undefined;
         const delivery = id && nativeChatOutbox.snapshot(prepared)?.item;
         const savedDraft = writeChatDraft(draftKey, delivery && delivery.id === id ? { ...latest, submission: {
           id, text: latest.text, files: latest.files.map(file => file.id), startedAt: delivery.createdAt, nativeSessionId: next.session_id,
