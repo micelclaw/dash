@@ -57,6 +57,45 @@ test('shared pending input custody pages once and checks an uncertain dismissal 
   assert.deepEqual(owner.snapshot().snapshot?.history.messages, current.history.messages);
 });
 
+test('an older history page cannot clear an unresolved dismissal or allow a duplicate write', async () => {
+  for (const pageFails of [false, true]) {
+    const cancelled: NativeChatPendingInput = { id: 'cancelled', state: 'cancelled', queued: false, accepted_at: 100, text: 'Entrada retenida' };
+    const first: NativeChatStartup = { ...snapshot('physical', [row('tail', 'Historial')], 'before'), access: 'owner',
+      pending_inputs: { items: [cancelled], total: 1, queued_count: 0 } };
+    const page = Promise.withResolvers<NativeChatStartup>();
+    let writes = 0;
+    let reads = 0;
+    const owner = createChatHistoryOwner(route, async () => {
+      reads++;
+      return reads === 1 ? first : { ...first, pending_inputs: { items: [], total: 0, queued_count: 0 } };
+    }, () => page.promise, {
+      read: async () => { throw Error('Unexpected pending page'); },
+      dismiss: async () => {
+        writes++;
+        throw Error('Receipt unavailable');
+      },
+    });
+    owner.present({ epoch: 1, connected: true, presented: true });
+    await Promise.resolve();
+    assert.equal(await owner.dismissPending(cancelled.id), false);
+    assert.equal(owner.snapshot().pending, 'unconfirmed');
+    const older = owner.loadOlder();
+    assert.equal(owner.snapshot().pending, 'unconfirmed');
+    if (pageFails) page.reject(Object.assign(new Error('Page unavailable'), { status: 503 }));
+    else page.resolve(snapshot('physical', [row('prior', 'Página anterior')]));
+    assert.equal(await older, !pageFails);
+    assert.equal(owner.snapshot().pending, 'unconfirmed');
+    assert.equal(await owner.dismissPending(cancelled.id), false);
+    assert.equal(writes, 1);
+    owner.refresh();
+    await Promise.resolve();
+    assert.equal(reads, 2);
+    assert.equal(owner.snapshot().pending, undefined);
+    assert.deepEqual(owner.snapshot().snapshot?.pending_inputs?.items, []);
+    owner.dispose();
+  }
+});
+
 test('transcript independently folds adjacent operations and hides only explicitly phased commentary', () => {
   const signature = (phase: string) => JSON.stringify({ v: 1, phase });
   const groups = groupChatHistory([row('question', 'Pregunta'),

@@ -145,7 +145,7 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
       !presentation.connected || !presentation.presented || state.phase !== 'committed') return false;
     const request = new AbortController();
     activeOlder = request;
-    publish({ phase: 'committed', snapshot, older: 'loading' });
+    publish({ ...state, older: 'loading' });
     try {
       const first = await readOlder(route.conversationId, boundary, request.signal);
       if (activeOlder !== request || request.signal.aborted) return false;
