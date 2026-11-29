@@ -21,6 +21,8 @@ export type PanelTab = {
   onActivate?: () => void;
 };
 
+export type HostedPanelHeader = { tabs: PanelTab[]; activeId: string | null; newDisabled?: boolean };
+
 type Placement = 'before' | 'after';
 type Props = {
   tabs: readonly PanelTab[];
@@ -72,18 +74,17 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
     const visible = viewport.getBoundingClientRect();
     if (bounds.left < visible.left) viewport.scrollLeft += bounds.left - visible.left;
     else if (bounds.right > visible.right) viewport.scrollLeft += bounds.right - visible.right;
-  }, [active, tabs]);
+  }, [active, closing, tabs]);
 
   async function close(tab: PanelTab, restoreFocus: boolean) {
     if (tab.closable === false || tab.closeDisabled || pendingClose.current.has(tab.id)) return;
     pendingClose.current.add(tab.id);
     setClosing(new Set(pendingClose.current));
-    if (restoreFocus) pendingFocus.current = tab.id;
     try {
-      if (!await onClose(tab.id) && pendingFocus.current === tab.id) pendingFocus.current = null;
+      // The owner can briefly expose a fallback tab before the slot itself closes.
+      if (await onClose(tab.id) && restoreFocus) pendingFocus.current = tab.id;
     } catch {
       // The panel owner retains the resource and communicates its own failure.
-      if (pendingFocus.current === tab.id) pendingFocus.current = null;
     } finally {
       pendingClose.current.delete(tab.id);
       setClosing(new Set(pendingClose.current));

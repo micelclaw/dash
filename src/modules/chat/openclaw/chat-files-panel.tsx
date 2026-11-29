@@ -1,8 +1,8 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · components/chat-files-panel.tsx and chat-session-workspace-desktop.tsx.
  */
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
-import { FileText, PanelLeft, Paperclip } from 'lucide-react';
+import { useEffect, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { FileText, Folder, PanelLeft, Paperclip } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -10,13 +10,20 @@ import type { ChatArtifactReference, ChatFileEntry, ChatFilePreview, ChatFileSco
 import { isChatArtifactId } from '@/lib/openclaw-chat-artifact';
 import { ChatSidebarFileView, type ChatFileCloseHandle, type ChatFileReaderMode } from './chat-sidebar-file-view';
 import { WorkspaceCatalog } from './chat-session-workspace-catalog-view';
-import { PanelTabStrip } from './panel-tab-strip';
+import type { HostedPanelHeader } from './panel-tab-strip';
 import { chatFileDraftKey, readChatFileDraft, retainChatFileDraft } from './chat-file-drafts';
 import { loadChatFileWrap, saveChatFileWrap } from './chat-file-reader';
 import { isWorkspaceFileLine, isWorkspaceRelativePath as relativePath, type WorkspaceFileLocation, type WorkspaceFileTarget } from './chat-workspace-file-link';
 
 export type ReviewFileAction = 'open' | ChatFileReaderMode | 'reveal' | { editIdentity: string };
 export type WorkspaceCloseRequest = { signal: AbortSignal; complete: (stillEmpty: (() => boolean) | null) => void };
+export const workspaceBrowseId = '';
+export type WorkspaceHeaderActions = {
+  select: (id: string) => void;
+  close: (id: string) => Promise<boolean> | boolean;
+  needsPresentation: (id: string) => boolean;
+  empty: () => boolean;
+};
 
 type Props = {
   principal: string;
@@ -32,6 +39,8 @@ type Props = {
   requestedCatalog?: number;
   onAttach?: (file: ChatFilePreview, signal: AbortSignal) => Promise<void>;
   closeRequest?: WorkspaceCloseRequest;
+  headerActions: Ref<WorkspaceHeaderActions>;
+  onHeaderChange: (header: HostedPanelHeader | undefined) => void;
 };
 
 type FileTab = { id: string } & ({ entry: ChatFileEntry; location?: WorkspaceFileLocation;
@@ -88,7 +97,8 @@ export function ChatFilesPanel(props: Props) {
 }
 
 function FilesForScope({ layoutKey, scope, principal, instance, presented, presentationEpoch = 0, narrow, onAttach,
-  requestedFile, requestedAction, requestedLine, requestedArtifact, requestedCatalog, closeRequest }: Props & { layoutKey: string }) {
+  requestedFile, requestedAction, requestedLine, requestedArtifact, requestedCatalog, closeRequest,
+  headerActions, onHeaderChange }: Props & { layoutKey: string }) {
   const dom = useId();
   const [workspace, setWorkspace] = useState(() => readWorkspace(layoutKey));
   const [mobileWrap, setMobileWrap] = useState(() => loadChatFileWrap(principal));
@@ -124,6 +134,23 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   const focusRequestedFile = useRef<string | undefined>(undefined);
   const focusCatalog = useRef(false);
   const catalog = useRef<HTMLDivElement>(null);
+  const browsing = workspace.activeId === null || narrow && tree;
+  const header = useMemo<HostedPanelHeader>(() => {
+    const tabs = workspace.tabs.map(tab => {
+      const prefix = `${dom}-${encodeURIComponent(tab.id)}`;
+      return { id: tab.id, label: fileTabName(tab), domId: `${prefix}-tab`, contentId: `${prefix}-file`, draggable: false,
+        labelTooltip: 'entry' in tab ? tab.entry.path : tab.artifact.name,
+        icon: 'artifact' in tab ? <Paperclip size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />,
+        closeLabel: `Cerrar ${fileTabName(tab)}` };
+    });
+    if (browsing && tabs.length) tabs.unshift({
+      id: workspaceBrowseId, label: 'Archivos', domId: `${dom}-browse-tab`, contentId: `${dom}-browse`, draggable: false,
+      labelTooltip: 'Explorar archivos', icon: <Folder size={14} aria-hidden="true" />, closeLabel: 'Cerrar explorador de archivos',
+    });
+    return { tabs, activeId: tabs.length ? browsing ? workspaceBrowseId : workspace.activeId : null };
+  }, [browsing, dom, workspace.activeId, workspace.tabs]);
+  useLayoutEffect(() => { onHeaderChange(header); }, [header, onHeaderChange]);
+  useLayoutEffect(() => () => onHeaderChange(undefined), [onHeaderChange]);
   useLayoutEffect(() => {
     if (presented && tree && focusCatalog.current) {
       focusCatalog.current = false;
@@ -131,10 +158,11 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     }
     const path = focusRequestedFile.current;
     if (!presented || !path || workspace.activeId !== path) return;
-    focusRequestedFile.current = undefined;
     const tab = document.getElementById(`${dom}-${encodeURIComponent(path)}-tab`);
-    if (tab?.getAttribute('aria-selected') === 'true' && !tab.closest('[hidden], [inert]')) tab.focus({ preventScroll: true });
-  }, [dom, presented, tree, workspace]);
+    if (tab?.getAttribute('aria-selected') !== 'true' || tab.closest('[hidden], [inert]')) return;
+    focusRequestedFile.current = undefined;
+    tab.focus({ preventScroll: true });
+  });
   useEffect(() => {
     if (!presented || !applyingRequest) return;
     const reveal = requestedAction === 'reveal' ? incomingFile?.path : undefined;
@@ -211,18 +239,22 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     if (index < 0) return false;
     const tabs = current.tabs.filter(tab => tab.id !== id);
     const activeId = current.activeId === id ? (tabs[index] ?? tabs[index - 1])?.id ?? null : current.activeId;
-    if (activeId === null) focusCatalog.current = true;
+    if (activeId === null && tabs.length) focusCatalog.current = true;
     update({ ...current, tabs, activeId, treeVisible: activeId === null || current.treeVisible });
     setEditRequest(previous => previous?.path === id ? undefined : previous);
     if (!keepDraft) retainChatFileDraft(chatFileDraftKey(scope, principal, instance, id));
     setDirty(previous => new Set([...previous].filter(path => path !== id)));
     return true;
   }
+  function needsPresentation(id: string) {
+    return dirty.has(id) || Boolean(readChatFileDraft(chatFileDraftKey(scope, principal, instance, id)));
+  }
   function closeFile(id: string) {
     const current = liveWorkspace.current;
     const tab = current.tabs.find(tab => tab.id === id);
-    if (!tab || !presented || pendingClose.current || editors.current.get(id)?.busy()) return false;
-    if (!dirty.has(id) && !readChatFileDraft(chatFileDraftKey(scope, principal, instance, id))) return removeFile(id);
+    if (!tab || pendingClose.current || editors.current.get(id)?.busy()) return false;
+    if (!needsPresentation(id)) return removeFile(id);
+    if (!presented) return false;
     if (current.activeId !== id || narrow && current.treeVisible) {
       update({ ...current, activeId: id, treeVisible: !narrow && current.treeVisible });
     }
@@ -232,6 +264,27 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       setCloseTarget(tab);
     });
   }
+  function selectHostedTab(id: string) {
+    const current = liveWorkspace.current;
+    if (id === workspaceBrowseId) {
+      focusCatalog.current = true;
+      update({ ...current, activeId: null, treeVisible: true });
+    } else if (current.tabs.some(tab => tab.id === id)) {
+      update({ ...current, activeId: id, treeVisible: !narrow && current.activeId !== null && current.treeVisible });
+    }
+  }
+  useImperativeHandle(headerActions, () => ({
+    select: selectHostedTab,
+    close: id => {
+      if (id !== workspaceBrowseId) return closeFile(id);
+      const last = liveWorkspace.current.tabs.at(-1);
+      if (!last) return false;
+      selectHostedTab(last.id);
+      return true;
+    },
+    needsPresentation,
+    empty: () => !liveWorkspace.current.tabs.length,
+  }));
   async function decideClose(choice: 'save' | 'keep' | 'discard' | 'cancel') {
     const request = pendingClose.current;
     if (!request || request.saving) return;
@@ -275,27 +328,16 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   }, [closeRequest, presented]);
 
   return <div className="chat-session-workspace">
-    <div className="chat-session-workspace__tabs" hidden={tree && !workspace.tabs.length}>
-      {(narrow || !workspace.activeId) && <button type="button" className="btn" aria-pressed={tree} aria-label="Explorador"
-        onClick={() => update({ ...workspace, treeVisible: !tree })}><PanelLeft size={16} aria-hidden="true" /></button>}
-      <PanelTabStrip label="Archivos abiertos" activeId={workspace.activeId}
-        onSelect={id => update({ ...workspace, activeId: id, treeVisible: !narrow && tree })}
-        onClose={closeFile}
-        onReorder={(source, target, placement) => {
-          const selected = workspace.tabs.find(tab => tab.id === source);
-          const remaining = workspace.tabs.filter(tab => tab.id !== source);
-          const index = remaining.findIndex(tab => tab.id === target);
-          if (selected && index >= 0) {
-            remaining.splice(index + (placement === 'after' ? 1 : 0), 0, selected);
-            update({ ...workspace, tabs: remaining });
-          }
-        }}
-        tabs={workspace.tabs.map(tab => ({ id: tab.id, label: fileTabName(tab), domId: `${domId(tab)}-tab`,
-          contentId: `${domId(tab)}-file`, icon: 'artifact' in tab ? <Paperclip size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />,
-          closeLabel: `Cerrar ${fileTabName(tab)}` }))} />
-    </div>
+    {narrow && workspace.tabs.length > 0 && <div className="chat-session-workspace__tabs">
+      <button type="button" className="btn" aria-pressed={tree} aria-label="Explorador"
+        onClick={() => tree ? selectHostedTab(workspace.tabs.at(-1)!.id) : selectHostedTab(workspaceBrowseId)}>
+        <PanelLeft size={16} aria-hidden="true" />
+      </button>
+    </div>}
     <div className="chat-session-workspace__content">
-      <div ref={catalog} hidden={!tree} className="chat-session-workspace__catalog">
+      <div ref={catalog} hidden={!tree} className="chat-session-workspace__catalog" id={`${dom}-browse`}
+        role={header.activeId === workspaceBrowseId ? 'tabpanel' : undefined}
+        aria-labelledby={header.activeId === workspaceBrowseId ? `${dom}-browse-tab` : undefined}>
         <WorkspaceCatalog narrow={narrow} key={revealed.version} scope={scope} presented={presented && tree && !applyingRequest} accessEpoch={presentationEpoch}
           path={workspace.folder} reveal={revealed.path} revealArtifact={revealed.artifactId} onBrowsePath={browse}
           openFile={openFile} openArtifact={openArtifact} selected={workspace.activeId ?? revealed.path} searchRequest={searchRequest} />

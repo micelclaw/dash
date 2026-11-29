@@ -1,14 +1,13 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · link-reader-panel.tsx, link-reader-panel-owner.ts and link-reader-target.ts.
  */
-import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Copy, Globe, Link, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ApiError, api } from '@/services/api';
 import type { ChatSendScope } from './chat-send-contract';
-import { PanelTabStrip } from './panel-tab-strip';
+import type { HostedPanelHeader } from './panel-tab-strip';
 import { ChatLinkReaderContent, type ReaderDocument, type ReaderSection } from './chat-link-reader-content';
 import './chat-link-reader.css';
 
@@ -49,8 +48,11 @@ export function resolveReaderTarget(value: string, readers: readonly Reader[]) {
   } catch { return undefined; }
 }
 
-export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost, onClose, onDismiss }: {
-  scope: ChatSendScope; presented: boolean; accessEpoch: string; intent?: LinkIntent; tabHost?: HTMLElement | null;
+export type ReaderHeaderActions = { select: (id: string) => void; close: (id: string) => Promise<boolean> | boolean; add: () => void };
+
+export function ChatLinkReader({ scope, presented, accessEpoch, intent, headerActions, onHeaderChange, onClose, onDismiss }: {
+  scope: ChatSendScope; presented: boolean; accessEpoch: string; intent?: LinkIntent;
+  headerActions: Ref<ReaderHeaderActions>; onHeaderChange: (header: HostedPanelHeader | undefined) => void;
   onClose: () => Promise<boolean>; onDismiss: () => void;
 }) {
   const { conversationId, sessionId } = scope;
@@ -58,7 +60,8 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
   const [revision, setRevision] = useState(0);
   const key = `${accessEpoch}:${revision}`;
   const [catalog, setCatalog] = useState<{ key: string; readers: Reader[]; failed: boolean }>();
-  const current = presented && catalog?.key === key ? catalog : undefined;
+  const knownCatalog = catalog?.key === key ? catalog : undefined;
+  const current = presented ? knownCatalog : undefined;
   const [tabs, setTabs] = useState<ReaderTab[]>([{ id: 0, label: 'Nuevo enlace' }]);
   const [{ id: activeId, activation }, setActiveTab] = useState({ id: 0, activation: 0 });
   const selectTab = useCallback((id: number) => {
@@ -129,21 +132,26 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
     return true;
   };
 
-  const documentTabs = <PanelTabStrip label="Enlaces abiertos" activeId={String(activeId)}
-        tabs={tabs.map(tab => {
-          const label = tab.policy === key && current?.readers.length ? tab.label : 'Nuevo enlace';
-          return { id: String(tab.id), domId: `${id}-tab-${tab.id}`, contentId: `${id}-page-${tab.id}`,
-            label, closeLabel: `Cerrar ${label}`, icon: <Link size={14} aria-hidden="true" /> };
-        })}
-        onSelect={value => selectTab(Number(value))} onClose={value => closeTab(Number(value))}
-        onNew={addTab} newLabel="Nuevo enlace" newDisabled={!current?.readers.length || tabs.length >= tabLimit} />;
+  const header = useMemo<HostedPanelHeader>(() => ({
+    activeId: String(activeId),
+    newDisabled: !knownCatalog?.readers.length || tabs.length >= tabLimit,
+    tabs: tabs.map(tab => {
+      const label = tab.policy === key && knownCatalog?.readers.length ? tab.label : 'Nuevo enlace';
+      return { id: String(tab.id), domId: `${id}-tab-${tab.id}`, contentId: `${id}-page-${tab.id}`, draggable: false,
+        label, closeLabel: `Cerrar ${label}`, icon: <Link size={14} aria-hidden="true" /> };
+    }),
+  }), [activeId, id, key, knownCatalog, tabs]);
+  useLayoutEffect(() => { onHeaderChange(header); }, [header, onHeaderChange]);
+  useLayoutEffect(() => () => onHeaderChange(undefined), [onHeaderChange]);
+  useImperativeHandle(headerActions, () => ({
+    select: value => selectTab(Number(value)), close: value => closeTab(Number(value)), add: addTab,
+  }));
   return <section className="chat-link-reader link-reader-panel" aria-label="Lector de enlaces" onKeyDown={event => {
     if (!presented || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
     onDismiss();
   }}>
-    {presented && (tabHost ? createPortal(documentTabs, tabHost) : <header className="lr-tab-header">{documentTabs}</header>)}
     {presented && !current && <p className="lr-status" role="status">Consultando lectores…</p>}
     {current?.failed && <div className="lr-status" role="alert">No se pudo comprobar qué lectores están disponibles. <button type="button"
       className="btn" onClick={() => setRevision(value => value + 1)}>Volver a intentar</button></div>}

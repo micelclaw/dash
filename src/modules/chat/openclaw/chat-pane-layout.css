@@ -567,8 +567,7 @@
 }
 .chat-mobile-host__action:hover { background: var(--surface-hover); color: var(--text); }
 .side-panel__header-tabs { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; }
-.side-panel__session-tabs, .side-panel__hosted-tabs { display: flex; min-width: 0; }
-.side-panel__header-tabs :is(.side-panel__session-tabs, .side-panel__hosted-tabs)[hidden] { display: none; }
+.side-panel__session-tabs { display: flex; min-width: 0; }
 .side-panel__header-tabs .panel-tab-strip { flex: 0 1 auto; }
 .side-panel__header-tabs .tabstrip-tab button { min-height: 28px; }
 .side-panel__header-tabs .tabstrip-tab[data-active] { background: var(--surface-hover); }

@@ -6,15 +6,15 @@ import { ArrowLeftRight, Bot, FileText, GitCompare, Globe, LayoutDashboard, Laye
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAuthStore } from '@/stores/auth.store';
 import type { ChatArtifactReference, ChatFileEntry, ChatFilePreview } from '@/services/openclaw-chat-files.service';
-import { ChatFilesPanel, type ReviewFileAction, type WorkspaceCloseRequest } from './chat-files-panel';
+import { ChatFilesPanel, type ReviewFileAction, type WorkspaceCloseRequest, type WorkspaceHeaderActions } from './chat-files-panel';
 import { ChatCompanionView, ChatProcessesView, ChatReviewView, ChatSubagentsView, ChatTerminalView } from './chat-sidebar-session-views';
-import { PanelTabStrip } from './panel-tab-strip';
+import { PanelTabStrip, type HostedPanelHeader } from './panel-tab-strip';
 import { submitNativeTurn } from './chat-outbox-owner';
 import type { ChatSendScope } from './chat-send-contract';
 import { useChatWorkContext } from './use-chat-work-context';
 import { ChatComposerContext } from './chat-composer-context';
 import { ChatToolOutputView, type ChatToolOutput } from './chat-tool-output-view';
-import { ChatLinkReader, readSessionLinkReaders } from './chat-link-reader';
+import { ChatLinkReader, readSessionLinkReaders, type ReaderHeaderActions } from './chat-link-reader';
 import type { LegacyPanelSelection } from './chat-side-panel-legacy-migration';
 import { resetCompanion, useCompanionReset } from './chat-companion-drafts';
 
@@ -37,6 +37,10 @@ const panelDefinitions = {
 } as const;
 export type SessionPanelSlot = keyof typeof panelDefinitions;
 type Slot = SessionPanelSlot;
+const workspaceTabPrefix = 'hosted:workspace:';
+const readerTabPrefix = 'hosted:link-reader:';
+const tabSlot = (tabId: string) => tabId.startsWith(workspaceTabPrefix) ? 'workspace'
+  : tabId.startsWith(readerTabPrefix) ? 'link-reader' : tabId;
 // e31bbf0 · chat-pane-panel-shortcuts and keyboard-shortcut-contract.
 const panelShortcuts = {
   workspace: { key: 'B', alt: false },
@@ -127,7 +131,11 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
   const terminalOffered = role === 'admin' || role === 'owner';
   const [epochView, setEpochView] = useState(0);
   const [newTab, setNewTab] = useState(false);
-  const [readerTabHost, setReaderTabHost] = useState<HTMLDivElement | null>(null);
+  const [readerHeader, setReaderHeader] = useState<HostedPanelHeader>();
+  const readerHeaderActions = useRef<ReaderHeaderActions>(null);
+  const [filesHeader, setFilesHeader] = useState<HostedPanelHeader>();
+  const filesHeaderActions = useRef<WorkspaceHeaderActions>(null);
+  const hostedFiles = filesHeader?.tabs.length ? filesHeader : undefined;
   const companion = useCompanionReset(scope);
   const presentation = useRef<symbol | undefined>(undefined);
   const closingTabs = useRef<AbortController>(undefined);
@@ -207,14 +215,14 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     closingTabs.current = undefined;
     setWorkspaceClose(undefined);
   };
-  const closePanelTab = async (slot: string, restoreFocus = true) => {
+  const closePanelTab = async (slot: string, restoreFocus = true, emptyWorkspace = false) => {
     if (closingTabs.current) return false;
     if (slot === launcherId) { exitLauncher(); return true; }
     if (!valid(slot)) return false;
     const view = presentation.current;
     const before = readLayout(storageKey) ?? state;
     if (!view || !before.slots.includes(slot)) return false;
-    const action = slot === 'workspace' ? new AbortController() : undefined;
+    const action = slot === 'workspace' && !emptyWorkspace ? new AbortController() : undefined;
     if (action) closingTabs.current = action;
     try {
       if (action) {
@@ -239,6 +247,19 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       if (action) releaseCloseAction(action);
     }
   };
+  async function closeHostedWorkspaceTab(file: string) {
+    const view = presentation.current;
+    if (!view || closingTabs.current || !filesHeaderActions.current) return false;
+    if (state.active !== 'workspace' && filesHeaderActions.current.needsPresentation(file)) {
+      openPanel('workspace');
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    if (presentation.current !== view || !await filesHeaderActions.current?.close(file)) return false;
+    if (presentation.current === view && filesHeaderActions.current?.empty()) {
+      return closePanelTab('workspace', true, true);
+    }
+    return true;
+  }
   const closeWorkspaceShortcut = useEffectEvent(async () => {
     if (!await closePanelTab('workspace')) return;
     requestAnimationFrame(() => {
@@ -327,13 +348,21 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       releaseCloseAction(action);
     }
   };
-  const tabs = state.slots.map(slot => {
+  const tabs = state.slots.flatMap(slot => {
+    if (slot === 'workspace' && hostedFiles) {
+      return hostedFiles.tabs.map(tab => ({ ...tab, id: workspaceTabPrefix + tab.id }));
+    }
+    if (slot === 'link-reader' && readerHeader?.tabs.length) {
+      return readerHeader.tabs.map(tab => ({ ...tab, id: readerTabPrefix + tab.id }));
+    }
     const { label: slotLabel, icon: Icon } = panelDefinitions[slot];
     const label = slot === 'detail' && output ? 'Salida de herramienta' : slotLabel;
-    return { id: slot as string, domId: `${id}-tab-${slot}`, contentId: `${id}-pane-${slot}`, label, closeLabel: `Cerrar ${label}`,
+    return [{ id: slot as string, domId: `${id}-tab-${slot}`, contentId: `${id}-pane-${slot}`, label, closeLabel: `Cerrar ${label}`,
       closeDisabled: slot === 'companion' && !narrow && Boolean(readOnly || companion.disabled),
-      icon: <Icon size={14} aria-hidden="true" /> };
+      icon: <Icon size={14} aria-hidden="true" /> }];
   });
+  const activeTab = state.active === 'workspace' && hostedFiles?.activeId != null ? workspaceTabPrefix + hostedFiles.activeId
+    : state.active === 'link-reader' && readerHeader?.activeId != null ? readerTabPrefix + readerHeader.activeId : state.active;
   return <div className="chat-side-panel-host" data-narrow={narrow || undefined} onKeyDown={event => {
     if (event.key !== 'Escape' || event.defaultPrevented || !launcher) return;
     event.preventDefault();
@@ -341,11 +370,24 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
   }}>
     <header className="rail-header side-panel__header" hidden={narrow && !state.slots.length}>
       <div className="side-panel__header-tabs">
-      <div className="side-panel__session-tabs" hidden={readerActive && state.slots.length === 1} inert={readerActive && state.slots.length === 1}>
-      <PanelTabStrip label="Paneles de sesión" activeId={newTab ? launcherId : launcher ? null : state.active}
-        onSelect={slot => { if (valid(slot)) openPanel(slot); else if (slot === launcherId) temporarilyLaunch(); }}
-        onClose={closePanelTab}
+      <div className="side-panel__session-tabs">
+      <PanelTabStrip label="Paneles de sesión" activeId={newTab ? launcherId : launcher ? null : activeTab}
+        onSelect={slot => {
+          if (slot.startsWith(workspaceTabPrefix)) {
+            if (state.active !== 'workspace' || launcher) openPanel('workspace');
+            filesHeaderActions.current?.select(slot.slice(workspaceTabPrefix.length));
+          } else if (slot.startsWith(readerTabPrefix)) {
+            if (state.active !== 'link-reader' || launcher) openPanel('link-reader');
+            readerHeaderActions.current?.select(slot.slice(readerTabPrefix.length));
+          } else if (valid(slot)) openPanel(slot);
+          else if (slot === launcherId) temporarilyLaunch();
+        }}
+        onClose={slot => slot.startsWith(workspaceTabPrefix) ? closeHostedWorkspaceTab(slot.slice(workspaceTabPrefix.length))
+          : slot.startsWith(readerTabPrefix) ? readerHeaderActions.current?.close(slot.slice(readerTabPrefix.length)) ?? false
+            : closePanelTab(slot)}
         onReorder={(source, target, side) => {
+          target = tabSlot(target);
+          if (source === target) return;
           if (!valid(source) || !valid(target)) return;
           const ordered = state.slots.filter(slot => slot !== source);
           const anchor = ordered.indexOf(target);
@@ -356,7 +398,9 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
         tabs={newTab ? [...tabs, { id: launcherId, domId: launcherId, contentId: launcherPanel,
           label: 'Nueva pestaña', closeLabel: 'Cerrar nueva pestaña', icon: <Plus size={14} aria-hidden="true" /> }] : tabs} />
       </div>
-      <div className="side-panel__hosted-tabs" ref={setReaderTabHost} hidden={!readerActive} />
+      {readerActive && <button type="button" className="btn btn--ghost btn--icon side-panel__frame-action"
+        title="Nuevo enlace" aria-label="Nuevo enlace" disabled={!readerHeader || readerHeader.newDisabled}
+        onClick={() => readerHeaderActions.current?.add()}><Link2 size={16} aria-hidden="true" /></button>}
       {state.slots.length > 0 && (!narrow || !launcher) && <button ref={addTrigger} type="button"
         className="btn btn--ghost btn--icon side-panel__frame-action" title="Añadir panel" aria-label="Añadir panel" onClick={temporarilyLaunch}>
           <Plus size={16} aria-hidden="true" />
@@ -398,9 +442,11 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       {state.slots.map(slot => {
         const active = presented && !launcher && slot === state.active;
         const key = `${epoch}:${epochView}`;
-        return <div key={slot} className="chat-side-panel-host__page" id={`${id}-pane-${slot}`} role="tabpanel"
-          aria-labelledby={`${id}-tab-${slot}`} hidden={!active} inert={!active}>
+        const hostsTabs = slot === 'workspace' && hostedFiles || slot === 'link-reader' && readerHeader?.tabs.length;
+        return <div key={slot} className="chat-side-panel-host__page" id={`${id}-pane-${slot}`} role={hostsTabs ? undefined : 'tabpanel'}
+          aria-labelledby={hostsTabs ? undefined : `${id}-tab-${slot}`} hidden={!active} inert={!active}>
           {slot === 'workspace' && <ChatFilesPanel principal={scope.principal} scope={scope} instance={instance} presented={active}
+            headerActions={filesHeaderActions} onHeaderChange={setFilesHeader}
             presentationEpoch={epoch + epochView} narrow={narrow} onAttach={onAttach} closeRequest={workspaceClose}
             requestedFile={reviewFile && reviewFile.before === request ? reviewFile.file : request?.slot === 'workspace' ? request.file : undefined}
             requestedAction={reviewFile?.before === request ? reviewFile?.action : undefined}
@@ -425,7 +471,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
             openPanel('workspace');
           }} />)}
           {slot === 'link-reader' && <ChatLinkReader accessEpoch={key} scope={scope} presented={active}
-            tabHost={readerTabHost} onClose={() => closePanelTab('link-reader')} onDismiss={close}
+            headerActions={readerHeaderActions} onHeaderChange={setReaderHeader} onClose={() => closePanelTab('link-reader')} onDismiss={close}
             intent={request?.slot === 'link-reader' && request.linkReaderUrl ? { url: request.linkReaderUrl, sequence: request.sequence } : undefined} />}
           {active && slot === 'dashboard' && <Suspense fallback={<p role="status">Cargando panel…</p>}>
             <ChatDashboardPanel scope={scope} readOnly={readOnly} presented={active}
