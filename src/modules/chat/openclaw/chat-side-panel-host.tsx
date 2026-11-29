@@ -385,7 +385,14 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
         onClose={slot => slot.startsWith(workspaceTabPrefix) ? closeHostedWorkspaceTab(slot.slice(workspaceTabPrefix.length))
           : slot.startsWith(readerTabPrefix) ? readerHeaderActions.current?.close(slot.slice(readerTabPrefix.length)) ?? false
             : closePanelTab(slot)}
+        canReorder={(source, target) => source.startsWith(workspaceTabPrefix)
+          ? target.startsWith(workspaceTabPrefix) && target !== workspaceTabPrefix
+          : valid(source) && valid(tabSlot(target)) && source !== tabSlot(target)}
         onReorder={(source, target, side) => {
+          if (source.startsWith(workspaceTabPrefix)) {
+            filesHeaderActions.current?.reorder(source.slice(workspaceTabPrefix.length), target.slice(workspaceTabPrefix.length), side);
+            return;
+          }
           target = tabSlot(target);
           if (source === target) return;
           if (!valid(source) || !valid(target)) return;

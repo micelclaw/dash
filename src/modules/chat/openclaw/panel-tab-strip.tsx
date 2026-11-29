@@ -31,6 +31,7 @@ type Props = {
   onSelect: (id: string) => void;
   onClose: (id: string) => boolean | Promise<boolean>;
   onReorder?: (id: string, target: string, placement: Placement) => void;
+  canReorder?: (id: string, target: string) => boolean;
   onNew?: () => void;
   newLabel?: string;
   newDisabled?: boolean;
@@ -44,7 +45,7 @@ function dropPlacement(event: DragEvent<HTMLDivElement>): Placement {
   return pastMidpoint === (getComputedStyle(event.currentTarget).direction === 'rtl') ? 'before' : 'after';
 }
 
-export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReorder, onNew, newLabel = 'Añadir pestaña', newDisabled }: Props) {
+export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReorder, canReorder, onNew, newLabel = 'Añadir pestaña', newDisabled }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const controls = useRef(new Map<string, HTMLButtonElement>());
   const drag = useRef<string | undefined>(undefined);
@@ -126,7 +127,8 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
       {tabs.map((tab, index) => <div key={tab.id} className="tabstrip-tab" data-active={active?.id === tab.id || undefined}
         data-drop-placement={drop?.id === tab.id ? drop.placement : undefined}
         onDragOver={event => {
-          if (!onReorder || !drag.current || drag.current === tab.id || !event.dataTransfer.types.includes(dragType)) return;
+          if (!onReorder || !drag.current || drag.current === tab.id || canReorder?.(drag.current, tab.id) === false ||
+              !event.dataTransfer.types.includes(dragType)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
           const placement = dropPlacement(event);
@@ -136,7 +138,8 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
           setDrop(previous => previous?.id === tab.id ? undefined : previous);
         }} onDrop={event => {
           const source = drag.current;
-          if (!onReorder || !source || source === tab.id || event.dataTransfer.getData(dragType) !== source) return;
+          if (!onReorder || !source || source === tab.id || canReorder?.(source, tab.id) === false ||
+              event.dataTransfer.getData(dragType) !== source) return;
           event.preventDefault();
           onReorder(source, tab.id, dropPlacement(event));
           finishDrag();

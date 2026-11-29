@@ -23,6 +23,7 @@ export type WorkspaceHeaderActions = {
   close: (id: string) => Promise<boolean> | boolean;
   needsPresentation: (id: string) => boolean;
   empty: () => boolean;
+  reorder: (source: string, target: string, side: 'before' | 'after') => void;
 };
 
 type Props = {
@@ -138,7 +139,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   const header = useMemo<HostedPanelHeader>(() => {
     const tabs = workspace.tabs.map(tab => {
       const prefix = `${dom}-${encodeURIComponent(tab.id)}`;
-      return { id: tab.id, label: fileTabName(tab), domId: `${prefix}-tab`, contentId: `${prefix}-file`, draggable: false,
+      return { id: tab.id, label: fileTabName(tab), domId: `${prefix}-tab`, contentId: `${prefix}-file`, draggable: true,
         labelTooltip: 'entry' in tab ? tab.entry.path : tab.artifact.name,
         icon: 'artifact' in tab ? <Paperclip size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />,
         closeLabel: `Cerrar ${fileTabName(tab)}` };
@@ -284,6 +285,15 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     },
     needsPresentation,
     empty: () => !liveWorkspace.current.tabs.length,
+    reorder: (source, target, side) => {
+      const current = liveWorkspace.current;
+      const selected = current.tabs.find(tab => tab.id === source);
+      const remaining = current.tabs.filter(tab => tab.id !== source);
+      const index = remaining.findIndex(tab => tab.id === target);
+      if (!selected || index < 0) return;
+      remaining.splice(index + (side === 'after' ? 1 : 0), 0, selected);
+      update({ ...current, tabs: remaining });
+    },
   }));
   async function decideClose(choice: 'save' | 'keep' | 'discard' | 'cancel') {
     const request = pendingClose.current;
