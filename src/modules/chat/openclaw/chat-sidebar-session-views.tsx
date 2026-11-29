@@ -124,11 +124,22 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
 }
 
 export function ChatTerminalView(props: PanelProps) {
+  const connected = useWebSocketStore(state => state.status === 'connected');
+  const [selected, setSelected] = useState<string>();
+  if (!props.presented) return null;
+  if (!connected) return <section className="chat-side-data-panel" aria-label="Terminal">
+    <p role="status">Esperando conexión para consultar los terminales de esta conversación.</p>
+  </section>;
+  return <ChatTerminalInventory {...props} selected={selected} onSelect={setSelected} />;
+}
+
+function ChatTerminalInventory({ selected, onSelect, ...props }: PanelProps & {
+  selected?: string; onSelect: (id: string) => void;
+}) {
   const { observed, refresh } = usePersonalPanelRead<{
     session_id: string; terminals: { id: string; attached: boolean }[];
   }>(props, 'terminal-capability');
   const domId = useId();
-  const [selected, setSelected] = useState<string>();
   const terminals = observed?.data?.terminals ?? [];
   const active = terminals.find(row => row.id === selected) ?? terminals[0];
   const tabs = terminals.map((row, index) => ({
@@ -142,7 +153,7 @@ export function ChatTerminalView(props: PanelProps) {
     {!selectedTab && <p role="status">Gateway no ofrece terminales para esta conversación.</p>}
     {selectedTab && <>
       <PanelTabStrip tabs={tabs} activeId={selectedTab.id} label="Terminales de la conversación"
-        onSelect={setSelected} onClose={() => false} />
+        onSelect={onSelect} onClose={() => false} />
       <div id={selectedTab.contentId} role="tabpanel" aria-labelledby={selectedTab.domId}>
         <p role="status">Terminal activo en Gateway. Conexión interactiva pendiente.</p>
       </div>
