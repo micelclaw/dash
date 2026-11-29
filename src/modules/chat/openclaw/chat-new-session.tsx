@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useProfileStore } from '@/stores/profile.store';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import { ApiError } from '@/services/api';
-import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
+import { chatDraftKey, readAvailableChatDraft, readChatDraft, writeChatDraft, type ChatDraft } from '@/lib/chat-composer-draft';
 import { placeComposerDictation } from '@/lib/openclaw-chat/composer-dictation';
 import { prepareOpenClawChat, readNewChatCommands, readPreparedChatConfiguration,
   type ChatModelAccount, type NativeChatCommand, type NativeChatConfiguration, type NewChatThinking } from '@/services/openclaw-react-chat.service';
@@ -41,6 +41,9 @@ const composerControl = (control: StartControl): ComposerControl | undefined =>
 const isDraftCommand = (command: NativeChatCommand) => command.name === 'status' && command.source === 'native';
 const archivedPreparation = 'La sesión preparada está archivada. El borrador se conserva.';
 const rejectedDraftNotice = 'No se pudo devolver el borrador a Nuevo chat. Tu texto y adjuntos siguen en el intento anterior.';
+const attachmentReadNotice = 'No se pudieron confirmar los adjuntos del borrador. Vuelve a intentarlo.';
+const sameDraftAttachments = (left: ChatDraft['files'], right: ChatDraft['files']) =>
+  left.length === right.length && left.every((file, index) => file.id === right[index]?.id && file.filepath === right[index]?.filepath);
 const validModel = (value: unknown): value is string => typeof value === 'string' && value.length <= 512 && /^[\w.-]+\/[\w.:/-]+$/u.test(value);
 type PreparationRecord = {
   principal: string; conversationId: string; initialAgent: string; control?: StartControl;
@@ -262,10 +265,16 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     previewText.current = value;
     setPreview(value);
     const prepared = attemptRef.current;
-    if (prepared && userId) {
-      const key = chatDraftKey(userId, prepared.conversationId, '');
-      writeChatDraft(key, { ...readChatDraft(key), text: value });
-    } else if (stagedDraftKey) writeChatDraft(stagedDraftKey, { ...readChatDraft(stagedDraftKey), text: value });
+    const key = prepared && userId ? chatDraftKey(userId, prepared.conversationId, '') : stagedDraftKey;
+    if (!key) return;
+    const draft = readAvailableChatDraft(key);
+    if (!draft || !sameDraftAttachments(draft.files, files)) {
+      setAttachmentNotice(attachmentReadNotice);
+      return;
+    }
+    if (writeChatDraft(key, { ...draft, text: value })) {
+      setAttachmentNotice(current => current === attachmentReadNotice ? undefined : current);
+    }
   };
   const attach = async (add: File[]) => {
     if (!stagedDraftKey || !choice || preparationControlsLocked || attachmentUpload.current || attemptRef.current || !add.length) return;
@@ -345,7 +354,9 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       setAttempt(retained);
       setNotice(rejectedDraftNotice);
     };
-    if (!writeChatDraft(stagedDraftKey, { ...readChatDraft(key), text: previewText.current })) {
+    const draft = readAvailableChatDraft(key);
+    if (!draft || !sameDraftAttachments(draft.files, files) ||
+        !writeChatDraft(stagedDraftKey, { ...draft, text: previewText.current })) {
       failed();
       return;
     }
@@ -386,7 +397,12 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     const context = control === 'send' ? getWorkContext() : undefined;
     const workContext = context ? captureChatWorkContext(context) : undefined;
     const draftKey = chatDraftKey(userId, target.conversationId, '');
-    const sourceDraft = readChatDraft(existing ? draftKey : stagedDraftKey ?? null);
+    const sourceDraft = readAvailableChatDraft(existing ? draftKey : stagedDraftKey ?? null);
+    if (!sourceDraft || !sameDraftAttachments(sourceDraft.files, files)) {
+      setAttachmentNotice(attachmentReadNotice);
+      return;
+    }
+    setAttachmentNotice(current => current === attachmentReadNotice ? undefined : current);
     const storedDraft = writeChatDraft(draftKey, { ...sourceDraft, text: previewText.current });
     if (!storedDraft || !rememberPreparation(storageKey, target)) {
       if (storedDraft && !existing) writeChatDraft(draftKey, { text: '', files: [] });
@@ -410,18 +426,18 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       }
       const prepared = { principal, conversationId: target.conversationId, sessionId: next.session_id,
         sessionKey: next.session_key, initialAgent: target.initialAgent, model: target.model };
-      if (!rememberPreparation(storageKey, prepared)) {
+      const preparedDraft = readAvailableChatDraft(draftKey);
+      if (!preparedDraft || !rememberPreparation(storageKey, prepared)) {
         setPreparationAbsent(false);
         setThinkingUnconfirmed(false);
-        setNotice('No se pudo guardar la referencia de la sesión preparada. Vuelve a comprobarla.');
+        setNotice(preparedDraft ? 'No se pudo guardar la referencia de la sesión preparada. Vuelve a comprobarla.'
+          : 'No se pudo leer el borrador de la sesión preparada. Vuelve a comprobarla.');
         return;
       }
       if (reviewThinking) chooseDraftThinking();
       if (actor.user) {
-        const latest = { ...readChatDraft(draftKey), text: previewText.current };
-        const sameAttachments = latest.files.length === sourceDraft.files.length && sourceDraft.files.every(
-          (file, index) => file.id === latest.files[index]?.id && file.filepath === latest.files[index]?.filepath,
-        );
+        const latest = { ...preparedDraft, text: previewText.current };
+        const sameAttachments = sameDraftAttachments(latest.files, sourceDraft.files);
         const sameProfile = useProfileStore.getState().activeProfileId === confirmedProfile;
         const id = prompt !== undefined && draftRevision.current === confirmedRevision && sameAttachments && sameProfile
           ? submitNativeTurn(prepared, prompt, () => workContext, latest) : undefined;
@@ -510,9 +526,16 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
           }}
           attachmentPreview={<ChatComposerAttachmentList files={files} locked={() => waiting || Boolean(notice)} onRemove={id => {
             if (!welcomeDraftKey) return;
-            const latest = readChatDraft(welcomeDraftKey);
+            const latest = readAvailableChatDraft(welcomeDraftKey);
+            if (!latest || !sameDraftAttachments(latest.files, files)) {
+              setAttachmentNotice(attachmentReadNotice);
+              return;
+            }
             const remaining = latest.files.filter(file => file.id !== id);
-            if (writeChatDraft(welcomeDraftKey, { ...latest, files: remaining })) setFiles(remaining);
+            if (writeChatDraft(welcomeDraftKey, { ...latest, files: remaining })) {
+              setFiles(remaining);
+              setAttachmentNotice(current => current === attachmentReadNotice ? undefined : current);
+            }
           }} />}
           permissions={<button type="button" className="btn btn--ghost btn--icon" aria-label="Permisos"
             disabled={preparationControlsLocked || modelRejected || dictating} onClick={() => void prepare('permissions')}><ShieldCheck size={16} aria-hidden="true" /></button>}

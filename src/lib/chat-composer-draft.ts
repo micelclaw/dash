@@ -17,6 +17,10 @@ export function chatDraftKey(actorId: string, conversationId: string | null, age
 }
 
 export function readChatDraft(key: string | null): ChatDraft {
+  return readAvailableChatDraft(key) ?? emptyChatDraft;
+}
+
+export function readAvailableChatDraft(key: string | null): ChatDraft | undefined {
   if (!key) return emptyChatDraft;
   try {
     const raw = sessionStorage.getItem(`${key}:composer`);
@@ -35,7 +39,7 @@ export function readChatDraft(key: string | null): ChatDraft {
       typeof candidate.sessionId === 'string' && candidate.sessionId.length <= 128 && typeof candidate.senderLabel === 'string' &&
       candidate.senderLabel.length <= 120 && typeof candidate.text === 'string' && candidate.text.length <= 1000 ? candidate : undefined;
     return { text: typeof stored.text === 'string' ? stored.text : '', files, submission, reply };
-  } catch { return emptyChatDraft; }
+  } catch { return undefined; }
 }
 
 export function writeChatDraft(key: string, draft: ChatDraft): boolean {
