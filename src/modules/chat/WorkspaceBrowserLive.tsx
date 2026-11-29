@@ -126,8 +126,11 @@ export function useWorkspaceBrowserLive({ chat, resourceId, paneVisible, onObser
     const request = {};
     const requestedPage = pageRevision.current;
     operation.current = request;
-    const same = () => generation === useAuthStore.getState().sessionGeneration && epoch === useChatWorkspaceStore.getState().byConversation[chat]?.epoch &&
-      connection.current?.leaseId === id && operation.current === request;
+    const same = () => {
+      const current = useChatWorkspaceStore.getState().byConversation[chat];
+      return projection.current && !current?.revoked && generation === useAuthStore.getState().sessionGeneration
+        && epoch === current?.epoch && connection.current?.leaseId === id && operation.current === request;
+    };
     const samePage = () => same() && pageRevision.current === requestedPage;
     setBusy(true);
     try {
@@ -139,7 +142,11 @@ export function useWorkspaceBrowserLive({ chat, resourceId, paneVisible, onObser
         if (samePage() && new URL(value.url).href === pageUrlRef.current) setControls(value);
       }
     } catch (error) {
-      if (samePage()) {
+      if (same() && error instanceof ApiError && (error.status === 401 || error.status === 410 ||
+        ['BROWSER_VIEW_REVOKED', 'BROWSER_VIEW_NOT_FOUND', 'BROWSER_GATEWAY_ACCESS_DENIED'].includes(error.code))) {
+        disconnect();
+        setNotice(error.message);
+      } else if (samePage()) {
         setControls(null);
         setNotice(error instanceof Error ? error.message : 'La página cambió. Actualiza sus controles.');
       }
