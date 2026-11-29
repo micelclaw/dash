@@ -1,9 +1,8 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · session-diff-file-view.tsx, session-diff-render.tsx and chat-diff-render.solid.tsx.
  */
-import { ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CodeXml, Copy, Eye, FileText, Folder, ListTree, MoreHorizontal, Pencil } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CodeXml, Copy, Eye, FileText, Folder, ListTree, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { reviewFileStatus, type SessionDiffFile } from '../chat-review-tree';
 import type { ReviewFileAction } from '../chat-files-panel';
@@ -96,9 +95,24 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
   const fileToggle = useRef<HTMLButtonElement>(null);
   const editCheck = useRef<AbortController | undefined>(undefined);
   const [editable, setEditable] = useState<string>();
+  const [copyState, setCopyState] = useState<'copying' | 'copied' | 'failed'>();
+  const copyAttempt = useRef(0);
+  const copyTimer = useRef<number | undefined>(undefined);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const copyFocus = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    copyAttempt.current++;
+    clearTimeout(copyTimer.current);
+    if (copyFocus.current !== undefined) cancelAnimationFrame(copyFocus.current);
+  }, []);
   const canCheckEdit = Boolean(editIdentity);
   useEffect(() => () => editCheck.current?.abort(), [canCheckEdit]);
-  const checkEdit = (open: boolean) => {
+  const menuVisibilityChanged = (open: boolean) => {
+    copyAttempt.current++;
+    clearTimeout(copyTimer.current);
+    setCopyState(undefined);
+    if (copyFocus.current !== undefined) cancelAnimationFrame(copyFocus.current);
+    if (open && narrow) copyFocus.current = requestAnimationFrame(() => copyButton.current?.focus({ preventScroll: true }));
     editCheck.current?.abort();
     setEditable(undefined);
     if (!open || !editIdentity) return;
@@ -215,17 +229,38 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
   };
   const usable = Boolean(patch && parsed.lines.length && !file.binary);
   const status = reviewFileStatus[file.status];
-  const copy = () => void navigator.clipboard.writeText(file.path).then(
-    () => toast.success('Ruta copiada.'), () => toast.error('No se pudo copiar la ruta.'));
-  const copyPath = <DropdownMenuItem onSelect={copy}>
-    <Copy size={14} aria-hidden="true" />Copiar ruta
+  const copy = async () => {
+    if (copyState === 'copying') return;
+    const attempt = ++copyAttempt.current;
+    clearTimeout(copyTimer.current);
+    setCopyState('copying');
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(file.path);
+      copied = true;
+    } catch { /* Show the clipboard failure in the same menu. */ }
+    if (copyAttempt.current !== attempt) return;
+    setCopyState(copied ? 'copied' : 'failed');
+    copyTimer.current = window.setTimeout(() => {
+      if (copyAttempt.current === attempt) setCopyState(undefined);
+    }, copied ? 1500 : 2000);
+  };
+  const copyFeedback = copyState === 'copied' ? 'Copiado' : copyState === 'failed' ? 'No se pudo copiar' : '';
+  const copyLabel = copyFeedback || 'Copiar ruta';
+  const CopyIcon = copyState === 'copied' ? Check : copyState === 'failed' ? X : Copy;
+  const copyAction = <DropdownMenuItem asChild aria-busy={copyState === 'copying'} onSelect={event => {
+    event.preventDefault();
+    void copy();
+  }}>
+    <button type="button" ref={copyButton} aria-label={copyLabel}>
+      <CopyIcon size={14} aria-hidden="true" />{!narrow && copyLabel}
+    </button>
   </DropdownMenuItem>;
+  const copyStatus = <span className="sr-only" role="status">{copyFeedback}</span>;
   const copyPathRow = <div role="presentation" className="chat-review-diff__path">
     <span>Copiar ruta</span>
     <code title={file.path}>{file.path}</code>
-    <DropdownMenuItem asChild onSelect={copy}>
-      <button type="button" aria-label="Copiar ruta"><Copy size={14} aria-hidden="true" /></button>
-    </DropdownMenuItem>
+    {copyAction}{copyStatus}
   </div>;
   const open = <DropdownMenuItem disabled={!openFile} onSelect={() => openFile?.('open')}>
     <Eye size={14} aria-hidden="true" />Abrir archivo
@@ -258,13 +293,13 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
         {!narrow && status && <small className="chat-review-diff__status">{status}</small>}
         <span className="chat-review__counts"><b>+{file.additions}</b> <em>−{file.deletions}</em></span>
         {openFile && !narrow && <button type="button" aria-label="Abrir el archivo en Archivos" onClick={() => openFile('open')}><FileText size={14} aria-hidden="true" /></button>}
-        <DropdownMenu onOpenChange={checkEdit}>
+        <DropdownMenu onOpenChange={menuVisibilityChanged}>
           <DropdownMenuTrigger asChild><button type="button" aria-label={`Acciones de ${file.path}`}>
             <MoreHorizontal size={15} aria-hidden="true" />
           </button></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="chat-review-diff__menu" data-narrow={narrow || undefined}>
             {!narrow && <>
-              {copyPath}
+              {copyAction}{copyStatus}
               {open}
               {editable && canCheckEdit && <DropdownMenuItem onSelect={() => openFile?.({ editIdentity: editable })}>
                 <Pencil size={14} aria-hidden="true" />Editar archivo
