@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useProfileStore } from '@/stores/profile.store';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import { ApiError } from '@/services/api';
-import { chatDraftKey, readAvailableChatDraft, readChatDraft, writeChatDraft, type ChatDraft } from '@/lib/chat-composer-draft';
+import { chatDraftKey, readAvailableChatDraft, writeChatDraft, type ChatDraft } from '@/lib/chat-composer-draft';
 import { placeComposerDictation } from '@/lib/openclaw-chat/composer-dictation';
 import { prepareOpenClawChat, readNewChatCommands, readPreparedChatConfiguration,
   type ChatModelAccount, type NativeChatCommand, type NativeChatConfiguration, type NewChatThinking } from '@/services/openclaw-react-chat.service';
@@ -168,8 +168,10 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const rejectedDraftRecovery = attempt?.modelRejected === true;
   const [preparationAbsent, setPreparationAbsent] = useState(false);
   const welcomeDraftKey = attempt && userId ? chatDraftKey(userId, attempt.conversationId, '') : stagedDraftKey;
-  const [preview, setPreview] = useState(() => readChatDraft(welcomeDraftKey ?? null).text);
-  const [files, setFiles] = useState(() => readChatDraft(welcomeDraftKey ?? null).files);
+  const [initialDraft] = useState(() => readAvailableChatDraft(welcomeDraftKey ?? null));
+  const [unreadPreparedDraft, setUnreadPreparedDraft] = useState(Boolean(saved?.sessionId && !initialDraft));
+  const [preview, setPreview] = useState(initialDraft?.text ?? '');
+  const [files, setFiles] = useState(initialDraft?.files ?? []);
   const [attachmentNotice, setAttachmentNotice] = useState<string>();
   const [uploading, setUploading] = useState(false);
   const previewText = useRef(preview);
@@ -215,7 +217,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const agentUnavailable = !scope && rosterReady && Boolean(agent || nativeAgent) && !choice;
   const canChooseAgent = visibleRoster.length > 1 || (agentUnavailable && visibleRoster.length === 1);
   const agentLocked = uploading || waiting || Boolean(attempt && !scope) || Boolean(delivery && delivery.state !== 'rejected');
-  const preparationControlsLocked = waiting || !choice || Boolean(notice);
+  const preparationControlsLocked = waiting || !choice || unreadPreparedDraft || Boolean(notice);
   const chooseDraftThinking = (value?: DraftThinking) => {
     setDraftThinking(value);
     try {
@@ -314,6 +316,13 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
           setNotice(archivedPreparation);
           return;
         }
+        const draftKey = userId && chatDraftKey(userId, target.conversationId, '');
+        if (!draftKey || !readAvailableChatDraft(draftKey)) {
+          setUnreadPreparedDraft(true);
+          setNotice('No se pudo leer el borrador de la sesión preparada. Vuelve a comprobarlo.');
+          return;
+        }
+        setUnreadPreparedDraft(false);
         setPreparedConfiguration(config);
         setScope(target);
       }
@@ -324,7 +333,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       if (preparation.current === abort) preparation.current = undefined;
     });
     return () => abort.abort();
-  }, [readRevision, saved]);
+  }, [readRevision, saved, userId]);
 
   useEffect(() => {
     if (scope && delivery?.state === 'admitted') {
@@ -524,7 +533,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         preparedConfiguration={preparedConfiguration} onChooseAgent={onChooseAgent} /> :
         <ChatComposerView scopeKey="new-chat-welcome" editorRef={editor} mobile={narrow} keepMobileToolbar draft={preview} setDraft={slash.onDraftChange}
           menu={slash.menu} onEditorKeyDown={slash.onKeyDown} onEditorSelect={slash.onEditorSelect}
-          send={() => void prepare('send')} canCompose={Boolean(choice)}
+          send={() => void prepare('send')} canCompose={Boolean(choice && !unreadPreparedDraft)}
           disconnected={!connected} dictating={dictating} canSend={Boolean(connected && choice && (preview.trim() || files.length) && !dictating && !waiting && !notice &&
             !modelRejected && !accountChoiceUnverified && !unsupportedDraftCommand)}
           hasAttachments={files.length > 0} preparingAttachments={uploading}
