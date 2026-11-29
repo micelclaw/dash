@@ -300,13 +300,14 @@ function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFoc
   };
   const loadSection = async (section: ReaderSection) => {
     if (!document || !target || !current?.pending?.includes(section) || reading.current || sectionRequest.current) return;
+    const refresh = !!sectionErrors[section];
     const request = new AbortController();
     sectionRequest.current = request;
     setSectionPending(section);
     setSectionErrors(previous => ({ ...previous, [section]: undefined }));
     try {
       const { data } = await api.post<{ data: { session_id: string; document: ReaderDocument } }>(base,
-        { session_id: sessionId, url: target.url, section }, { signal: request.signal });
+        { session_id: sessionId, url: target.url, section, ...(refresh && { refresh: true }) }, { signal: request.signal });
       request.signal.throwIfAborted();
       const next = data.document;
       if (data.session_id !== sessionId || next?.url !== target.url) throw new Error();
