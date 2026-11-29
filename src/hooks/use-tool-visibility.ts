@@ -100,13 +100,14 @@ function subscribe(listener: () => void) {
   };
 }
 
-function writeToStorage(key: string, value: VisibilityStorage): void {
+function writeToStorage(key: string, value: VisibilityStorage): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    return;
+    return false;
   }
   listeners.forEach((listener) => listener());
+  return true;
 }
 
 function storageKey(owner: string | null): string | null {
@@ -135,73 +136,80 @@ export function useToolVisibility(): {
   const owner = useAuthStore((state) =>
     state.isAuthenticated && state.logoutState === 'idle' ? state.user?.id ?? null : null,
   );
+  const generation = useAuthStore(state => state.sessionGeneration);
   const key = storageKey(owner);
   const getSnapshot = useCallback(() => readFromStorage(key), [key]);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => null);
   const storage = useMemo(() => parseStorage(raw), [raw]);
 
-  const persist = useCallback((next: VisibilityStorage) => {
+  const persist = useCallback((change: (current: VisibilityStorage) => VisibilityStorage | undefined) => {
     const current = useAuthStore.getState();
-    if (key && current.isAuthenticated && current.user?.id === owner && current.logoutState === 'idle') {
-      writeToStorage(key, next);
-    }
-  }, [key, owner]);
+    if (!key || !current.isAuthenticated || current.user?.id !== owner || current.logoutState !== 'idle' ||
+        current.sessionGeneration !== generation) return false;
+    const next = change(parseStorage(readFromStorage(key)));
+    return next ? writeToStorage(key, next) : false;
+  }, [generation, key, owner]);
 
-  const updateVisibility = useCallback((visibility: ToolVisibility, detachProfile = false) => {
-    const activeProfileId = detachProfile ? null : storage.activeProfileId;
-    const profiles = storage.profiles.map((profile) => profile.id === activeProfileId ? { ...profile, visibility } : profile);
-    persist({ ...storage, visibility, profiles, activeProfileId });
-  }, [persist, storage]);
+  const updateVisibility = useCallback((change: (visibility: ToolVisibility) => ToolVisibility, detachProfile = false) => {
+    persist(current => {
+      const visibility = change(current.visibility);
+      const activeProfileId = detachProfile ? null : current.activeProfileId;
+      const profiles = current.profiles.map(profile => profile.id === activeProfileId ? { ...profile, visibility } : profile);
+      return { ...current, visibility, profiles, activeProfileId };
+    });
+  }, [persist]);
 
   const setPreset = useCallback((preset: Preset) => {
-    updateVisibility({ ...storage.visibility, preset }, true);
-  }, [storage.visibility, updateVisibility]);
+    updateVisibility(visibility => ({ ...visibility, preset }), true);
+  }, [updateVisibility]);
 
   const selectVisibilityProfile = useCallback((id: string) => {
-    const profile = storage.profiles.find((item) => item.id === id);
-    if (!profile) return;
-    persist({ ...storage, visibility: profile.visibility, activeProfileId: profile.id });
-  }, [persist, storage]);
+    persist(current => {
+      const profile = current.profiles.find(item => item.id === id);
+      return profile ? { ...current, visibility: profile.visibility, activeProfileId: profile.id } : undefined;
+    });
+  }, [persist]);
 
   const createVisibilityProfile = useCallback((name: string): VisibilityProfile | null => {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    const profile: VisibilityProfile = { id: createProfileId(), name: trimmed, visibility: storage.visibility };
-    persist({ ...storage, activeProfileId: profile.id, profiles: [...storage.profiles, profile] });
-    return profile;
-  }, [persist, storage]);
+    let created: VisibilityProfile | undefined;
+    const saved = persist(current => {
+      created = { id: createProfileId(), name: trimmed, visibility: current.visibility };
+      return { ...current, activeProfileId: created.id, profiles: [...current.profiles, created] };
+    });
+    return saved ? created ?? null : null;
+  }, [persist]);
 
   const toggleTool = useCallback((name: string, enabled: boolean) => {
     const lower = name.toLowerCase();
-    const enabledOverrides = new Set(storage.visibility.enabledOverrides ?? []);
-    const disabledOverrides = new Set(storage.visibility.disabledOverrides ?? []);
-    if (enabled) {
-      enabledOverrides.add(lower);
-      disabledOverrides.delete(lower);
-    } else {
-      disabledOverrides.add(lower);
-      enabledOverrides.delete(lower);
-    }
-    updateVisibility({
-      ...storage.visibility,
-      enabledOverrides: Array.from(enabledOverrides),
-      disabledOverrides: Array.from(disabledOverrides),
+    updateVisibility(visibility => {
+      const enabledOverrides = new Set(visibility.enabledOverrides ?? []);
+      const disabledOverrides = new Set(visibility.disabledOverrides ?? []);
+      if (enabled) {
+        enabledOverrides.add(lower);
+        disabledOverrides.delete(lower);
+      } else {
+        disabledOverrides.add(lower);
+        enabledOverrides.delete(lower);
+      }
+      return { ...visibility, enabledOverrides: [...enabledOverrides], disabledOverrides: [...disabledOverrides] };
     });
-  }, [storage.visibility, updateVisibility]);
+  }, [updateVisibility]);
 
   const clearToolOverride = useCallback((name: string) => {
     const lower = name.toLowerCase();
-    updateVisibility({
-      ...storage.visibility,
-      enabledOverrides: (storage.visibility.enabledOverrides ?? []).filter((item) => item !== lower),
-      disabledOverrides: (storage.visibility.disabledOverrides ?? []).filter((item) => item !== lower),
-    });
-  }, [storage.visibility, updateVisibility]);
+    updateVisibility(visibility => ({
+      ...visibility,
+      enabledOverrides: (visibility.enabledOverrides ?? []).filter(item => item !== lower),
+      disabledOverrides: (visibility.disabledOverrides ?? []).filter(item => item !== lower),
+    }));
+  }, [updateVisibility]);
 
-  const reset = useCallback(() => persist({ ...DEFAULT_STORAGE, transcript: storage.transcript }), [persist, storage.transcript]);
+  const reset = useCallback(() => { persist(current => ({ ...DEFAULT_STORAGE, transcript: current.transcript })); }, [persist]);
   const setTranscriptView = useCallback((key: keyof TranscriptView, show: boolean) => {
-    persist({ ...storage, transcript: { ...storage.transcript, [key]: show } });
-  }, [persist, storage]);
+    persist(current => ({ ...current, transcript: { ...current.transcript, [key]: show } }));
+  }, [persist]);
 
   return {
     visibility: storage.visibility,
