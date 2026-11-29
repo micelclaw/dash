@@ -297,6 +297,37 @@ test('reload keeps ordered drafts and blocks delivery after missing or malformed
   }, true));
 });
 
+test('queue writes must succeed before admitting a draft or dispatching the head', () => {
+  const entries = new Map<string, string>();
+  let writable = false;
+  let failures = 0;
+  const store = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (!writable) throw Error('storage unavailable');
+      entries.set(key, value);
+    },
+    removeItem: (key: string) => { entries.delete(key); },
+  };
+  const queue = createChatTurnQueue(store, () => { failures++; });
+  const item = captureOrdinaryChatSend({}, scope, { ...input, id: '5377aac0-62a4-4c6c-b4cb-809391492329' })!;
+  assert.equal(queue.enqueue(scope, item), false);
+  assert.deepEqual(queue.read(scope), []);
+  writable = true;
+  assert(queue.enqueue(scope, item));
+  writable = false;
+  assert.equal(queue.drain(scope, () => assert.fail('dispatch requires a durable pending row')), false);
+  assert.equal(queue.read(scope)[0]?.state, 'queued');
+  assert.equal(createChatTurnQueue(store).read(scope)[0]?.state, 'held');
+  writable = true;
+  assert(queue.drain(scope, dispatched => {
+    assert.equal(dispatched.id, item.id);
+    assert.equal(createChatTurnQueue(store).read(scope)[0]?.state, 'pending');
+    return true;
+  }));
+  assert.equal(failures, 2);
+});
+
 test('hidden DOM commit is parked, completed at reveal and cancelled when a pane is disposed', async () => {
   const fence = createChatPaneCommitFence();
   let result: boolean | undefined;

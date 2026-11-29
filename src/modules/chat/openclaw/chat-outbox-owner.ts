@@ -65,7 +65,7 @@ export const nativeChatQueue = createChatTurnQueue(typeof window === 'undefined'
   getItem: key => sessionStorage.getItem(key),
   setItem: (key, value) => sessionStorage.setItem(key, value),
   removeItem: key => sessionStorage.removeItem(key),
-});
+}, () => toast.error('No se pudo guardar la cola de mensajes.'));
 export const nativeChatOutbox = createChatOutboxAdmissions({
   deadlineMs: 10000,
   reserve: reservePending,
