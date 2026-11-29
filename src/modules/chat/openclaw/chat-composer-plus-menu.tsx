@@ -103,27 +103,31 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
         style={{ width: 'min(330px, calc(100vw - 24px))', padding: 6, borderRadius: 14, background: 'var(--surface)',
           boxShadow: '0 3px 12px color-mix(in srgb, var(--text) 10%, transparent)' }}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing || !(event.target instanceof HTMLButtonElement) || !event.target.matches('.chat-composer-plus__row')) return;
+          if (event.nativeEvent.isComposing || !(event.target instanceof HTMLElement)) return;
+          const row = event.target.closest<HTMLElement>('button.chat-composer-plus__row, a.chat-composer-plus__row[href]');
+          if (!row) return;
           if (event.key === 'ArrowLeft' && view !== 'root') {
             event.preventDefault();
             goBack();
             return;
           }
-          if (event.target.closest('.chat-composer-plus__sources') && ['ArrowRight', 'ArrowLeft'].includes(event.key)) {
+          if (row.closest('.chat-composer-plus__sources') && ['ArrowRight', 'ArrowLeft'].includes(event.key)) {
             const sources = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.chat-composer-plus__sources button:enabled')];
-            const index = sources.indexOf(event.target);
+            const index = sources.findIndex(button => button === row);
             event.preventDefault();
             sources[(index + sources.length + (event.key === 'ArrowRight' ? 1 : -1)) % sources.length]?.focus();
             return;
           }
           if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button.chat-composer-plus__row:not(:disabled):not([aria-disabled="true"])')];
-          const index = buttons.indexOf(event.target);
+          const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(
+            ':is(button:enabled, a[href]).chat-composer-plus__row:not([aria-disabled="true"])',
+          )];
+          const index = rows.indexOf(row);
           if (index < 0) return;
           event.preventDefault();
-          const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-            : (index + buttons.length + (event.key === 'ArrowUp' ? -1 : 1)) % buttons.length;
-          buttons[next]?.focus();
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
+            : (index + rows.length + (event.key === 'ArrowUp' ? -1 : 1)) % rows.length;
+          rows[next]?.focus();
         }} onCloseAutoFocus={event => {
           if (!openingCamera.current) return;
           openingCamera.current = false;
