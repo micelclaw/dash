@@ -778,10 +778,13 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
       if (!current() || result.agent_id !== agentId) return;
       set((s) => ({ modelTests: { ...s.modelTests, [key]: result } }));
     } catch (err) {
-      // 409 PROVIDER_NOT_AUTHENTICATED / 400 NO_BASE_URL_TO_TEST / red: mismo
-      // patrón de credential-errors que las mutaciones → toast legible con el
-      // mensaje del backend. El pill previo (si lo había) se conserva.
-      if (current()) toast.error(describeCredentialError(err, `No se pudo comprobar ${key}`));
+      if (current()) set(state => ({
+        modelTests: { ...state.modelTests, [key]: {
+          ok: false, tag: 'error', phase: 'request',
+          message: describeCredentialError(err, `No se pudo comprobar ${key}`),
+          tested_at: new Date().toISOString(),
+        } },
+      }));
     } finally {
       if (current()) set((s) => ({ testingModels: s.testingModels.filter((k) => k !== key) }));
     }

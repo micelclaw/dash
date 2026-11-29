@@ -24,7 +24,6 @@ import * as gwService from '@/services/gateway.service';
 import { listManagedAgents } from '@/services/agents-admin.service';
 import type { ManagedAgent } from '@/modules/agents/types';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { ModelSetupWizard, providerTypeForId, type ProviderType } from '../components/ModelSetupWizard';
@@ -67,7 +66,7 @@ export function ModelsTab() {
     catalogProviders, installableProviders, catalogOpenclawVersion, catalogDegraded,
     providersOverview, providersOverviewLoading,
     catalogWarm, fetchProvidersOverview,
-    modelTests, testingModels, runModelTest, hydrateModelTests,
+    runModelTest, hydrateModelTests,
     addModel,
     removalOperation, checkRemovalOperation, queueRemoveModel, undoRemoveModel,
   } = useGatewayStore(useShallow(state => ({
@@ -77,7 +76,7 @@ export function ModelsTab() {
     catalogOpenclawVersion: state.catalogOpenclawVersion, catalogDegraded: state.catalogDegraded,
     providersOverview: state.providersOverview, providersOverviewLoading: state.providersOverviewLoading,
     catalogWarm: state.catalogWarm, fetchProvidersOverview: state.fetchProvidersOverview,
-    modelTests: state.modelTests, testingModels: state.testingModels, runModelTest: state.runModelTest, hydrateModelTests: state.hydrateModelTests,
+    runModelTest: state.runModelTest, hydrateModelTests: state.hydrateModelTests,
     addModel: state.addModel,
     removalOperation: state.removalOperation?.state === 'uncertain' ? state.removalOperation : null,
     checkRemovalOperation: state.checkRemovalOperation, queueRemoveModel: state.queueRemoveModel, undoRemoveModel: state.undoRemoveModel,
@@ -125,31 +124,24 @@ export function ModelsTab() {
   // ── Agentes del usuario (avatares por tarjeta + popover "Asignar") ──
   // Join client-side con GET /managed-agents (precedente: HeartbeatTab). Es
   // enriquecimiento: si falla, la pestaña funciona igual sin avatares.
-  const [agents, setAgents] = useState<ManagedAgent[]>([]);
-  const testActorId = useAuthStore(state => state.user?.id);
-  const testStorageKey = testActorId ? `micelclaw.gateway.model-test-agent:${testActorId}` : undefined;
-  const [testTarget, setTestTarget] = useState<string>();
-  const runTest = (model: string, agentId: string) => {
-    setTestTarget(undefined);
-    if (testStorageKey) sessionStorage.setItem(testStorageKey, agentId);
-    void hydrateModelTests(agentId);
-    void runModelTest(model, agentId);
-  };
-  const chooseTest = (model: string) => {
-    if (!agents.length) { toast.error('No hay agentes disponibles para probar este modelo.'); return; }
-    if (agents.length === 1) { runTest(model, agents[0]!.id); return; }
-    setTestTarget(model);
-  };
+  const actorId = useAuthStore(state => state.user?.id);
+  const [agentRoster, setAgentRoster] = useState<{ actorId: string; agents: ManagedAgent[] }>();
+  const agents = agentRoster?.actorId === actorId ? agentRoster?.agents ?? [] : [];
+  const testAgentId = useMemo(() => agents
+    .filter(agent => agent.role !== 'slack_meeting')
+    .sort((a, b) => Number(b.is_chief) - Number(a.is_chief) || a.id.localeCompare(b.id))[0]?.id, [agents]);
+  const testModel = testAgentId ? (model: string) => { void runModelTest(model, testAgentId); } : undefined;
   useEffect(() => {
-    const agent = testStorageKey ? sessionStorage.getItem(testStorageKey) : null;
-    if (agent && agents.some(row => row.id === agent)) void hydrateModelTests(agent);
-  }, [agents, testStorageKey, hydrateModelTests]);
-  const refetchAgents = useCallback(async () => {
-    try {
-      setAgents(await listManagedAgents() as unknown as ManagedAgent[]);
-    } catch { /* enriquecimiento, no bloquea el tab */ }
-  }, []);
-  useEffect(() => { void refetchAgents(); }, [refetchAgents]);
+    if (testAgentId) void hydrateModelTests(testAgentId);
+  }, [testAgentId, hydrateModelTests]);
+  useEffect(() => {
+    if (!actorId) return;
+    let active = true;
+    void listManagedAgents().then(rows => {
+      if (active) setAgentRoster({ actorId, agents: rows as unknown as ManagedAgent[] });
+    }).catch(() => { /* enriquecimiento, no bloquea el tab */ });
+    return () => { active = false; };
+  }, [actorId]);
 
   // Refresco en vivo: cualquier cambio de modelo (desde el módulo Agents o
   // desde el propio botón Asignar) emite agent.model_changed por WS.
@@ -193,7 +185,7 @@ export function ModelsTab() {
     if (view !== 'catalog' && view !== 'configured') return;
     const current = useGatewayStore.getState();
     if (!current.catalog.length && !current.catalogLoading) void fetchCatalog();
-  }, [view, fetchCatalog, testActorId]);
+  }, [view, fetchCatalog, actorId]);
 
   // Índice del catalog por key, para enriquecer las filas Configured (que sólo
   // traen id/provider/model/status) con context_window y size_bytes.
@@ -625,9 +617,6 @@ export function ModelsTab() {
                   // GM4: fila que solo existe en su forma COLAPSADA (allow-list)
                   // frente al catálogo, que keya la doblada del provider.
                   ?? catalogByCollapsedKey.get(collapseModelKey(`${model.provider}/${model.model}`));
-                // Key compartida con el Catalog y con el store de tests:
-                // 'provider/modelId' (== model.id en el contrato actual).
-                const testKey = model.id || `${model.provider}/${model.model}`;
                 return (
                 <ConfiguredRow
                   key={model.id || model.model}
@@ -644,9 +633,7 @@ export function ModelsTab() {
                   caps={cat?.caps ?? null}
                   knowledge={cat?.knowledge ?? null}
                   aaSlug={cat?.aa_slug ?? null}
-                  testResult={modelTests[testKey] ?? null}
-                  isTesting={testingModels.includes(testKey)}
-                  onTest={chooseTest}
+                  onTest={testModel}
                 />
                 );
               })}
@@ -715,9 +702,7 @@ export function ModelsTab() {
             onEditCustomModel={handleEditCustomModel}
             onDeleteFromDisk={handleDeleteFromDisk}
             onOpenAddOllama={() => setAddModelOpen(true)}
-            modelTests={modelTests}
-            testingModels={testingModels}
-            onTestModel={chooseTest}
+            onTestModel={testModel}
             renderAssignment={model => {
               const ref = collapseModelKey(model.key);
               const configured = models.find(row => collapseModelKey(row.id) === ref);
@@ -728,16 +713,6 @@ export function ModelsTab() {
           />
         )}
       </div>
-      <Dialog open={testTarget !== undefined} onOpenChange={open => { if (!open) setTestTarget(undefined); }}>
-        <DialogContent>
-          <DialogTitle>Probar con…</DialogTitle>
-          <DialogDescription>{testTarget}</DialogDescription>
-          <div className="mt-3 flex max-h-72 flex-col gap-2 overflow-auto">
-            {agents.map(agent => <button className="btn btn--secondary" type="button" key={agent.id}
-              onClick={() => { if (testTarget) runTest(testTarget, agent.id); }}>{agent.display_name || agent.name}</button>)}
-          </div>
-        </DialogContent>
-      </Dialog>
       {wizardModel && (
         <ModelSetupWizard
           model={wizardModel}

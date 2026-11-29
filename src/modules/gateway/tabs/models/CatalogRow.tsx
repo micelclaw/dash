@@ -15,11 +15,11 @@ import { getProviderIcon } from '@/config/provider-icons';
 import { canonicalModelAddKey, findModelAddEntry, useGatewayModelAddStore } from '@/stores/gateway-model-add.store';
 import { useGatewayStore } from '@/stores/gateway.store';
 import { StatusPill } from '../../components/StatusPill';
-import type { CatalogModel, ModelTestResult } from '../../types';
+import type { CatalogModel } from '../../types';
 import { PROVIDER_COLORS } from './constants';
 import { ActionButton, AaLinkButton, ModelMetaCluster, Slot, TestButton, TestResultPill } from './buttons';
 
-export function CatalogRow({ model, providerHasCredential, isMobile, mutatingModel, isAdding, addProgress, onAdd, onRemove, onUndoRemove, onConfigure, onEdit, onDeleteFromDisk, testResult, isTesting, onTest, assignment }: {
+export function CatalogRow({ model, providerHasCredential, isMobile, mutatingModel, isAdding, addProgress, onAdd, onRemove, onUndoRemove, onConfigure, onEdit, onDeleteFromDisk, onTest, assignment }: {
   model: CatalogModel;
   /** LA señal de auth del provider (overview.has_credential). Gobierna el gate
    *  +Add vs "Configure provider" y el badge de la fila. NO usar
@@ -40,10 +40,6 @@ export function CatalogRow({ model, providerHasCredential, isMobile, mutatingMod
   onEdit?: (model: CatalogModel) => void;
   /** Solo Ollama: borrado HARD del modelo en disco (libera espacio). */
   onDeleteFromDisk?: (model: CatalogModel) => void;
-  /** Resultado del test de salud para model.key (si ya se testeó). */
-  testResult?: ModelTestResult | null;
-  /** Test en curso para esta fila → pill azul "Testing…". */
-  isTesting?: boolean;
   /** Lanza el test real (POST /gateway/models/test). */
   onTest?: (key: string) => void;
   assignment?: React.ReactNode;
@@ -53,6 +49,8 @@ export function CatalogRow({ model, providerHasCredential, isMobile, mutatingMod
   const isMutating = mutatingModel === model.key;
   const addOperation = useGatewayModelAddStore((state) => findModelAddEntry(state.modelAddOperations, model.key));
   const checkModelAdd = useGatewayModelAddStore((state) => state.checkModelAdd);
+  const testResult = useGatewayStore(state => state.modelTests[model.key]);
+  const isTesting = useGatewayStore(state => state.testingModels.includes(model.key));
   const checkRemoval = useGatewayStore(state => state.checkRemovalOperation);
   const modelIdentity = canonicalModelAddKey(model.key);
   const queuedForModel = useGatewayStore(state => !!modelIdentity && state.queuedRemovals.some(key => canonicalModelAddKey(key) === modelIdentity));
@@ -164,19 +162,9 @@ export function CatalogRow({ model, providerHasCredential, isMobile, mutatingMod
               <Star size={9} /> DEFAULT
             </span>
           )}
-          {/* Badge de la fila: sin credencial → no_auth; local sin descargar →
-              warn. Con credencial ya NO se pinta "available" derivado de auth:
-              "Available" ahora significa "respondió a un TEST real" → pill del
-              resultado del test (si existe), azul "Testing…" mientras corre. */}
-          {!providerHasCredential
-            ? <StatusPill status="no_auth" />
-            : model.local && !model.available
-              // Modelo local (Ollama) configurado pero ausente de `/api/tags` — el
-              // usuario lo borró con `ollama rm`. NO es un problema de auth: está sin
-              // descargar. (El backend ya lo marca available:false/missing:true.)
-              ? <StatusPill status="warn" label="No descargado" />
-              : <TestResultPill result={testResult} testing={isTesting} />
-          }
+          {!providerHasCredential && <StatusPill status="no_auth" />}
+          {providerHasCredential && model.local && !model.available && <StatusPill status="warn" label="No descargado" />}
+          <TestResultPill result={testResult} testing={isTesting} />
         </div>
         {addOperation?.state === 'failed' && (
           <div role="alert" style={{ color: 'var(--red, #ef4444)', fontSize: '0.75rem', marginTop: 4 }}>
@@ -216,7 +204,6 @@ export function CatalogRow({ model, providerHasCredential, isMobile, mutatingMod
           de Edit, la acción principal (Add/Remove/Configure) en su columna… */}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0, ...(isMobile ? { width: '100%', flexWrap: 'wrap' as const } : {}) }}>
         <Slot w={isMobile ? undefined : 30}>{!removalPending && <AaLinkButton slug={model.aa_slug} />}</Slot>
-        {/* Test de salud — solo con credencial (sin ella no hay nada que testear) */}
         <Slot w={isMobile ? undefined : 66}>
           {onTest && !removalPending ? (
             <TestButton

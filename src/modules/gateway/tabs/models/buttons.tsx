@@ -223,7 +223,7 @@ export function AaLinkButton({ slug }: { slug?: string | null }) {
 
 // ─── Test de salud por modelo (botón + pill, compartidos Catalog/Configured) ──
 
-/** Lanza el test real del modelo (1-token completion / presencia Ollama). */
+/** Lanza una prueba del modelo exacto. */
 export function TestButton({ onClick, loading }: { onClick: () => void; loading: boolean }) {
   return (
     <ActionButton
@@ -232,7 +232,7 @@ export function TestButton({ onClick, loading }: { onClick: () => void; loading:
       loading={loading}
       onClick={onClick}
       variant="secondary"
-      title="Probar el modelo con una petición real (1 token)"
+      title="Probar el modelo con una petición real"
     />
   );
 }
@@ -259,8 +259,6 @@ const TEST_TAG_LABEL: Record<ModelTestResult['tag'], string> = {
   error: 'Error',
 };
 
-const formatLatency = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
-
 // Umbral espejo del core (AGENT_TURN_TOKENS_ESTIMATE): un turno real de agente
 // ronda 40-70k tokens. Si el provider declara un cap/min por debajo, el modelo
 // responde al test pero un turno de chat NO cabe → pill ámbar "Limited".
@@ -270,7 +268,7 @@ export function TestResultPill({ result, testing }: { result?: ModelTestResult |
   if (testing) return <StatusPill status="loading" label="Testing…" />;
   if (!result) return null;
   const base = TEST_TAG_LABEL[result.tag] ?? result.tag;
-  const measure = result.latency_ms == null ? '' : ` · ${formatLatency(result.latency_ms)}`;
+  const measure = result.latency_ms == null ? '' : ` · ${result.latency_ms} ms`;
   const label = result.stale ? `Prueba anterior${measure}` : `${base}${measure}`;
   const title = [
     result.upstream_status != null ? `HTTP ${result.upstream_status}` : null,
@@ -285,6 +283,7 @@ export function TestResultPill({ result, testing }: { result?: ModelTestResult |
       status={result.stale ? 'warn' : (TEST_TAG_STATUS[result.tag] ?? 'error')}
       label={label}
       title={title || undefined}
+      preserveLabelCase
     />
   );
 }

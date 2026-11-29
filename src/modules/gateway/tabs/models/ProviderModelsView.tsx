@@ -16,7 +16,7 @@ import { EmptyState } from '@/components/shared/EmptyState';
 import { getProviderIcon } from '@/config/provider-icons';
 import type * as gwService from '@/services/gateway.service';
 import { StatusPill } from '../../components/StatusPill';
-import type { CatalogModel, ModelTestResult } from '../../types';
+import type { CatalogModel } from '../../types';
 import { PROVIDER_COLORS, isUserManagedProvider } from './constants';
 import type { ProviderEntry } from './types';
 import { CatalogRow } from './CatalogRow';
@@ -48,10 +48,7 @@ interface ProviderModelsViewProps {
   onEditCustomModel: (model: CatalogModel) => void;
   onDeleteFromDisk: (model: CatalogModel) => void;
   onOpenAddOllama: () => void;
-  /** Tests de salud por modelo (key = 'provider/modelId') — del store. */
-  modelTests: Record<string, ModelTestResult>;
-  testingModels: string[];
-  onTestModel: (key: string) => void;
+  onTestModel?: (key: string) => void;
   renderAssignment: (model: CatalogModel) => React.ReactNode;
 }
 
@@ -60,7 +57,7 @@ export function ProviderModelsView({
   discoveredModels, discovering, discoverError,
   mutatingModel, addingKey, addProgress, onBack, onAddModel, onAddCustomModelDirect,
   onRemoveModel, onUndoRemove, onConfigure, onEditOllama, onEditCustomModel, onDeleteFromDisk, onOpenAddOllama,
-  modelTests, testingModels, onTestModel, renderAssignment,
+  onTestModel, renderAssignment,
 }: ProviderModelsViewProps) {
   const { t } = useI18n();
   const color = PROVIDER_COLORS[provider] ?? 'var(--text-dim)';
@@ -256,8 +253,6 @@ export function ProviderModelsView({
               isAdding={addingKey === model.key}
               addProgress={addProgress}
               onUndoRemove={onUndoRemove}
-              testResult={modelTests[model.key] ?? null}
-              isTesting={testingModels.includes(model.key)}
               onTest={onTestModel}
               assignment={renderAssignment(model)}
               // Dispatch del Add según el tipo de provider:

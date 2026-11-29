@@ -9,6 +9,7 @@ interface StatusPillProps {
           'error' | 'fail' | 'degraded' | 'warn' |
           string;
   label?: string;
+  preserveLabelCase?: boolean;
   size?: 'sm' | 'md';
   /** Tooltip nativo (p.ej. detalle de un test de modelo: HTTP, mensaje, fecha). */
   title?: string;
@@ -41,7 +42,7 @@ const STATUS_COLORS: Record<string, { bg: string; text: string; dot: string }> =
 
 const DEFAULT_COLORS = { bg: '#6b728020', text: '#9ca3af', dot: '#6b7280' };
 
-export function StatusPill({ status, label, size = 'sm', title }: StatusPillProps) {
+export function StatusPill({ status, label, size = 'sm', title, preserveLabelCase }: StatusPillProps) {
   const colors = STATUS_COLORS[status] ?? DEFAULT_COLORS;
   const displayLabel = label ?? status.replace(/_/g, ' ');
   const isSmall = size === 'sm';
@@ -58,7 +59,7 @@ export function StatusPill({ status, label, size = 'sm', title }: StatusPillProp
       fontSize: isSmall ? '0.6875rem' : '0.75rem',
       fontWeight: 500,
       fontFamily: 'var(--font-sans)',
-      textTransform: 'capitalize',
+      textTransform: preserveLabelCase ? 'none' : 'capitalize',
       lineHeight: 1.4,
     }}>
       <span style={{

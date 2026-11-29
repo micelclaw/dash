@@ -18,14 +18,14 @@ import { canonicalModelAddKey } from '@/stores/gateway-model-add.store';
 import { AgentAvatar } from '@/components/shared/AgentAvatar';
 import type { ManagedAgent } from '@/modules/agents/types';
 import { StatusPill } from '../../components/StatusPill';
-import type { CuratedCaps, GatewayModel, ModelTestResult } from '../../types';
+import type { CuratedCaps, GatewayModel } from '../../types';
 import { PROVIDER_COLORS } from './constants';
 import { ActionButton, AaLinkButton, ModelMetaCluster, Slot, TestButton, TestResultPill } from './buttons';
 import { AssignAgentButton } from './AssignAgentButton';
 
 const MAX_AVATARS = 5;
 
-export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRemove, onRemove, onEditOllama, contextWindow, sizeBytes, maxContext, caps, knowledge, aaSlug, testResult, isTesting, onTest }: {
+export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRemove, onRemove, onEditOllama, contextWindow, sizeBytes, maxContext, caps, knowledge, aaSlug, onTest }: {
   model: GatewayModel;
   isMobile: boolean;
   /** Todos los agentes del usuario (para el popover de Asignar). */
@@ -43,10 +43,6 @@ export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRe
   caps?: CuratedCaps | null;
   knowledge?: string | null;
   aaSlug?: string | null;
-  /** Resultado del test de salud para model.id ('provider/modelId'). */
-  testResult?: ModelTestResult | null;
-  /** Test en curso para esta fila → pill azul "Testing…". */
-  isTesting?: boolean;
   /** Lanza el test real (POST /gateway/models/test). */
   onTest?: (key: string) => void;
 }) {
@@ -56,6 +52,8 @@ export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRe
   // testear: se conservan esos warnings y se oculta el TestButton.
   const testable = Boolean(model.provider && model.id.includes('/'));
   const modelKey = model.id || `${model.provider}/${model.model}`;
+  const testResult = useGatewayStore(state => state.modelTests[modelKey]);
+  const isTesting = useGatewayStore(state => state.testingModels.includes(modelKey));
   const checkRemoval = useGatewayStore(state => state.checkRemovalOperation);
   const modelIdentity = canonicalModelAddKey(modelKey);
   const assignedAgents = useGatewayStore(useShallow(state => !modelIdentity ? [] : agents.filter(agent =>
