@@ -336,7 +336,9 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       setReadRevision(value => value + 1);
       return;
     }
-    if (modelRejected || accountChoiceUnverified) return;
+    // An observation checks the original preparation. It does not apply the
+    // current picker selection or prepare a new session.
+    if (intent !== 'observe' && (modelRejected || accountChoiceUnverified)) return;
     const existing = attemptRef.current;
     const target: PreparationRecord = existing ? { ...existing, control, thinking: reviewThinking ? undefined : existing.thinking }
       : { principal, conversationId: crypto.randomUUID(), initialAgent: choice, control,
