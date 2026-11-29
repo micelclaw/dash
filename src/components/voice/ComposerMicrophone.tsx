@@ -185,6 +185,8 @@ function SessionMicrophone({ actorId, generation, conversationId, nativeSessionI
       setMessage('Este navegador no puede grabar para dictado.');
       return;
     }
+    // Use the input selected for this gesture, including while admission is pending.
+    const input = voiceInputConstraints(readVoiceInput(actorId));
     if (mode === 'draft') onStart();
     else setTalkStatus('listening');
     setMenu(false);
@@ -252,7 +254,7 @@ function SessionMicrophone({ actorId, generation, conversationId, nativeSessionI
 
     const openInput = async () => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: voiceInputConstraints(readVoiceInput(actorId)) });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: input });
         if (!current() || capture.phase !== 'starting') {
           stream.getTracks().forEach(track => track.stop());
           return;
