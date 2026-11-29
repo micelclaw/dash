@@ -48,6 +48,7 @@ type FileTab = { id: string } & ({ entry: ChatFileEntry; location?: WorkspaceFil
   requestedMode?: { mode: ChatFileReaderMode } } | { artifact: ChatArtifactReference });
 type WorkspaceNavigation = { folder: string; treeVisible: boolean; catalog: WorkspaceCatalogView };
 type WorkspaceView = WorkspaceNavigation & { tabs: FileTab[]; activeId: string | null; previousNavigation: Record<string, WorkspaceNavigation> };
+type CatalogScroll = { activeId: string | null; folder: string; top: number };
 type CloseRequest = { tab: FileTab; resolve: (closed: boolean) => void; saving: boolean };
 const empty: WorkspaceView = { folder: '', tabs: [], activeId: null, treeVisible: true,
   catalog: defaultWorkspaceCatalog, previousNavigation: {} };
@@ -81,7 +82,8 @@ function readNavigation(value: Partial<WorkspaceNavigation> | undefined): Worksp
     folder: relativePath(value?.folder, true) ? value.folder : '',
     treeVisible: value?.treeVisible === true,
     catalog: { text: typeof candidate?.text === 'string' ? candidate.text.slice(0, 120) : '',
-      searchOpen: candidate?.searchOpen === true, filter: filter === 'modified' || filter === 'read' || filter === 'artifact' ? filter : 'all' },
+      searchOpen: candidate?.searchOpen === true, filter: filter === 'modified' || filter === 'read' || filter === 'artifact' ? filter : 'all',
+      scrollTop: typeof candidate?.scrollTop === 'number' && Number.isFinite(candidate.scrollTop) ? Math.max(0, candidate.scrollTop) : 0 },
   };
 }
 
@@ -124,6 +126,11 @@ function storeWorkspace(key: string, state: WorkspaceView) {
   try { sessionStorage.setItem(key, JSON.stringify(state)); } catch { /* layout remains usable in memory */ }
 }
 
+function captureCatalogScroll(current: WorkspaceView, observed: CatalogScroll | undefined) {
+  return observed && observed.activeId === current.activeId && observed.folder === current.folder
+    ? { ...current, catalog: { ...current.catalog, scrollTop: observed.top } } : current;
+}
+
 export function ChatFilesPanel(props: Props) {
   const { principal, scope, instance } = props;
   const key = `micelclaw.chat.files:${JSON.stringify([principal, scope.conversationId, scope.sessionId])}${instance ? `:${instance}` : ''}`;
@@ -135,6 +142,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   headerActions, onHeaderChange }: Props & { layoutKey: string }) {
   const dom = useId();
   const [workspace, setWorkspace] = useState(() => readWorkspace(layoutKey));
+  const catalogScroll = useRef<CatalogScroll | undefined>(undefined);
   const [mobileWrap, setMobileWrap] = useState(() => loadChatFileWrap(principal));
   const liveWorkspace = useRef(workspace);
   const tree = workspace.treeVisible;
@@ -149,6 +157,14 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   const [closingSave, setClosingSave] = useState(false);
   const cancelClose = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { liveWorkspace.current = workspace; }, [workspace]);
+  useEffect(() => {
+    const save = () => storeWorkspace(layoutKey, captureCatalogScroll(liveWorkspace.current, catalogScroll.current));
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.removeEventListener('pagehide', save);
+      save();
+    };
+  }, [layoutKey]);
   useLayoutEffect(() => () => {
     const request = pendingClose.current;
     pendingClose.current = undefined;
@@ -211,7 +227,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     const frame = requestAnimationFrame(() => {
       setHandledRequest(incomingRequest);
       setEditRequest(tab && typeof requestedAction === 'object' ? { path: tab.id, identity: requestedAction.editIdentity } : undefined);
-      const current = liveWorkspace.current;
+      const current = captureCatalogScroll(liveWorkspace.current, catalogScroll.current);
       const target = reveal ? { ...current, folder: reveal.split('/').slice(0, -1).join('/'), activeId: null, treeVisible: true,
         catalog: defaultWorkspaceCatalog }
         : tab ? { ...current, tabs: openFileTab(current.tabs, tab), activeId: tab.id,
@@ -221,6 +237,8 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       const next = narrow && tab ? { ...restored, treeVisible: false } : restored;
       if (tab) focusRequestedFile.current = tab.id;
       else if (!reveal) focusCatalog.current = true;
+      catalogScroll.current = undefined;
+      liveWorkspace.current = next;
       setWorkspace(next);
       storeWorkspace(layoutKey, next);
       setSelectionEpoch(value => value + 1);
@@ -230,11 +248,17 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   }, [applyingRequest, incomingArtifact, incomingFile, incomingRequest, layoutKey, narrow, presented, requestedAction, requestedLine]);
   const domId = (tab: FileTab) => `${dom}-${encodeURIComponent(tab.id)}`;
   const update = (target: WorkspaceView, restore = true) => {
-    const current = liveWorkspace.current;
+    const current = captureCatalogScroll(liveWorkspace.current, catalogScroll.current);
     const restored = changeWorkspaceNavigation(current, target, restore);
-    const next = narrow && target.activeId !== null && target.activeId !== current.activeId
+    let next = narrow && target.activeId !== null && target.activeId !== current.activeId
       ? { ...restored, treeVisible: false } : restored;
-    if (next.activeId !== current.activeId) setSelectionEpoch(value => value + 1);
+    if (next.activeId !== current.activeId) {
+      catalogScroll.current = undefined;
+      setSelectionEpoch(value => value + 1);
+    } else if (next.folder !== current.folder || next.catalog.text !== current.catalog.text || next.catalog.filter !== current.catalog.filter) {
+      catalogScroll.current = undefined;
+      next = { ...next, catalog: { ...next.catalog, scrollTop: 0 } };
+    }
     liveWorkspace.current = next;
     setWorkspace(next);
     storeWorkspace(layoutKey, next);
@@ -394,6 +418,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
           scope={scope} presented={presented && tree && !applyingRequest} accessEpoch={presentationEpoch}
           path={workspace.folder} reveal={revealed.path} revealArtifact={revealed.artifactId} onBrowsePath={browse}
           view={workspace.catalog} onViewChange={catalog => update({ ...liveWorkspace.current, catalog })}
+          onScrollChange={top => { catalogScroll.current = { activeId: workspace.activeId, folder: workspace.folder, top }; }}
           openFile={openFile} openArtifact={openArtifact} selected={workspace.activeId ?? revealed.path} searchRequest={searchRequest} />
       </div>
       {workspace.tabs.map(tab => {

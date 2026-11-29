@@ -172,7 +172,12 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
   }, [conversationId, epoch, launcher, presented, sessionId]);
   const temporarilyLaunch = () => {
     if (!launcher) setNewTab(true);
-    requestAnimationFrame(() => launcherHeading.current?.focus({ preventScroll: true }));
+    const trigger = document.activeElement;
+    requestAnimationFrame(() => {
+      if (document.activeElement === trigger || document.activeElement === document.body) {
+        launcherHeading.current?.focus({ preventScroll: true });
+      }
+    });
   };
   const exitLauncher = () => {
     if (!state.active) { close(); return; }

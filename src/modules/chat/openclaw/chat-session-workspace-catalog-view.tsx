@@ -12,8 +12,8 @@ import { WorkspaceBreadcrumb } from './chat-session-workspace-breadcrumb';
 import './chat-session-workspace.css';
 
 type ReadState = { key: string; list?: ChatFileList; error?: 'denied' | 'failed' };
-export type WorkspaceCatalogView = { text: string; searchOpen: boolean; filter: 'modified' | 'read' | 'all' | 'artifact' };
-export const defaultWorkspaceCatalog: WorkspaceCatalogView = { text: '', searchOpen: false, filter: 'all' };
+export type WorkspaceCatalogView = { text: string; searchOpen: boolean; filter: 'modified' | 'read' | 'all' | 'artifact'; scrollTop: number };
+export const defaultWorkspaceCatalog: WorkspaceCatalogView = { text: '', searchOpen: false, filter: 'all', scrollTop: 0 };
 const matchesActivity = (activity: ChatFileActivity, filter: WorkspaceCatalogView['filter']) =>
   (filter === 'modified' || filter === 'read') && (activity === filter || activity === 'mixed');
 
@@ -43,10 +43,11 @@ type Props = {
   searchRequest?: number;
   view: WorkspaceCatalogView;
   onViewChange: (view: WorkspaceCatalogView) => void;
+  onScrollChange: (top: number) => void;
 };
 
 export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowsePath, openFile, openArtifact,
-  selected, reveal, revealArtifact, narrow, searchRequest, view, onViewChange }: Props) {
+  selected, reveal, revealArtifact, narrow, searchRequest, view, onViewChange, onScrollChange }: Props) {
   const { conversationId, sessionId } = scope;
   const fileToReveal = reveal?.split('/').slice(0, -1).join('/') === path ? reveal : undefined;
   const { text, searchOpen, filter } = view;
@@ -62,6 +63,8 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
   const missingTarget = useRef<HTMLParagraphElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const restoredScroll = useRef<string | undefined>(undefined);
   const previousSearchRequest = useRef(searchRequest);
   const focusSearchOnMount = useRef(false);
   const revealed = useRef(false);
@@ -151,6 +154,16 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
       destination.focus();
     }
   }, [attachmentCatalog, current, fileToReveal, revealArtifact, revealMissing]);
+  const scrollKey = JSON.stringify([path, search, effectiveFilter]);
+  const scrollReady = Boolean(search === text.trim() && current?.list && (effectiveFilter !== 'artifact' || attachmentCatalog?.list));
+  useLayoutEffect(() => {
+    if (!presented || !scrollReady || !viewport.current || restoredScroll.current === scrollKey) return;
+    const hadPosition = restoredScroll.current !== undefined;
+    restoredScroll.current = scrollKey;
+    // Opening another query in this catalog starts at the first entry. A new
+    // mount restores the saved offset of the tab it belongs to.
+    if (!fileToReveal) viewport.current.scrollTop = hadPosition ? 0 : view.scrollTop;
+  }, [fileToReveal, presented, scrollKey, scrollReady, view.scrollTop]);
   const browse = (folder: string) => {
     setSearch('');
     onBrowsePath(folder);
@@ -186,7 +199,9 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
       {availableFilters.map(choice => <button type="button" key={choice.value} aria-pressed={effectiveFilter === choice.value}
         onClick={() => setFilter(choice.value)}>{choice.label}</button>)}
     </div>}
-    <div className="chat-workspace-browser__viewport">
+    <div ref={viewport} className="chat-workspace-browser__viewport" onScroll={event => {
+      if (presented && scrollReady) onScrollChange(event.currentTarget.scrollTop);
+    }}>
     {attachmentCatalog?.failed && <p role="status">No se pudieron consultar los adjuntos de esta sesión.
       <button type="button" className="btn" onClick={() => setRevision(value => value + 1)}>Volver a consultar adjuntos</button></p>}
     {(effectiveFilter === 'all' || effectiveFilter === 'artifact') && visibleArtifacts.length > 0 && <details className="chat-workspace-browser__artifacts"
