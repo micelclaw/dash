@@ -168,7 +168,9 @@ function MicrophoneMenuEntries({ actorId, conversationId, sessionId, draftAgent,
       <span><strong>{transcription === 'unavailable' && <AlertTriangle size={12} aria-hidden="true" />}Dictado</strong>
         <small>{capabilityLabel(transcription)}</small></span><span className="chat-talk-input-picker__settings"><Settings size={12} aria-hidden="true" /> Configurar</span>
     </DropdownMenuItem>}
-    <DropdownMenuItem disabled={disabled || active} onSelect={dictation}><Mic size={14} aria-hidden="true" />Dictar al borrador</DropdownMenuItem>
+    <DropdownMenuItem disabled={disabled || active || transcription === 'unavailable'} onSelect={dictation}>
+      <Mic size={14} aria-hidden="true" />Dictar al borrador
+    </DropdownMenuItem>
     {talk && <DropdownMenuItem disabled={disabled || active} onSelect={talk}><Waves size={14} aria-hidden="true" />Conversación por turnos</DropdownMenuItem>}
     {realtime && <DropdownMenuItem disabled={disabled || active || realtimeUnavailable} onSelect={realtime}><Waves size={14} aria-hidden="true" />En tiempo real</DropdownMenuItem>}
     {classicVoice && <DropdownMenuItem onSelect={classicVoice}>Conversación por voz clásica</DropdownMenuItem>}
