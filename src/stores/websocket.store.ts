@@ -16,6 +16,7 @@ import { ClawWebSocket } from '@/services/websocket';
 
 interface WebSocketStore {
   status: WsStatus;
+  connectionGeneration: number;
   lastEvent: WsEvent | null;
   client: ClawWebSocket | null;
   connect: (token: string) => void;
@@ -27,6 +28,7 @@ interface WebSocketStore {
 
 export const useWebSocketStore = create<WebSocketStore>()((set, get) => ({
   status: 'offline',
+  connectionGeneration: 0,
   lastEvent: null,
   client: null,
 
@@ -35,7 +37,7 @@ export const useWebSocketStore = create<WebSocketStore>()((set, get) => ({
     if (existing) existing.disconnect();
 
     const client = new ClawWebSocket({
-      onStatusChange: (status) => set({ status }),
+      onStatusChange: (status) => get().setStatus(status),
       onEvent: (event) => set({ lastEvent: event }),
     });
     set({ client });
@@ -52,6 +54,9 @@ export const useWebSocketStore = create<WebSocketStore>()((set, get) => ({
     return status === 'connected' && client ? client.send(action, data) : { accepted: false, reason: 'not_connected' };
   },
 
-  setStatus: (status: WsStatus) => set({ status }),
+  setStatus: (status: WsStatus) => set(state => {
+    if (state.status === status) return state;
+    return { status, connectionGeneration: state.connectionGeneration + (status === 'connected' ? 1 : 0) };
+  }),
   setLastEvent: (event: WsEvent) => set({ lastEvent: event }),
 }));

@@ -68,12 +68,13 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
   const connected = useWebSocketStore(state => state.status === 'connected');
   const client = useWebSocketStore(state => resource === 'processes' ? state.client : undefined);
   const poll = resource === 'subagents' ? 5000 : resource === 'processes' ? 60000 : undefined;
+  const connectionGeneration = useWebSocketStore(state => poll ? state.connectionGeneration : undefined);
   const [revision, setRevision] = useState(0);
   const reviewScope = revisionSelection?.scope ?? 'uncommitted';
   const reviewCommit = revisionSelection?.commit;
   const [value, setValue] = useState<Observed<T>>();
   const source = JSON.stringify([principal, conversationId, sessionId, props.accessEpoch, resource, reviewScope, reviewCommit]);
-  const key = JSON.stringify([source, resource === 'native-files' || resource === 'terminal-capability' ? revision : null]);
+  const key = JSON.stringify([source, connectionGeneration, resource === 'native-files' || resource === 'terminal-capability' ? revision : null]);
   useEffect(() => {
     if (!client || !connected || !presented) return;
     return retainChatWorkspaceWatch(client, { principal, conversationId, sessionId }, 'processes', () => setRevision(value => value + 1));
@@ -828,6 +829,14 @@ function ProcessesForSession(props: PanelProps) {
   const retryButton = useRef<HTMLButtonElement | null>(null);
   const failure = useRef<HTMLDivElement>(null);
   const outputPositions = useRef(new Map<string, { left: number; top: number }>());
+  const denied = observed?.failure === 'denied';
+  if (denied && selected) setSelected(undefined);
+  useLayoutEffect(() => {
+    if (!denied) return;
+    outputPositions.current.clear();
+    returnFocus.current = null;
+    listTop.current = 0;
+  }, [denied]);
   const rows = observed?.data?.processes ?? [];
   const active = rows.find(row => row.instance_id === selected);
   const running = rows.filter(row => row.status === 'running');
