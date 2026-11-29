@@ -43,7 +43,9 @@ test('keeps the normalized Office selection byte-for-byte after restoring the qu
     removeItem: (key: string) => { stored.delete(key); },
   };
   assert.equal(createChatTurnQueue(storage).enqueue(scope, item), true);
-  const restored = createChatTurnQueue(storage).read(scope)[0].item.workContext;
+  const row = createChatTurnQueue(storage).read(scope)[0];
+  assert.ok(row);
+  const restored = row.item.workContext;
   assert.deepEqual(restored, item.workContext);
   assert.equal(restored?.selection, 'a'.repeat(637));
   assert.equal(restored?.detail?.range, '0:658');
