@@ -4,7 +4,7 @@
  */
 
 import { Gauge, Paperclip } from 'lucide-react';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
 import { Link } from 'react-router';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
@@ -68,18 +68,19 @@ function MessageMarkdown({ text, openFileLink }: { text: string; openFileLink?: 
 }
 
 type RecoveryScope = Parameters<typeof readNativeChatMessage>[0];
+type RecoveryAuthority = { key: string; ready: boolean };
 
-function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileLink, plainText }: {
-  scope: RecoveryScope; messageId: string; preview: string; onExpanded: (text?: string) => void;
+function FullAssistantMessage({ scope, ready, messageId, preview, onExpanded, openFileLink, plainText }: {
+  scope: RecoveryScope; ready: boolean; messageId: string; preview: string; onExpanded: (text?: string) => void;
   openFileLink?: OpenWorkspaceFileLink; plainText?: boolean;
 }) {
   const request = useRef<AbortController | undefined>(undefined);
   const [expanded, setExpanded] = useState<{ text: string; truncated: boolean }>();
   const [phase, setPhase] = useState<'reading' | 'failed' | 'unavailable'>();
-  useEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => () => request.current?.abort(), []);
   async function toggle() {
     if (expanded) { setExpanded(undefined); onExpanded(undefined); return; }
-    if (request.current) return;
+    if (!ready || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setPhase('reading');
@@ -93,7 +94,9 @@ function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileL
       setPhase(undefined);
     } catch (error) {
       if (controller.signal.aborted) return;
-      setPhase(error instanceof ApiError && [403,404,409].includes(error.status ?? 0) ? 'unavailable' : 'failed');
+      const denied = error instanceof ApiError &&
+        (error.code === 'NATIVE_MESSAGE_CHANGED' || [401, 403, 404, 409, 410].includes(error.status ?? 0));
+      setPhase(denied ? 'unavailable' : 'failed');
     } finally {
       if (request.current === controller) request.current = undefined;
     }
@@ -104,13 +107,14 @@ function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileL
       : plainText ? <pre>{text}</pre> : <MessageMarkdown text={text} openFileLink={openFileLink} />}
     {expanded?.truncated && <p role="status">Gateway limitó el tamaño de este mensaje.</p>}
     {phase === 'unavailable' ? <p role="status">El mensaje completo ya no está disponible para esta sesión.</p>
-      : <button type="button" className="btn btn--ghost" aria-expanded={Boolean(expanded)} aria-disabled={phase === 'reading'} onClick={() => void toggle()}>
+      : <button type="button" className="btn btn--ghost" aria-expanded={Boolean(expanded)}
+        aria-disabled={phase === 'reading' || !expanded && !ready} onClick={() => void toggle()}>
         {phase === 'reading' ? 'Cargando mensaje…' : phase === 'failed' ? 'Volver a intentar' : expanded ? 'Mostrar resumen' : 'Leer mensaje completo'}
       </button>}
   </>;
 }
 
-export function FramedMessageGroup({ group, streaming = false, duration, onReply, readAloudContext, recoveryScope, toolsBySource, attachmentsBySource,
+export function FramedMessageGroup({ group, streaming = false, duration, onReply, readAloudContext, recoveryScope, recoveryAuthority, toolsBySource, attachmentsBySource,
   visibility = DEFAULT_VISIBILITY, showTools, attachmentScope, openAttachment, openFileLink, openToolOutput, companion }: {
   group: ThreadGroup;
   streaming?: boolean;
@@ -118,6 +122,7 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
   onReply?: (message: MessageActionTarget) => void;
   readAloudContext?: string;
   recoveryScope?: RecoveryScope;
+  recoveryAuthority?: RecoveryAuthority;
   toolsBySource?: ReadonlyMap<string, ToolCallRecord[]>;
   attachmentsBySource?: ReadonlyMap<string, ChatAttachment[]>;
   visibility?: ToolVisibility;
@@ -137,11 +142,16 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
     ? (toolsBySource?.get(row.activitySourceId) ?? []).map(tool => [tool.id, tool] as const) : [])).values()];
   const activityTools = activity ? toolsFor(group.messages) : undefined;
   const mergedRows = group.workChunks && new Set(Array.from(group.workChunks.values()).flatMap(chunk => chunk.slice(1).map(row => row.key)));
-  const [recovered, setRecovered] = useState<{ sessionId: string; key: string; text: string }>();
-  const fullText = recovered && recovered.sessionId === recoveryScope?.sessionId && recovered.key === finalMessage?.key ? recovered.text : undefined;
+  const [recovered, setRecovered] = useState<{ authorityKey: string; messageKey: string; text: string }>();
+  const currentRecovery = recovered && finalMessage?.truncated &&
+    recovered.authorityKey === recoveryAuthority?.key && recovered.messageKey === finalMessage.key
+    ? recovered : undefined;
+  if (recovered && !currentRecovery) setRecovered(undefined);
+  const fullText = currentRecovery?.text;
+  const speechContext = readAloudContext && currentRecovery ? currentRecovery.authorityKey : readAloudContext;
   const actions = finalMessage && !streaming ? <MessageActions key={finalMessage.key} target={{ messageId: finalMessage.key,
     sourceMessageId: finalMessage.sourceMessageId, senderLabel: label, text: fullText ?? finalMessage.text }}
-    onReply={onReply} readAloudContext={user || finalMessage.command ? undefined : readAloudContext} /> : undefined;
+    onReply={onReply} readAloudContext={user || finalMessage.command ? undefined : speechContext} /> : undefined;
   return <section className={`chat-group chat-group--with-footer ${group.role}${activity ? ' chat-group--activity' : ''}`} aria-label={label}
     data-chat-row-key={group.key} data-chat-run-frame={group.workChunks ? 'completed' : undefined} data-chat-streaming={streaming ? 'true' : undefined}>
     <div className="chat-group-avatar" aria-hidden="true"><ChatSpeakerAvatar speaker={group.speaker} role={group.role} /></div>
@@ -154,10 +164,13 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
         if (work) return <div key={item.key} className="chat-bubble" data-chat-message-key={item.key}>
           <ChatActivityGroup tools={toolsFor(work)} visibility={visibility} showTools={showTools} openOutput={openToolOutput} completedWork />
         </div>;
-        const readFull = !user && recoveryScope && item.truncated && item.sourceMessageId
-          ? <FullAssistantMessage scope={recoveryScope} key={`${recoveryScope.sessionId}:${item.sourceMessageId}`} messageId={item.sourceMessageId}
+        const readFull = !user && recoveryScope && recoveryAuthority && item.truncated && item.sourceMessageId
+          ? <FullAssistantMessage scope={recoveryScope} ready={recoveryAuthority.ready}
+              key={JSON.stringify([recoveryAuthority.key, item.sourceMessageId])} messageId={item.sourceMessageId}
               preview={item.text} openFileLink={openFileLink} plainText={item.command === 'status'} onExpanded={text => {
-                if (item === finalMessage) setRecovered(text === undefined ? undefined : { sessionId: recoveryScope.sessionId, key: item.key, text });
+                if (item === finalMessage) setRecovered(text === undefined ? undefined : {
+                  authorityKey: recoveryAuthority.key, messageKey: item.key, text,
+                });
               }} /> : undefined;
         return <div key={item.key} className="chat-bubble" data-chat-message-key={item.key}>
           {!user && item.thinking && <details className="chat-reasoning">

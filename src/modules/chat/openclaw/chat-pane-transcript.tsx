@@ -67,13 +67,23 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   const manualTailJump = useRef(false);
   const snapshot = history.snapshot;
   const reviewRole = useAuthStore(state => state.user?.role);
-  const principal = useAuthStore(state => state.user && `${state.user.id}:${state.sessionGeneration}`);
+  const principal = useAuthStore(state => state.logoutState === 'idle' && state.user
+    ? `${state.user.id}:${state.sessionGeneration}` : undefined);
   const revoked = useChatWorkspaceStore(state => conversationId ? state.byConversation[conversationId]?.revoked : undefined);
+  const accessEpoch = useChatWorkspaceStore(state => conversationId ? state.byConversation[conversationId]?.epoch : undefined);
   const connected = useWebSocketStore(state => state.status === 'connected');
+  const connectionGeneration = useWebSocketStore(state => state.connectionGeneration);
   const attachmentScope = presented && connected && history.phase === 'committed' && principal &&
     !revoked && conversationId && snapshot?.access === 'owner'
     ? { conversationId, sessionId: snapshot.session_id, principal }
     : undefined;
+  const recoveryScope = presented && !revoked && snapshot && conversationId
+    ? { conversationId, sessionKey: snapshot.session_key, sessionId: snapshot.session_id } : undefined;
+  const recoveryAuthority = connected && principal && recoveryScope ? {
+    key: JSON.stringify([principal, recoveryScope.conversationId, recoveryScope.sessionKey, recoveryScope.sessionId,
+      accessEpoch ?? 0, connectionGeneration]),
+    ready: history.phase === 'committed',
+  } : undefined;
   const reasoning = snapshot?.session_composer?.reasoning;
   const rows = useChatStore(state => conversationId && state.messages.get(conversationId));
   const stream = useChatStore(state => conversationId ? state.streams.get(conversationId) : undefined);
@@ -357,7 +367,7 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
             openFileLink={attachmentScope ? openFileLink : undefined}
             openToolOutput={presented ? openToolOutput : undefined}
             onReply={presented ? onReply : undefined}
-            recoveryScope={presented && snapshot && conversationId ? { conversationId, sessionKey: snapshot.session_key, sessionId: snapshot.session_id } : undefined}
+            recoveryScope={recoveryScope} recoveryAuthority={recoveryAuthority}
             readAloudContext={presented ? snapshot?.session_id : undefined} /> : pendingItem
             ? <ChatPendingInputNotice item={pendingItem} disabled={pendingBlocked} dismiss={presented && !readOnly &&
               !snapshot?.session_archived && snapshot?.access === 'owner' && pendingItem.state === 'cancelled' && !pendingItem.queued
