@@ -4,30 +4,46 @@ import { chatWorkspaceService, downloadWorkspaceBlob } from '@/services/chat-wor
 import { useAuthStore } from '@/stores/auth.store';
 import type { PersistedScreenshot } from '@/modules/chat/components/BrowserSessionView';
 
+const empty: PersistedScreenshot[] = [];
+type Gallery = { scope: string; items: PersistedScreenshot[]; selectedId?: string };
+
 export function usePersistedScreenshots(conversationId: string | null) {
-  const [screenshots, setScreenshots] = useState<PersistedScreenshot[]>([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [gallery, setGallery] = useState<Gallery>();
   const [loading, setLoading] = useState(false); const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const generation = useAuthStore(s => s.sessionGeneration);
+  const scope = JSON.stringify([generation, conversationId]);
+  const current = gallery?.scope === scope ? gallery : undefined;
+  const screenshots = current?.items ?? empty;
+  const currentIndex = Math.max(0, screenshots.findIndex(item => item.id === current?.selectedId));
   const epoch = useRef(0); const loaded = useRef(new Map<string, string>());
   useEffect(() => {
     const ticket = ++epoch.current; let active = true;
-    loaded.current.clear(); setScreenshots([]); setCurrentIndex(0); setError('');
+    loaded.current.clear(); setError(''); setLoading(Boolean(conversationId));
+    setGallery(previous => ({ scope, items: empty, selectedId: previous?.scope === scope ? previous.selectedId : undefined }));
     if (!conversationId) return;
-    setLoading(true);
     void chatWorkspaceService.screenshots(conversationId).then(items => {
       if (!active || epoch.current !== ticket || useAuthStore.getState().sessionGeneration !== generation) return;
-      setScreenshots(items); setCurrentIndex(Math.max(0, items.length - 1));
+      const matching = items.filter(item => item.conversation_id === conversationId);
+      setGallery(previous => ({
+        scope, items: matching,
+        selectedId: previous?.scope === scope && matching.some(item => item.id === previous.selectedId)
+          ? previous.selectedId : matching.at(-1)?.id,
+      }));
     }).catch(() => { if (active && epoch.current === ticket) setError('No se pudieron recuperar las capturas.'); })
       .finally(() => { if (active && epoch.current === ticket) setLoading(false); });
     return () => { active = false; epoch.current++; loaded.current.clear(); };
-  }, [conversationId, generation, revision]);
+  }, [conversationId, generation, revision, scope]);
   const selected = screenshots[currentIndex];
   useEffect(() => {
     if (!selected || selected.base64) return;
     const ticket = epoch.current; let active = true; const cache = loaded.current.get(selected.id);
-    if (cache) { setScreenshots(items => items.map(s => s.id === selected.id ? { ...s, base64: cache } : s)); return; }
+    if (cache) {
+      setGallery(previous => previous?.scope === scope ? { ...previous,
+        items: previous.items.map(item => item.id === selected.id ? { ...item, base64: cache } : item),
+      } : previous);
+      return;
+    }
     setLoading(true); setError('');
     void chatWorkspaceService.screenshot(selected.id).then(async ({ blob }) => {
       if (blob.size > 10 * 1024 * 1024) throw new Error('La captura es demasiado grande');
@@ -35,18 +51,34 @@ export function usePersistedScreenshots(conversationId: string | null) {
       if (!active || epoch.current !== ticket || useAuthStore.getState().sessionGeneration !== generation) return;
       if (loaded.current.size >= 8) loaded.current.delete(loaded.current.keys().next().value!);
       loaded.current.set(selected.id, base64);
-      setScreenshots(items => items.map(s => ({ ...s, base64: loaded.current.get(s.id) })));
+      setGallery(previous => previous?.scope === scope ? { ...previous,
+        items: previous.items.map(item => ({ ...item, base64: loaded.current.get(item.id) })),
+      } : previous);
     }).catch(() => { if (active && epoch.current === ticket) setError('No se pudo cargar esta captura.'); })
       .finally(() => { if (active && epoch.current === ticket) setLoading(false); });
     return () => { active = false; };
-  }, [selected?.id, selected?.base64, generation]);
+  }, [selected, generation, scope]);
   const refresh = useCallback(() => setRevision(v => v + 1), []);
-  const navigate = useCallback((index: number) => { if (index >= 0 && index < screenshots.length) setCurrentIndex(index); }, [screenshots.length]);
+  const navigate = useCallback((index: number) => setGallery(previous => {
+    const item = previous?.scope === scope ? previous.items[index] : undefined;
+    return previous && item ? { ...previous, selectedId: item.id } : previous;
+  }), [scope]);
   const deleteScreenshot = useCallback(async (id: string) => {
     const ticket = epoch.current;
-    try { await chatWorkspaceService.removeScreenshot(id); if (ticket !== epoch.current) return; loaded.current.delete(id); setScreenshots(items => items.filter(s => s.id !== id)); setCurrentIndex(v => Math.max(0, v - 1)); }
+    try {
+      await chatWorkspaceService.removeScreenshot(id);
+      if (ticket !== epoch.current) return;
+      loaded.current.delete(id);
+      setGallery(previous => {
+        if (previous?.scope !== scope) return previous;
+        const items = previous.items.filter(item => item.id !== id);
+        if (previous.selectedId !== id) return { ...previous, items };
+        const removedIndex = previous.items.findIndex(item => item.id === id);
+        return { ...previous, items, selectedId: items[Math.max(0, removedIndex - 1)]?.id };
+      });
+    }
     catch { toast.error('No se pudo eliminar la captura.'); }
-  }, []);
+  }, [scope]);
   const downloadScreenshot = useCallback(async (id: string) => {
     const current = screenshots.find(s => s.id === id); if (!current) return;
     const ticket = epoch.current;
