@@ -227,23 +227,10 @@ export type ChatModelCatalog = {
   currentModelStatus?: 'selectable' | 'not_selectable' | 'availability_unknown';
   sessionModelRevision?: string;
   accountSelection?: ChatModelAccountSelection;
-};
-
-export function chatModelRef(id: string, provider: string) {
-  return id.startsWith(`${provider}/`) ? id : `${provider}/${id}`;
-}
-
-export async function readChatModelCatalog(target: ChatModelTarget, signal: AbortSignal) {
-  const { data } = await api.post<{ data?: ChatModelCatalog }>(
   membershipStatus?: 'confirmed' | 'unavailable';
   members?: { ref: string; row?: ChatModelChoice; status: string; reason?: string }[];
-    '/conversations/native-sessions/models', target, { signal, timeout: 30_000 });
-  signal.throwIfAborted();
-  if (!Array.isArray(data?.models) || data.context?.sessionKey !== target.key ||
-      (target.agentId && data.context.agentId !== target.agentId)) {
-    throw new ApiError('BAD_RESPONSE', 'No se pudo comprobar el catálogo de modelos de esta sesión.');
-  }
-  return data;
+};
+
 export function chatConversationModelChoices(catalog: ChatModelCatalog): ChatModelChoice[] {
   if (!catalog.members) return catalog.models;
   const selectable = new Set(catalog.models.map(row => chatModelRef(row.id, row.provider)));
@@ -269,6 +256,19 @@ export function conversationModelUnavailableLabel(reason?: string): string {
   }
 }
 
+export function chatModelRef(id: string, provider: string) {
+  return id.startsWith(`${provider}/`) ? id : `${provider}/${id}`;
+}
+
+export async function readChatModelCatalog(target: ChatModelTarget, signal: AbortSignal) {
+  const { data } = await api.post<{ data?: ChatModelCatalog }>(
+    '/conversations/native-sessions/models', target, { signal, timeout: 30_000 });
+  signal.throwIfAborted();
+  if (!Array.isArray(data?.models) || data.context?.sessionKey !== target.key ||
+      (target.agentId && data.context.agentId !== target.agentId)) {
+    throw new ApiError('BAD_RESPONSE', 'No se pudo comprobar el catálogo de modelos de esta sesión.');
+  }
+  return data;
 }
 
 export async function readChatModelChoices(target: ChatModelTarget, signal: AbortSignal) {
