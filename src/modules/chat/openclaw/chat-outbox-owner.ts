@@ -134,8 +134,8 @@ export const nativeChatOutbox = createChatOutboxAdmissions({
 });
 
 function currentPrincipal() {
-  const { user, sessionGeneration } = useAuthStore.getState();
-  return user && `${user.id}:${sessionGeneration}`;
+  const { user, sessionGeneration, logoutState } = useAuthStore.getState();
+  return logoutState === 'idle' && user ? `${user.id}:${sessionGeneration}` : undefined;
 }
 
 function authorizedScope(scope: ChatSendScope) {
@@ -252,6 +252,7 @@ export async function recoverNativeChatSubmission(scope: ChatSendScope, draft: C
     createdAt: draft.startedAt, ordinary: false });
   if (!item) return false;
   if (nativeChatOutbox.restore(item, scope)) scopes.set(item.id, scope);
+  if (nativeChatOutbox.snapshot(scope)?.item.id !== item.id) return false;
   return nativeChatOutbox.reconcile(scope);
 }
 
@@ -266,7 +267,7 @@ export function observePendingNativeTurn(scope: ChatSendScope) {
       return;
     }
     if (delivery.state === 'admitted') confirmChatDraft(actor.id, scope.conversationId, delivery.item.id, scope.sessionId);
-    void nativeChatOutbox.reconcile(scope, true);
+    void nativeChatOutbox.reconcile(scope);
     return;
   }
   const pending = readPending(scope);
@@ -350,3 +351,20 @@ export function clearNativeChatOutbox(retireIdentity: boolean) {
     }
   } catch { /* Session storage can be unavailable. */ }
 }
+
+// The shell's connection recovers admitted and uncertain sends even when
+// their pane is parked. Presented composers join the same in-flight read.
+const releaseSocketObservation = useWebSocketStore.subscribe((next, previous) => {
+  if (previous.status === 'connected' && next.status !== 'connected') {
+    nativeChatOutbox.connectionLost();
+    return;
+  }
+  if (next.status !== 'connected' || previous.connectionGeneration === next.connectionGeneration) return;
+  for (const [id, scope] of scopes) {
+    if (nativeChatOutbox.snapshot(scope)?.item.id === id && authorizedScope(scope)) void nativeChatOutbox.reconcile(scope);
+  }
+});
+import.meta.hot?.dispose(() => {
+  releaseSocketObservation();
+  clearNativeChatOutbox(false);
+});

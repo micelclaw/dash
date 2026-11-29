@@ -177,6 +177,13 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
       set(key, { item, state: 'unconfirmed' });
       return true;
     },
+    connectionLost() {
+      for (const { controller } of receiptReads.values()) controller.abort();
+      receiptReads.clear();
+      for (const [key, pending] of deliveries) {
+        if (pending.state === 'waiting-ack') set(key, { ...pending, state: 'unconfirmed' });
+      }
+    },
     reconcile,
     observeReceipt,
     observeTerminal(scope: ChatSendScope, submissionId: string, streamRunId: string,

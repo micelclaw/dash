@@ -25,7 +25,7 @@ export type ChatSendResult =
 type GoalStart = { conversationId: string; sessionId: string; operationId: string; issuedAtMs: number };
 type ChatHistoryRead = 'ready' | 'denied' | 'unavailable' | 'superseded' | 'changed';
 type ChatHistoryReadOptions = { replace?: boolean; resetWindow?: boolean; signal?: AbortSignal; reconcile?: 'background'; before?: string;
-  approvalsOwnedByView?: boolean };
+  approvalsOwnedByView?: boolean; receiptOwnedByOutbox?: boolean };
 type ChatFinalReceipt = { clientTempId?: string | null; userMessageId?: string | null; assistantMessageId?: string | null;
   errorDetail?: string | null; runId?: string | null; command?: 'status' };
 import { mergeLedgerToolRecord, normalizeToolCallRecord, normalizeToolCallRecords } from '@/lib/tool-call-record';
@@ -811,7 +811,8 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         author?: { kind: 'human'; id: string; display_name: string; avatar_url?: string | null };
       }> }>(`/conversations/threads/${encodeURIComponent(conversationId)}`, {
         reconcile: options?.reconcile,
-        ...(windowed ? { limit: CHAT_HISTORY_PAGE_SIZE, before, submission: pendingSubmission } : {}),
+        ...(windowed ? { limit: CHAT_HISTORY_PAGE_SIZE, before,
+          submission: options?.receiptOwnedByOutbox ? undefined : pendingSubmission } : {}),
       }, { signal: options?.signal });
 
       if (!current()) return 'superseded';
@@ -846,7 +847,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         };
       });
 
-      if (actorId) {
+      if (actorId && !options?.receiptOwnedByOutbox) {
         const pending = readChatDraft(chatDraftKey(actorId, conversationId, '')).submission?.id;
         const observed = res.meta?.submission;
         if (pending) {

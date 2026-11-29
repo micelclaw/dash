@@ -173,6 +173,27 @@ test('transport requires a reserved identity and, for a composer, a persisted dr
   assert.equal(reserved, undefined);
 });
 
+test('a lost connection retires the ACK wait immediately, preserving the attempt for receipt recovery', async () => {
+  const item = captureOrdinaryChatSend({}, scope, input)!;
+  const sends: string[] = [];
+  const reads: string[] = [];
+  const owner = createChatOutboxAdmissions({ deadlineMs: 5000,
+    send: candidate => { sends.push(candidate.id); return true; },
+    readReceipt: async candidate => { reads.push(candidate.id); return undefined; },
+  });
+  assert(owner.begin(item, scope));
+  assert.equal(owner.snapshot(scope)?.state, 'waiting-ack');
+  owner.connectionLost();
+  assert.equal(owner.snapshot(scope)?.state, 'unconfirmed');
+  assert.equal(owner.snapshot(scope)?.item, item);
+  assert.deepEqual(reads, []);
+  assert.equal(owner.begin({ ...item, id: 'another-pane' }, scope), false);
+  await owner.reconcile(scope);
+  assert.deepEqual(reads, [item.id]);
+  assert.deepEqual(sends, [item.id]);
+  owner.clear();
+});
+
 test('reconnection during a receipt read schedules one follow-up for the same attempt', async () => {
   const item = captureOrdinaryChatSend({}, scope, input)!;
   const reads: { signal: AbortSignal; finish: (value: unknown) => void }[] = [];

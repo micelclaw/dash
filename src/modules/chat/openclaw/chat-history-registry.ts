@@ -25,7 +25,7 @@ function createEntry(route: ChatHistoryRoute) {
     }
     void import('@/stores/chat.store').then(({ useChatStore }) => {
       if (signal.aborted) return;
-      return useChatStore.getState().loadMessages(conversationId, { resetWindow: true, signal });
+      return useChatStore.getState().loadMessages(conversationId, { resetWindow: true, signal, receiptOwnedByOutbox: true });
     }).catch(() => undefined);
     return startup;
   }, readOpenClawChatOlder, { read: readOpenClawChatPending, dismiss: dismissOpenClawChatPending });
