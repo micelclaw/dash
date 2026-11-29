@@ -8,6 +8,7 @@ import { ComposerMicrophone, type DictationPhase } from '@/components/voice/Comp
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useChatStore } from '@/stores/chat.store';
 import { useAuthStore } from '@/stores/auth.store';
+import { useProfileStore } from '@/stores/profile.store';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import { ApiError } from '@/services/api';
 import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
@@ -351,6 +352,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     const expectedSessionKey = `agent:${nativeAgentId}:webchat:${target.conversationId}`;
     const prompt = control === 'send' ? previewText.current.trim() : undefined;
     const confirmedRevision = draftRevision.current;
+    const confirmedProfile = useProfileStore.getState().activeProfileId;
     const context = control === 'send' ? getWorkContext() : undefined;
     const workContext = context ? captureChatWorkContext(context) : undefined;
     const draftKey = chatDraftKey(userId, target.conversationId, '');
@@ -390,7 +392,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         const sameAttachments = latest.files.length === sourceDraft.files.length && sourceDraft.files.every(
           (file, index) => file.id === latest.files[index]?.id && file.filepath === latest.files[index]?.filepath,
         );
-        const id = prompt !== undefined && draftRevision.current === confirmedRevision && sameAttachments
+        const sameProfile = useProfileStore.getState().activeProfileId === confirmedProfile;
+        const id = prompt !== undefined && draftRevision.current === confirmedRevision && sameAttachments && sameProfile
           ? submitNativeTurn(prepared, prompt, () => workContext, sourceDraft.files) : undefined;
         const delivery = id && nativeChatOutbox.snapshot(prepared)?.item;
         const savedDraft = writeChatDraft(draftKey, delivery && delivery.id === id ? { ...latest, submission: {
