@@ -221,10 +221,17 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
   }, [agent, canReadCatalog, catalogKey, connected, presented, sessionId, sessionKey]);
   const visible = receipt && !(exchanges ?? []).some(row => row.ts === receipt.ts && row.question === receipt.question)
     ? [...(exchanges ?? []), receipt] : exchanges ?? [];
-  const tail = visible.at(-1);
+  const scrollKey = exchanges && JSON.stringify([key, draft.resetRevision,
+    visible.map(row => [row.ts, row.question]), attempt && [attempt.startedAt, delivery]]);
+  // e31bbf0 · chat-session-rail.tsx follows changes to the turns, not changes
+  // in panel visibility. Keep the position across a fresh read of the same turns.
+  const scrollPosition = useRef<{ key: string; top: number }>(undefined);
   useLayoutEffect(() => {
-    if (presented && thread.current) thread.current.scrollTop = thread.current.scrollHeight;
-  }, [attempt, delivery, presented, tail?.ts, visible.length]);
+    if (!presented || !thread.current || !scrollKey) return;
+    const previous = scrollPosition.current;
+    thread.current.scrollTop = previous?.key === scrollKey ? previous.top : thread.current.scrollHeight;
+    scrollPosition.current = { key: scrollKey, top: thread.current.scrollTop };
+  }, [presented, scrollKey]);
 
   useEffect(() => {
     if (delivery !== 'unknown' || !attempt || !exchanges) return;
@@ -427,6 +434,10 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
   }}>
     <h3 className="sr-only">Chat lateral</h3>
     <div ref={thread} className="chat-session-rail__thread chat-thread chat-thread--direct" aria-live="polite"
+      role="region" aria-label="Historial del chat lateral" tabIndex={0}
+      onScroll={event => {
+        if (presented && scrollKey) scrollPosition.current = { key: scrollKey, top: event.currentTarget.scrollTop };
+      }}
       data-empty={(!visible.length && !attempt) || undefined}>
       {(!observed || refreshingReset) && <div className="chat-session-rail__loading" role="status">Cargando chat lateral…</div>}
       {!refreshingReset && observed?.failure && <div className="chat-session-rail__loading" role="alert">
