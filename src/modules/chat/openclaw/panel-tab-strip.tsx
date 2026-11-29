@@ -50,7 +50,8 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
   const pendingClose = useRef(new Set<string>());
   const [drop, setDrop] = useState<{ id: string; placement: Placement }>();
   const [closing, setClosing] = useState<ReadonlySet<string>>(() => new Set());
-  const active = tabs.find(tab => tab.id === activeId) ?? tabs[0];
+  const active = tabs.find(tab => tab.id === activeId);
+  const focusable = active ?? tabs[0];
 
   function finishDrag() {
     drag.current = undefined;
@@ -89,6 +90,11 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
 
   function tabKey(event: KeyboardEvent<HTMLButtonElement>, tab: PanelTab, index: number) {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !tabs.length) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!event.repeat) activate(tab);
+      return;
+    }
     if (event.key === 'Delete' && tab.closable !== false && !tab.closeDisabled) {
       event.preventDefault();
       void close(tab, true);
@@ -105,6 +111,11 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
     event.preventDefault();
     onSelect(next.id);
     controls.current.get(next.id)?.focus({ preventScroll: true });
+  }
+
+  function activate(tab: PanelTab) {
+    if (tab.onActivate) tab.onActivate();
+    else if (tab.id !== activeId) onSelect(tab.id);
   }
 
   return <div className="panel-tab-strip">
@@ -128,7 +139,7 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
           finishDrag();
         }}>
         <button type="button" id={tab.domId} role="tab" title={tab.labelTooltip ?? tab.label}
-          aria-selected={active?.id === tab.id} aria-controls={tab.contentId} tabIndex={active?.id === tab.id ? 0 : -1}
+          aria-selected={active?.id === tab.id} aria-controls={tab.contentId} tabIndex={focusable?.id === tab.id ? 0 : -1}
           aria-description={tab.statusLabel} className="tabstrip-tab__button"
           ref={element => {
             if (element) controls.current.set(tab.id, element);
@@ -141,13 +152,19 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData(dragType, tab.id);
           }} onDragEnd={finishDrag} onKeyDown={event => tabKey(event, tab, index)}
-          onClick={() => tab.onActivate ? tab.onActivate() : onSelect(tab.id)}>
+          onClick={() => activate(tab)}
+          onAuxClick={event => {
+            if (event.button !== 1 || tab.closable === false || tab.closeDisabled) return;
+            event.preventDefault();
+            void close(tab, false);
+          }}>
           {tab.icon}
           <span className="tabstrip-tab__label">{tab.label}</span>
           {tab.badge && <span className="tabstrip-tab__badge">{tab.badge}</span>}
         </button>
         {tab.closable !== false && <button type="button" aria-label={tab.closeLabel} title={tab.closeLabel}
-          className="tabstrip-tab__close" disabled={tab.closeDisabled || closing.has(tab.id)}
+          className="tabstrip-tab__close" tabIndex={active?.id === tab.id ? 0 : -1}
+          disabled={tab.closeDisabled || closing.has(tab.id)}
           onClick={event => void close(tab, event.detail === 0)}><X size={14} aria-hidden="true" /></button>}
       </div>)}
     </div>
