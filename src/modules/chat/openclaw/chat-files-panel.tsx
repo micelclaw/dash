@@ -31,7 +31,6 @@ type Props = {
   requestedArtifact?: ChatArtifactReference;
   requestedCatalog?: number;
   onAttach?: (file: ChatFilePreview, signal: AbortSignal) => Promise<void>;
-  onDirtyChanged?: (dirty: boolean) => void;
   closeRequest?: WorkspaceCloseRequest;
 };
 
@@ -88,7 +87,7 @@ export function ChatFilesPanel(props: Props) {
   return <FilesForScope key={key} layoutKey={key} {...props} />;
 }
 
-function FilesForScope({ layoutKey, scope, principal, instance, presented, presentationEpoch = 0, narrow, onAttach, onDirtyChanged,
+function FilesForScope({ layoutKey, scope, principal, instance, presented, presentationEpoch = 0, narrow, onAttach,
   requestedFile, requestedAction, requestedLine, requestedArtifact, requestedCatalog, closeRequest }: Props & { layoutKey: string }) {
   const dom = useId();
   const [workspace, setWorkspace] = useState(() => readWorkspace(layoutKey));
@@ -114,9 +113,6 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       setClosingSave(false);
     });
   }, [presented]);
-  const hasDirtyFiles = workspace.tabs.some(tab => dirty.has(tab.id) ||
-    readChatFileDraft(chatFileDraftKey(scope, principal, instance, tab.id)) !== undefined);
-  useEffect(() => { onDirtyChanged?.(hasDirtyFiles); }, [hasDirtyFiles, onDirtyChanged]);
   const [selectionEpoch, setSelectionEpoch] = useState(0);
   const [handledRequest, setHandledRequest] = useState<ChatFileEntry | ChatArtifactReference | number>();
   const incomingFile = requestedFile?.kind === 'file' && relativePath(requestedFile.path) ? requestedFile : undefined;
