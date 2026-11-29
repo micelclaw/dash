@@ -12,7 +12,7 @@ import { EntityChip } from '@/components/chat/tool-renderers/EntityRefChips';
 import { parseClawHref } from '@/lib/entity-mention';
 import { resolveEntityReference } from '@/config/entity-refs';
 import { useEntityTypesStore } from '@/stores/entity-types.store';
-import { isChatActivityGroup, type ThreadGroup, type ThreadMessage } from './chat-thread-grouping';
+import { isChatActivityGroup, splitAssistantReply, type ThreadGroup, type ThreadMessage } from './chat-thread-grouping';
 import { ChatSpeakerAvatar } from './chat-speaker-avatar';
 import { MessageActions, type MessageActionTarget } from './chat-message-actions';
 import type { OpenToolOutput } from './chat-tool-card-row';
@@ -85,7 +85,8 @@ function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileL
     try {
       const result = await readNativeChatMessage(scope, messageId, controller.signal);
       if (controller.signal.aborted) return;
-      const text = stripInternalRuntimeContext(result.text);
+      const raw = stripInternalRuntimeContext(result.text);
+      const text = plainText ? raw : splitAssistantReply(raw).text;
       setExpanded({ ...result, text });
       onExpanded(text);
       setPhase(undefined);
@@ -96,9 +97,10 @@ function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileL
       if (request.current === controller) request.current = undefined;
     }
   }
+  const text = expanded?.text ?? preview;
   return <>
-    {plainText ? <pre>{expanded?.text ?? preview}</pre>
-      : <MessageMarkdown text={expanded?.text ?? preview} openFileLink={openFileLink} />}
+    {!text.trim() ? <p>{expanded ? 'La respuesta no tiene texto visible.' : 'El mensaje completo supera el límite de la vista previa.'}</p>
+      : plainText ? <pre>{text}</pre> : <MessageMarkdown text={text} openFileLink={openFileLink} />}
     {expanded?.truncated && <p role="status">Gateway limitó el tamaño de este mensaje.</p>}
     {phase === 'unavailable' ? <p role="status">El mensaje completo ya no está disponible para esta sesión.</p>
       : <button type="button" className="btn btn--ghost" aria-expanded={Boolean(expanded)} aria-disabled={phase === 'reading'} onClick={() => void toggle()}>

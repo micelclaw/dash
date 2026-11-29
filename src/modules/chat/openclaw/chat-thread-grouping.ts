@@ -115,7 +115,7 @@ function readThinking(message: NativeRecord) {
 }
 
 /** Legacy model wrappers only apply to assistant output, outside the quoted message. */
-function splitAssistantReply(text: string) {
+export function splitAssistantReply(text: string) {
   const opening = /^\s*<think>/iu.exec(text);
   if (!opening) return { text: text.replace(/^\s*<final>([\s\S]*)<\/final>\s*$/iu, '$1') };
   const raw = text.slice(opening[0].length);
@@ -159,9 +159,11 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
     const activitySourceId = role === 'assistant' && sourceMessageId && activitySources?.has(sourceMessageId) &&
       !attachedActivity.has(sourceMessageId) ? sourceMessageId : undefined;
     const workshopReview = role === 'assistant' && sourceMessageId ? readWorkshopReviewNotice(row.openclawDeliveryMirror) : undefined;
+    const truncated = role === 'assistant' && Boolean(sourceMessageId) && projected?.truncated === true && !row.openclawMessageToolMirror;
     const rawText = stripInternalRuntimeContext(readText(row, showCommentary));
     const projectedReply = role === 'assistant' ? splitAssistantReply(rawText) : undefined;
-    const text = projectedReply?.text ?? (sourceMessageId ? originalUserText?.get(sourceMessageId) ?? rawText : rawText);
+    const text = truncated && projected?.reason === 'oversized' && rawText.trim() === '[chat.history omitted: message too large]'
+      ? '' : projectedReply?.text ?? (sourceMessageId ? originalUserText?.get(sourceMessageId) ?? rawText : rawText);
     const thinking = role === 'assistant' && showThinking ? readThinking(row) || projectedReply?.thinking : undefined;
     const submission = projected?.contextFreeCommand === true
       ? textValue(projected.idempotencyKey)?.replace(/:user$/u, '') : undefined;
@@ -179,7 +181,7 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
       continue;
     }
     const hasAttachments = role === 'user' && sourceMessageId && attachmentSources?.has(sourceMessageId);
-    if (!text.trim() && !error && !activitySourceId && !thinking && !hasAttachments && !inlineApps.length && !attachments.length && !workshopReview) {
+    if (!text.trim() && !truncated && !error && !activitySourceId && !thinking && !hasAttachments && !inlineApps.length && !attachments.length && !workshopReview) {
       afterActivity ||= role === 'assistant' && Array.isArray(row.content) && row.content.some(block => {
         const type = asRecord(block)?.type;
         return type === 'toolCall' || type === 'tool_use';
@@ -222,7 +224,7 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
       ...(runId && { runId }), ...(completesTurn && { completesTurn: true }),
       ...(inlineApps.length > 0 && { inlineApps }),
       ...(attachments.length > 0 && { attachments }),
-      ...(role === 'assistant' && sourceMessageId && projected?.truncated === true && !row.openclawMessageToolMirror && { truncated: true }),
+      ...(truncated && { truncated: true }),
       ...(activitySourceId && { activitySourceId }) };
     if (activitySourceId) attachedActivity.add(activitySourceId);
     const startsTurn = structuralBoundary || projected?.turnBoundary === true;

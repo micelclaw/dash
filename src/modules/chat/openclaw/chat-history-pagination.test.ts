@@ -196,6 +196,21 @@ test('historical and streaming projection hide runtime envelopes without losing 
     ?.messages[0]?.text, 'Texto literal <think>');
 });
 
+test('retains a readable assistant disclosure without a visible preview', () => {
+  const bare = { role: 'assistant', content: '', __openclaw: { id: 'limited', truncated: true } };
+  const messages = groupChatHistory([
+    { ...bare, __openclaw: { truncated: true } },
+    { ...bare, __openclaw: { ...bare.__openclaw, id: 'mirror' }, openclawMessageToolMirror: true },
+    bare,
+    { role: 'assistant', content: '[chat.history omitted: message too large]',
+      __openclaw: { id: 'oversized', truncated: true, reason: 'oversized' } },
+  ]).flatMap(group => group.messages);
+  assert.deepEqual(messages.map(({ sourceMessageId, text, truncated }) => ({ sourceMessageId, text, truncated })), [
+    { sourceMessageId: 'limited', text: '', truncated: true },
+    { sourceMessageId: 'oversized', text: '', truncated: true },
+  ]);
+});
+
 test('media-only turns and delivery failures survive grouping without retaining attachment URLs or bytes', () => {
   const managed = { type: 'attachment', attachment: {
     kind: 'document', label: 'informe.txt', artifactId: 'artifact:report', sizeBytes: 14,
