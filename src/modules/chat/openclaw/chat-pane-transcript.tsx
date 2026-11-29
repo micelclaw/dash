@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · chat-pane-history.ts and chat-thread-view.tsx.
  */
-import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useChatStore } from '@/stores/chat.store';
 import { useAuthStore } from '@/stores/auth.store';
@@ -248,9 +248,15 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   }, [presented, scroll, snapshot?.session_id, hasRows, virtualizer]);
 
   const olderAvailable = !history.hiddenThrough && Boolean(olderHistoryBoundary(snapshot));
-  const readEarlier = () => {
+  const olderLoading = history.older === 'loading';
+  const olderBlocked = olderLoading || history.phase !== 'committed';
+  const olderFocus = useRef<{ button: HTMLButtonElement; sessionId: string }>(undefined);
+  const readEarlier = (event: MouseEvent<HTMLButtonElement>) => {
+    if (olderBlocked || !snapshot) return;
+    const button = event.currentTarget;
+    olderFocus.current = document.activeElement === button ? { button, sessionId: snapshot.session_id } : undefined;
     const element = scroll.current;
-    if (element && snapshot) {
+    if (element) {
       const firstVisible = Array.from(element.querySelectorAll<HTMLElement>('[data-chat-message-key]')).find(row =>
         row.getBoundingClientRect().bottom > element.getBoundingClientRect().top);
       const key = firstVisible?.dataset.chatMessageKey;
@@ -260,6 +266,16 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
     }
     void history.loadOlder();
   };
+
+  useLayoutEffect(() => {
+    if (olderLoading) return;
+    const focus = olderFocus.current;
+    olderFocus.current = undefined;
+    if (focus && presented && history.phase === 'committed' && snapshot?.session_id === focus.sessionId &&
+        !olderAvailable && !focus.button.isConnected && document.activeElement === document.body) {
+      scroll.current?.focus({ preventScroll: true });
+    }
+  }, [history.phase, olderAvailable, olderLoading, presented, snapshot?.session_id]);
 
   useLayoutEffect(() => {
     const element = scroll.current;
@@ -306,8 +322,10 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   const boundary = <div className="chat-history-boundary">
     {history.hiddenThrough && <button type="button" className="btn" onClick={history.showPreviousMessages}>Volver a mostrar el historial</button>}
     {history.phase === 'failed' && snapshot && <p role="status">No se pudo actualizar la conversación. {recover}</p>}
-    {olderAvailable && <button type="button" className="btn" onClick={readEarlier} disabled={history.older === 'loading' || history.phase !== 'committed'}>
-      {history.older === 'loading' ? 'Cargando mensajes anteriores…' : history.older === 'failed'
+    {olderAvailable && history.older === 'failed' && <span className="sr-only" role="status">No se pudieron cargar los mensajes anteriores.</span>}
+    {olderAvailable && <button type="button" className="btn aria-disabled:opacity-50" onClick={readEarlier}
+      aria-disabled={olderBlocked || undefined} aria-busy={olderLoading || undefined}>
+      {olderLoading ? 'Cargando mensajes anteriores…' : history.older === 'failed'
         ? 'Volver a intentar mensajes anteriores' : 'Cargar mensajes anteriores'}
     </button>}
   </div>;
