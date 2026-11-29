@@ -179,6 +179,8 @@ function failedRemovalMessage(code?: string): string {
   if (code === 'RETRY_AVAILABLE') return 'La operación anterior terminó. Puedes volver a retirar el modelo.';
   if (code === 'ACCESS_DENIED') return 'Ya no tienes permiso para retirar este modelo.';
   if (code === 'CONFIG_CHANGED') return 'La configuración cambió. Comprueba los modelos antes de volver a retirar.';
+  if (code === 'MODEL_IN_USE') return 'El modelo es principal o respaldo. Cambia ese uso en los ajustes de modelos o del agente antes de retirarlo.';
+  if (code === 'MODEL_LAST_CONVERSATION_MEMBER') return 'Añade otro modelo a Conversación antes de retirar el último.';
   return 'No se pudo retirar el modelo. Comprueba la configuración antes de volver a intentarlo.';
 }
 async function acceptRemoval(owner: RemovalIdentity, serial: number, operation: ModelRemovalOperation,
@@ -240,7 +242,7 @@ async function pollRemoval(owner: RemovalIdentity, serial: number): Promise<void
           publishRemoval(owner, { ...operation, state: 'uncertain', message: 'No se pudo comprobar la retirada. No se enviará otra solicitud.' });
         return;
       }
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await new Promise(resolve => setTimeout(resolve, Math.min(2_000, 150 * 2 ** i)));
     }
     const operation = useGatewayStore.getState().removalOperation;
     if (liveRemoval(owner, serial) && operation?.state === 'running') publishRemoval(owner, { ...operation, state: 'uncertain', message: 'La retirada sigue pendiente. Comprueba su resultado.' });

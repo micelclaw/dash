@@ -117,7 +117,7 @@ async function poll(model: string, expected: Identity, serial: number) {
         if (live(expected, serial) && entries[model]?.requestId === previous.requestId) merge(model, { ...previous, state: 'uncertain', message: uncertain });
         return;
       }
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await new Promise(resolve => setTimeout(resolve, Math.min(2_000, 150 * 2 ** i)));
     }
     const current = entries[model];
     if (live(expected, serial) && current?.state === 'running') merge(model, { ...current, state: 'uncertain', message: 'La operación sigue pendiente. Comprueba el resultado.' });

@@ -235,6 +235,8 @@ export function chatModelRef(id: string, provider: string) {
 
 export async function readChatModelCatalog(target: ChatModelTarget, signal: AbortSignal) {
   const { data } = await api.post<{ data?: ChatModelCatalog }>(
+  membershipStatus?: 'confirmed' | 'unavailable';
+  members?: { ref: string; row?: ChatModelChoice; status: string; reason?: string }[];
     '/conversations/native-sessions/models', target, { signal, timeout: 30_000 });
   signal.throwIfAborted();
   if (!Array.isArray(data?.models) || data.context?.sessionKey !== target.key ||
@@ -242,6 +244,31 @@ export async function readChatModelCatalog(target: ChatModelTarget, signal: Abor
     throw new ApiError('BAD_RESPONSE', 'No se pudo comprobar el catálogo de modelos de esta sesión.');
   }
   return data;
+export function chatConversationModelChoices(catalog: ChatModelCatalog): ChatModelChoice[] {
+  if (!catalog.members) return catalog.models;
+  const selectable = new Set(catalog.models.map(row => chatModelRef(row.id, row.provider)));
+  return catalog.members.map(member => {
+    const [provider] = member.ref.split('/');
+    const available = selectable.has(member.ref);
+    return { ...member.row, id: member.ref, provider: provider!,
+      name: member.row?.name || member.ref, available, manualSelectionAllowed: available,
+      unavailableReason: available ? undefined : (member.reason ?? (member.status === 'selectable' ? 'unsupported-runtime' : member.status)),
+    };
+  });
+}
+
+export function conversationModelUnavailableLabel(reason?: string): string {
+  switch (reason) {
+    case 'missing-auth': case 'auth-failed': return 'Cuenta o credencial no disponible';
+    case 'availability_unknown': return 'Disponibilidad sin comprobar';
+    case 'not_offered': return 'Gateway todavía no lo ofrece en este contexto';
+    case 'not_selectable': return 'Gateway todavía no admite la selección';
+    case 'unsupported-runtime': return 'Entorno de ejecución incompatible';
+    case 'cooldown': return 'En pausa temporal';
+    default: return 'No disponible';
+  }
+}
+
 }
 
 export async function readChatModelChoices(target: ChatModelTarget, signal: AbortSignal) {

@@ -269,10 +269,11 @@ export async function updateMessagesConfig(
 // ─── Models ─────────────────────────────────────────────────────────
 
 export async function getModels(): Promise<GatewayModel[]> {
-  const res = await api.get<{ data: GatewayModel[] | { models: GatewayModel[]; server_time_ms?: number } }>('/gateway/models', undefined, { timeout: 22_000 });
+  const res = await api.get<{ data: GatewayModel[] | { models: GatewayModel[]; server_time_ms?: number; membership_status?: string } }>('/gateway/models', undefined, { timeout: 22_000 });
   const d = res.data;
   if (Array.isArray(d)) return d;
   if (d && typeof d === 'object' && 'models' in d) {
+    if (d.membership_status === 'unavailable') throw new Error('No se pudo comprobar la lista de Conversación.');
     observeModelClock(d.server_time_ms);
     return d.models;
   }

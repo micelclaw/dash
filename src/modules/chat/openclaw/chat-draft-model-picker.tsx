@@ -8,6 +8,7 @@ import { PROVIDER_LABELS } from '@/modules/gateway/tabs/models/constants';
 import { nativeManagementHref } from '@/services/native-shell-contract';
 import { useAuthStore } from '@/stores/auth.store';
 import type { ChatModelAccount, ChatModelChoice } from '@/services/openclaw-react-chat.service';
+import { chatConversationModelChoices, conversationModelUnavailableLabel } from '@/services/openclaw-react-chat.service';
 import { ModelProviderIcon } from './chat-composer-session-controls';
 import { ChatModelAccounts } from './chat-model-accounts';
 import { draftModelRef, type useChatDraftModelCatalog } from './use-chat-draft-model-catalog';
@@ -28,7 +29,7 @@ export function ChatDraftModelPicker({ catalog, failed, retry, agent, account, m
   const provider = current?.split('/')[0];
   const query = search.trim().toLowerCase();
   const modelGroups = new Map<string, ChatModelChoice[]>();
-  for (const row of catalog?.models ?? []) {
+  for (const row of catalog ? chatConversationModelChoices(catalog) : []) {
     if (!`${row.name} ${draftModelRef(row)}`.toLowerCase().includes(query)) continue;
     const rows = modelGroups.get(row.provider);
     if (rows) rows.push(row); else modelGroups.set(row.provider, [row]);
@@ -92,11 +93,13 @@ export function ChatDraftModelPicker({ catalog, failed, retry, agent, account, m
             </div>
             {expanded && rows.map(row => {
               const id = draftModelRef(row);
+              const selectable = row.available === true && row.manualSelectionAllowed === true;
               return <button type="button" key={id} data-picker-choice={id} className="chat-session-picker__option chat-session-picker__model"
-                aria-pressed={id === model} disabled={failed} onClick={() => select(id)}>
+                aria-pressed={id === model} disabled={failed || !selectable} onClick={() => select(id)}>
                 <span className="chat-session-picker__model-title" title={row.name}>
                   <ModelProviderIcon provider={row.provider} size={14} />{row.name}
                 </span>
+                {!selectable && <small>{conversationModelUnavailableLabel(row.unavailableReason)}</small>}
                 {id === model && <Check size={14} aria-hidden="true" />}
               </button>;
             })}

@@ -2,7 +2,8 @@
  * e31bbf0 · executeHelp, executeAgents, executeUsage and local session directives.
  */
 import { api } from '@/services/api';
-import { chatModelRef, commitChatSessionSettings, readChatModelCatalog, readNativeChatConfiguration, readPreparedChatConfiguration,
+import { chatConversationModelChoices, chatModelRef, commitChatSessionSettings, conversationModelUnavailableLabel,
+  readChatModelCatalog, readNativeChatConfiguration, readPreparedChatConfiguration,
   type ChatSettingsPatch, type NativeChatCommand, type NativeChatConfiguration } from '@/services/openclaw-react-chat.service';
 import type { ChatSendScope } from './chat-send-contract';
 import { hidePresentedChatHistory } from './chat-history-registry';
@@ -117,17 +118,22 @@ export async function executeLocalChatCommand(input: NonNullable<ReturnType<type
     if (catalog.sessionModelRevision !== before.sessionModelRevision) {
       return { title, lines: [], warning: 'La sesión cambió. Vuelve a consultar su modelo.' };
     }
-    if (catalog.catalogStatus !== 'confirmed' && !(name === 'model' && inherited)) {
-      return { title, lines: [], warning: 'Disponibilidad de modelos sin comprobar.' };
-    }
+    const unavailable = catalog.catalogStatus !== 'confirmed' || catalog.membershipStatus === 'unavailable';
     const options = catalog.models.map(model => chatModelRef(model.id, model.provider));
     const facts = [
       ...(catalog.agentDefaultModel ? [`Predeterminado del agente · ${catalog.agentDefaultModel}`] : []),
       ...(catalog.currentModelStatus === 'not_selectable' ? [`Modelo actual · ya no seleccionable · ${catalog.currentModel}`] : []),
     ];
     const chosen = options.find(model => model === args);
-    if (name === 'models' || !inherited && !chosen) return { title, lines: [...facts, ...options],
-      ...(name === 'model' && args && { warning: 'Escribe el identificador completo de uno de estos modelos o elige Heredar.' }) };
+    if (name === 'models' || !inherited && (!chosen || unavailable)) {
+      const lines = chatConversationModelChoices(catalog).map(row => {
+        const ref = chatModelRef(row.id, row.provider);
+        return options.includes(ref) && !unavailable ? ref
+          : `${ref} · ${conversationModelUnavailableLabel(unavailable ? 'availability_unknown' : row.unavailableReason)}`;
+      });
+      return { title, lines: [...facts, ...lines], ...(unavailable ? { warning: 'Disponibilidad de modelos sin comprobar.' }
+        : name === 'model' && args ? { warning: 'Escribe el identificador completo de un modelo disponible o elige Heredar.' } : {}) };
+    }
     patch = { model: inherited ? null : chosen! };
   } else if (name === 'think') {
     const options = before.thinkingLevels?.map(level => level.id) ?? [];

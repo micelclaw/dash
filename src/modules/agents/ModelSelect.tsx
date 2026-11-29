@@ -16,6 +16,8 @@ import { readAgentModelCatalog, type AgentModelCatalog } from '@/services/agents
 import { useAuthStore } from '@/stores/auth.store';
 import { getProviderIcon } from '@/config/provider-icons';
 import { PROVIDER_COLORS, PROVIDER_LABELS } from '@/modules/gateway/tabs/models/constants';
+import { useWebSocket } from '@/hooks/use-websocket';
+import { conversationModelUnavailableLabel } from '@/services/openclaw-react-chat.service';
 
 /**
  * Selector de modelo de la tarjeta del agente (extraído del inline de
@@ -32,6 +34,7 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
   onSelect: (modelId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const membershipChanged = useWebSocket('gateway.conversation_models.changed');
   const authIdentity = useAuthStore(state => `${state.user?.id ?? ''}:${state.sessionGeneration}`);
   const scope = JSON.stringify([authIdentity, agentId, value]);
   const [result, setResult] = useState<{ scope: string; catalog: AgentModelCatalog | null }>();
@@ -48,16 +51,21 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
         setResult({ scope, catalog: { ...data, models } });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setResult({ scope, catalog: null });
+        if (!controller.signal.aborted) setResult(previous => ({ scope, catalog: previous?.scope === scope && previous.catalog
+          ? { ...previous.catalog, catalog_status: 'unavailable' } : null }));
       });
     return () => controller.abort();
-  }, [agentId, retry, scope]);
+  }, [agentId, retry, scope, membershipChanged]);
 
   const currentResult = result?.scope === scope ? result : undefined;
   const catalog = currentResult?.catalog;
-  const models = catalog?.models ?? [];
+  const selectable = new Set(catalog?.catalog_status === 'confirmed' && catalog.membership_status !== 'unavailable'
+    ? catalog.models.map(option => option.id) : []);
+  const models = catalog?.members?.map(member => ({ id: member.ref, provider: member.ref.split('/')[0]!,
+    name: member.row?.name ?? member.ref, reason: member.reason ?? member.status }))
+    ?? catalog?.models.map(model => ({ ...model, reason: undefined })) ?? [];
   const saved = catalog?.agent_default_model ?? value;
-  const savedUnavailable = catalog?.catalog_status === 'confirmed' && saved && !models.some(model => model.id === saved);
+  const savedUnavailable = catalog?.catalog_status === 'confirmed' && saved && !selectable.has(saved);
 
   // Cierre por click-fuera y Escape.
   useEffect(() => {
@@ -190,7 +198,7 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--text-dim)' }}>
                 Cargando modelos...
               </div>
-            ) : catalog?.catalog_status !== 'confirmed' ? (
+            ) : !catalog || (catalog.catalog_status !== 'confirmed' && !models.length) ? (
               <div style={{ padding: '10px 14px', fontSize: '0.8125rem', color: 'var(--error)' }}>
                 No se pudo comprobar qué modelos están disponibles para este agente.
                 <button type="button" className="btn btn--secondary" onClick={() => setRetry(n => n + 1)}>Volver a consultar</button>
@@ -203,9 +211,11 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
               const Icon = getProviderIcon(m.provider);
               const color = PROVIDER_COLORS[m.provider?.toLowerCase()] ?? 'var(--text-dim)';
               const current = m.id === saved;
+              const available = selectable.has(m.id);
               return (
                 <button
                   key={m.id}
+                  disabled={!available}
                   onClick={() => { if (!current) onSelect(m.id); setOpen(false); }}
                   title={m.id}
                   style={{
@@ -238,7 +248,7 @@ export function ModelSelect({ agentId, value, saving, onSelect }: {
                       {m.name}
                     </span>
                     <span style={{ fontSize: '0.6875rem', color: 'var(--text-dim)' }}>
-                      {PROVIDER_LABELS[m.provider] ?? m.provider}
+                      {available ? PROVIDER_LABELS[m.provider] ?? m.provider : conversationModelUnavailableLabel(m.reason)}
                     </span>
                   </span>
                   {current && <span style={{ fontSize: '0.625rem', color: 'var(--amber)', opacity: 0.8, flexShrink: 0 }}>actual</span>}

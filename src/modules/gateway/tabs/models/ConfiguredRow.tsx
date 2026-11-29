@@ -67,6 +67,7 @@ export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRe
   const assignable = testable;
   const statusLabels: Record<string, string> = {
     declared: 'Configurado en la instancia',
+    application_pending: 'Guardado · aplicación pendiente',
     no_auth: 'Sin credencial disponible',
     availability_unknown: 'Disponibilidad sin confirmar',
     not_offered: 'No ofrecido para este agente',

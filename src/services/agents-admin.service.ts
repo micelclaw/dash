@@ -125,6 +125,8 @@ export interface AgentModelOption { id: string; provider: string; name: string }
 
 export interface AgentModelCatalog {
   models: AgentModelOption[];
+  members?: { ref: string; row?: { name: string }; status: string; reason?: string }[];
+  membership_status?: 'confirmed' | 'unavailable';
   catalog_status: 'confirmed' | 'unavailable';
   saved_model: string;
   agent_default_model?: string;

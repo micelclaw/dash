@@ -146,6 +146,10 @@ export function ModelsTab() {
   // Refresco en vivo: cualquier cambio de modelo (desde el módulo Agents o
   // desde el propio botón Asignar) emite agent.model_changed por WS.
   const modelEventClient = useWebSocketStore(state => state.client);
+  const membershipEvent = useWebSocket('gateway.conversation_models.changed');
+  useEffect(() => {
+    if (membershipEvent?.data?.applied === true) void fetchModels();
+  }, [membershipEvent, fetchModels]);
   useEffect(() => {
     const generation = useAuthStore.getState().sessionGeneration;
     return modelEventClient?.on('agent.model_changed', event => {

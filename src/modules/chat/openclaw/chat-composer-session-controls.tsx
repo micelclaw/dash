@@ -10,8 +10,10 @@ import { nativeManagementHref } from '@/services/native-shell-contract';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ApiError } from '@/services/api';
 import { useAuthStore } from '@/stores/auth.store';
+import { useWebSocket } from '@/hooks/use-websocket';
 import {
-  chatModelRef, commitChatSessionSettings, readChatModelCatalog, readNativeChatConfiguration, readPreparedChatConfiguration,
+  chatConversationModelChoices, chatModelRef, commitChatSessionSettings, conversationModelUnavailableLabel,
+  readChatModelCatalog, readNativeChatConfiguration, readPreparedChatConfiguration,
   type ChatModelAccount, type ChatModelCatalog, type ChatModelChoice, type ChatSettingsPatch, type NativeChatConfiguration,
 } from '@/services/openclaw-react-chat.service';
 import type { ChatSendScope } from './chat-send-contract';
@@ -132,6 +134,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
   const canManageProviders = role === 'admin' || role === 'owner';
   const { conversationId, sessionKey, sessionId, initialAgent } = scope;
   const [open, setOpen] = useState(initiallyOpen);
+  const membershipChanged = useWebSocket('gateway.conversation_models.changed');
   const [request, setRequest] = useState(0);
   const [search, setSearch] = useState('');
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
@@ -165,11 +168,13 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
           setState('conflict');
           return;
         }
-        const verified = catalog?.catalogStatus === 'confirmed';
+        const verified = catalog?.catalogStatus === 'confirmed' && catalog.membershipStatus !== 'unavailable';
         setCurrent(previous => ({
           config, choices: verified ? catalog.models : previous?.config.sessionModelRevision === config.sessionModelRevision ? previous?.choices : undefined,
-          modelCatalog: catalog && { ...catalog, accountSelection: catalog.accountSelection ??
-            (previous?.config.sessionModelRevision === config.sessionModelRevision ? previous?.modelCatalog?.accountSelection : undefined) },
+          modelCatalog: catalog && { ...catalog,
+            members: catalog.membershipStatus === 'unavailable' && previous?.modelCatalog?.members ? previous.modelCatalog.members : catalog.members,
+            accountSelection: catalog.accountSelection ??
+              (previous?.config.sessionModelRevision === config.sessionModelRevision ? previous?.modelCatalog?.accountSelection : undefined) },
           speedCatalogFailed: speedCatalogFailed || !verified,
         }));
         setState(kind === 'model' && speedCatalogFailed ? 'failed' : undefined);
@@ -181,7 +186,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
       }
     });
     return () => controller.abort();
-  }, [conversationId, initialAgent, kind, open, observedModelRevision, request, sessionId, sessionKey, usesCompanion]);
+  }, [conversationId, initialAgent, kind, open, observedModelRevision, request, sessionId, sessionKey, usesCompanion, membershipChanged]);
   useEffect(() => () => write.current?.abort(), []);
 
   const commit = async (patch: PickerPatch, account?: ChatModelAccount) => {
@@ -236,7 +241,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
     modelIdentifier(choice) === ref)?.name ?? ref;
   const defaultModelName = modelName(defaultModel);
   const missingCurrent = modelCatalog?.currentModelStatus === 'not_selectable';
-  const catalogUnavailable = modelCatalog?.catalogStatus === 'unavailable';
+  const catalogUnavailable = modelCatalog?.catalogStatus === 'unavailable' || modelCatalog?.membershipStatus === 'unavailable';
   const controls = lookup[kind];
   const modelSpeed = kind === 'thinking' && config ? resolveChatModelSpeed(config, current?.choices ?? []) : undefined;
   const speedOnly = config ? Boolean(modelSpeed?.visible && !config.thinkingLevels?.length) : initiallySpeedOnly;
@@ -256,7 +261,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
   const effortIndex = Math.max(0, observedEffortIndex);
   const choiceFilter = search.trim().toLowerCase();
   const modelGroups = new Map<string, ChatModelChoice[]>();
-  if (kind === 'model') for (const model of current?.choices ?? []) {
+  if (kind === 'model') for (const model of modelCatalog ? chatConversationModelChoices(modelCatalog) : current?.choices ?? []) {
     if (!`${model.provider} ${model.name} ${model.id}`.toLowerCase().includes(choiceFilter)) continue;
     const values = modelGroups.get(model.provider) ?? [];
     values.push(model);
@@ -378,7 +383,7 @@ function Picker({ kind, scope, readOnly: viewer, observedLabel, observedProvider
                 <ModelProviderIcon provider={choice.provider} size={14} /><span>{choice.name}</span>
               </span>
               {modelContextLabel(choice) && <small>{modelContextLabel(choice)}</small>}
-              {!selectable && <small>No disponible</small>}
+              {!selectable && <small>{conversationModelUnavailableLabel(catalogUnavailable ? 'availability_unknown' : choice.unavailableReason)}</small>}
               {selected && !inheritedModel && <Check size={14} aria-hidden="true" />}
             </button>;
           })}</section>;
