@@ -3,7 +3,7 @@
  * chat-file-reader-controls.ts and chat-sidebar-attachment.tsx.
  */
 import { ArrowDown, ArrowUp, Check, ChevronDown, Code, Copy, Download, Eye, FileText, FolderSearch, MoreHorizontal, PanelLeft, Paperclip, Pencil, Search, WrapText, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { toast } from 'sonner';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
 import { ApiError } from '@/services/api';
@@ -28,6 +28,7 @@ type FileViewProps = {
   artifact?: ChatArtifactReference;
   location?: WorkspaceFileLocation;
   requestedMode?: { mode: ChatFileReaderMode };
+  editRequest?: { identity: string };
   openLinkedFile?: (target: WorkspaceFileTarget) => void;
   principal?: string;
   instance?: string;
@@ -72,7 +73,7 @@ export function ChatSidebarFileView(props: FileViewProps) {
   return <FileForPath key={key} draftKey={props.principal && !props.artifact ? key : undefined} {...props} />;
 }
 
-function FileForPath({ scope, path, artifact, location, requestedMode, openLinkedFile, principal, presented, narrow = false, workspaceNavigation, mobileWrap = false,
+function FileForPath({ scope, path, artifact, location, requestedMode, editRequest, openLinkedFile, principal, presented, narrow = false, workspaceNavigation, mobileWrap = false,
   onMobileWrapChange, accessEpoch, reveal, revealFile, attach, dirtyChanged, closeHandle, draftKey }:
   FileViewProps & { draftKey?: string }) {
   const { conversationId, sessionId } = scope;
@@ -102,8 +103,28 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const transfer = useRef<AbortController | undefined>(undefined);
   const pendingAttachment = useRef<AbortController | undefined>(undefined);
   const [attaching, setAttaching] = useState(false);
+  const updateEditState = (next?: ChatFileDraft, state?: ChatFileWriteState) => {
+    const { user, sessionGeneration } = useAuthStore.getState();
+    if (draftKey && `${user?.id ?? ''}:${sessionGeneration}` === principal) retainChatFileDraft(draftKey, next, state);
+    setDraft(next);
+    setWrite(state);
+    dirtyChanged?.(Boolean(next && next.content !== next.original));
+  };
   const artifactId = artifact?.id;
   const key = JSON.stringify([conversationId, sessionId, path, readEpoch, accessEpoch]);
+  const handledEdit = useRef<typeof editRequest>(undefined);
+  const [editDenied, setEditDenied] = useState<typeof editRequest>();
+  const enterRequestedEdit = useEffectEvent((file: ChatFilePreview, request: typeof editRequest) => {
+    if (!presented || !request || request !== editRequest || handledEdit.current === request) return;
+    handledEdit.current = request;
+    if (!file.edit_revision || !file.edit_identity || file.edit_identity !== request.identity ||
+        file.content_encoding !== 'utf8' || file.content === undefined) {
+      setEditDenied(request);
+      return;
+    }
+    if (!draft) updateEditState({ content: file.content, original: file.content,
+      revision: file.edit_revision, identity: file.edit_identity });
+  });
 
   useEffect(() => {
     if (!presented) return;
@@ -113,14 +134,17 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       const read = artifactId ? readChatArtifact({ conversationId, sessionId }, artifactId, operation.signal)
         : readChatFile({ conversationId, sessionId }, path, operation.signal);
       void read.then(file => {
-        if (!operation.signal.aborted) setRead({ key, file });
+        if (!operation.signal.aborted) {
+          setRead({ key, file });
+          enterRequestedEdit(file, editRequest);
+        }
       }).catch((error: unknown) => {
         if (operation.signal.aborted) return;
         setRead({ key, error: readAccessLost(error) ? fileUnavailable : 'No se pudo leer el archivo.' });
       });
     });
     return () => operation.abort();
-  }, [artifactId, conversationId, key, path, presented, sessionId]);
+  }, [artifactId, conversationId, editRequest, key, path, presented, sessionId]);
   useEffect(() => () => {
     operation.current?.abort();
   }, []);
@@ -204,13 +228,6 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const canSaveDraft = Boolean(draft && canEditDraft && presented && draft.content !== draft.original &&
     writeStatus !== 'saving' && writeStatus !== 'conflict' && writeStatus !== 'uncertain');
   const canSave = () => canSaveDraft && !operation.current;
-  const updateEditState = (next?: ChatFileDraft, state?: ChatFileWriteState) => {
-    const { user, sessionGeneration } = useAuthStore.getState();
-    if (draftKey && `${user?.id ?? ''}:${sessionGeneration}` === principal) retainChatFileDraft(draftKey, next, state);
-    setDraft(next);
-    setWrite(state);
-    dirtyChanged?.(Boolean(next && next.content !== next.original));
-  };
   const save = async (overwrite = false) => {
     if (!draft || !canEditDraft || !presented ||
         write === 'uncertain' || operation.current ||
@@ -436,6 +453,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       <button type="button" aria-label="Coincidencia siguiente" disabled={!matches.length} onClick={() => setMatchIndex((activeIndex + 1) % matches.length)}><ArrowDown size={15} /></button>
       <button type="button" aria-label="Cerrar búsqueda" onClick={() => closeFind(true)}><X size={15} /></button>
     </div>}
+    {editRequest && editDenied === editRequest && <p role="alert">El archivo cambió o ya no permite editar. Se abrió en lectura.</p>}
     {draft && matchesEdit(read?.file, draft) && <div className="chat-workspace-file__editor" hidden={!canEditDraft} inert={!canEditDraft}>
       <Suspense fallback={<p role="status">Cargando editor…</p>}>
         <ChatWorkspaceSourceEditor path={path} content={draft.content} wrap={wrap} disabled={write === 'saving' || !canEditDraft}

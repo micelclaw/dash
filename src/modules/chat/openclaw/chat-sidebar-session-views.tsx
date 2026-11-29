@@ -1101,6 +1101,11 @@ export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileE
           setPath(file.path);
           updateDisclosure(file.path, !fileExpanded(file.path));
         }}
+        editIdentity={presented && props.openFile && !props.readOnly && !mobile && !file.binary && file.status !== 'deleted' && selection.scope !== 'commit'
+          ? async signal => {
+            const result = await readChatFile({ conversationId, sessionId }, file.path, signal);
+            return result.edit_revision && result.content_encoding === 'utf8' && result.content !== undefined ? result.edit_identity : undefined;
+          } : undefined}
         openFile={props.openFile && file.status !== 'deleted' && selection.scope !== 'commit' ? action => props.openFile?.({
           path: file.path, name: file.path.split('/').at(-1) ?? file.path, kind: 'file',
         }, action) : undefined} />

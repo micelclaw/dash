@@ -419,7 +419,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
               onBackToProcessDetails(processInstanceId, state.slots.length === 1);
             } : undefined} />}
           {slot === 'terminal' && <ChatTerminalView accessEpoch={key} scope={scope} presented={active} />}
-          {slot === 'detail' && (output ? active && <ChatToolOutputView key={output.sequence} content={output.content} scope={readOnly ? undefined : scope} /> : <ChatReviewView narrow={narrow} accessEpoch={key} scope={scope} presented={active} openFile={(file, action) => {
+          {slot === 'detail' && (output ? active && <ChatToolOutputView key={output.sequence} content={output.content} scope={readOnly ? undefined : scope} /> : <ChatReviewView narrow={narrow} accessEpoch={key} scope={scope} presented={active} readOnly={readOnly} openFile={(file, action) => {
             if (!active) return;
             setReviewFile({ file, action, before: request });
             openPanel('workspace');

@@ -15,7 +15,7 @@ import { chatFileDraftKey, readChatFileDraft, retainChatFileDraft } from './chat
 import { loadChatFileWrap, saveChatFileWrap } from './chat-file-reader';
 import { isWorkspaceFileLine, isWorkspaceRelativePath as relativePath, type WorkspaceFileLocation, type WorkspaceFileTarget } from './chat-workspace-file-link';
 
-export type ReviewFileAction = 'open' | ChatFileReaderMode | 'reveal';
+export type ReviewFileAction = 'open' | ChatFileReaderMode | 'reveal' | { editIdentity: string };
 export type WorkspaceCloseRequest = { signal: AbortSignal; complete: (stillEmpty: (() => boolean) | null) => void };
 
 type Props = {
@@ -115,6 +115,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     });
   }, [presented]);
   const [selectionEpoch, setSelectionEpoch] = useState(0);
+  const [editRequest, setEditRequest] = useState<{ path: string; identity: string }>();
   const [handledRequest, setHandledRequest] = useState<ChatFileEntry | ChatArtifactReference | number>();
   const incomingFile = requestedFile?.kind === 'file' && relativePath(requestedFile.path) ? requestedFile : undefined;
   const incomingArtifact = requestedArtifact && isChatArtifactId(requestedArtifact.id) ? requestedArtifact : undefined;
@@ -147,6 +148,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
         : undefined;
     const frame = requestAnimationFrame(() => {
       setHandledRequest(incomingRequest);
+      setEditRequest(tab && typeof requestedAction === 'object' ? { path: tab.id, identity: requestedAction.editIdentity } : undefined);
       const current = liveWorkspace.current;
       const next = reveal ? { ...current, folder: reveal.split('/').slice(0, -1).join('/'), treeVisible: true }
         : tab ? { ...current, tabs: openFileTab(current.tabs, tab), activeId: tab.id,
@@ -304,6 +306,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
           <ChatSidebarFileView scope={scope} path={'entry' in tab ? tab.entry.path : tab.id} artifact={'artifact' in tab ? tab.artifact : undefined}
             location={'entry' in tab && isWorkspaceFileLine(tab.location?.line) ? tab.location : undefined} openLinkedFile={openLinkedFile}
             requestedMode={'entry' in tab ? tab.requestedMode : undefined}
+            editRequest={editRequest?.path === tab.id ? editRequest : undefined}
             principal={principal} instance={instance} presented={presented && visible && !applyingRequest} narrow={narrow}
             workspaceNavigation={!narrow ? {
               treeVisible: tree,

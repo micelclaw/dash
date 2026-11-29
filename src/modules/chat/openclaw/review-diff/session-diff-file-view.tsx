@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · session-diff-file-view.tsx, session-diff-render.tsx and chat-diff-render.solid.tsx.
  */
-import { ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CodeXml, Copy, Eye, FileText, Folder, ListTree, MoreHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CodeXml, Copy, Eye, FileText, Folder, ListTree, MoreHorizontal, Pencil } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -78,10 +78,11 @@ type Props = {
   wrap: boolean;
   narrow: boolean;
   readContext?: (signal: AbortSignal) => Promise<string | undefined>;
+  editIdentity?: (signal: AbortSignal) => Promise<string | undefined>;
   openFile?: (action: ReviewFileAction) => void;
 };
 
-export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split, words, wrap, narrow, readContext, openFile }: Props) {
+export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split, words, wrap, narrow, readContext, editIdentity, openFile }: Props) {
   const patch = file.patch ?? '';
   const parsed = useMemo(() => parseSessionDiffPatch(patch, gapLabel), [patch]);
   const [gaps, setGaps] = useState<GapExpansion>();
@@ -93,6 +94,20 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
   const gapState = contextRead?.patch === patch ? contextRead : undefined;
   const inFlight = useRef<AbortController | undefined>(undefined);
   const fileToggle = useRef<HTMLButtonElement>(null);
+  const editCheck = useRef<AbortController | undefined>(undefined);
+  const [editable, setEditable] = useState<string>();
+  const canCheckEdit = Boolean(editIdentity);
+  useEffect(() => () => editCheck.current?.abort(), [canCheckEdit]);
+  const checkEdit = (open: boolean) => {
+    editCheck.current?.abort();
+    setEditable(undefined);
+    if (!open || !editIdentity) return;
+    const check = new AbortController();
+    editCheck.current = check;
+    void editIdentity(check.signal).then(identity => {
+      if (!check.signal.aborted) setEditable(identity);
+    }, () => { /* The other file actions remain available. */ });
+  };
   const restoreGapFocus = useRef(false);
   useLayoutEffect(() => {
     if (!restoreGapFocus.current) return;
@@ -243,7 +258,7 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
         {!narrow && status && <small className="chat-review-diff__status">{status}</small>}
         <span className="chat-review__counts"><b>+{file.additions}</b> <em>−{file.deletions}</em></span>
         {openFile && !narrow && <button type="button" aria-label="Abrir el archivo en Archivos" onClick={() => openFile('open')}><FileText size={14} aria-hidden="true" /></button>}
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={checkEdit}>
           <DropdownMenuTrigger asChild><button type="button" aria-label={`Acciones de ${file.path}`}>
             <MoreHorizontal size={15} aria-hidden="true" />
           </button></DropdownMenuTrigger>
@@ -251,6 +266,9 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
             {!narrow && <>
               {copyPath}
               {open}
+              {editable && canCheckEdit && <DropdownMenuItem onSelect={() => openFile?.({ editIdentity: editable })}>
+                <Pencil size={14} aria-hidden="true" />Editar archivo
+              </DropdownMenuItem>}
               <DropdownMenuItem onSelect={toggleFile}>
                 {disclosed ? <ChevronsDownUp size={14} aria-hidden="true" /> : <ChevronsUpDown size={14} aria-hidden="true" />}
                 {disclosed ? 'Contraer archivo' : 'Expandir archivo'}
