@@ -41,6 +41,7 @@ This is the portable, versioned Codex contract for Dash.
 ## Agentes en pruebas de producto
 
 En el desarrollo habitual, las pruebas de producto usan exclusivamente agentes existentes de Paco (por ejemplo, Francis y Atlas). Ninguna sesión crea agentes de prueba en esa instancia, tampoco mediante el asistente, importación, restauración, clonación, bootstrap o calibración de rendimiento. Para verificar el alta, jerarquías nuevas, la importación o el borrado, usa agentes sintéticos en una prueba aislada. La autorización general de una entrega no concede una excepción.
+- En el entorno habitual reutiliza la sesión ya abierta de Paco en Dash. Ningún ejecutor de pruebas debe iniciar sesión automáticamente, crear dispositivos de prueba, copiar credenciales o exportar tokens. Comprueba la identidad con el cliente autenticado del propio Dash. Si no hay una sesión válida, detén esa prueba.
 
 ## Hitos de desarrollo y GitHub
 
