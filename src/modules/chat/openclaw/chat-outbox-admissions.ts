@@ -4,7 +4,8 @@
 import { matchChatAdmission, sameChatSendScope, type ChatAdmission, type ChatQueueItem, type ChatSendScope } from './chat-send-contract.ts';
 import { readChatAdmissionEvidence } from '../../../lib/chat-composer-draft.ts';
 
-type Delivery = Readonly<{ item: ChatQueueItem; terminal?: boolean; terminalHint?: string } & (
+type TerminalObservation = { runId: string; advanceQueue: boolean };
+type Delivery = Readonly<{ item: ChatQueueItem; terminal?: boolean; terminalHint?: TerminalObservation; terminalAllowsQueue?: boolean } & (
   { state: 'waiting-ack' | 'unconfirmed' } |
   { state: 'rejected'; detail?: string } |
   { state: 'admitted'; admission: ChatAdmission; streamRunId?: string }
@@ -71,9 +72,11 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
     if (current.state === 'admitted' && (current.admission.runId !== admission.runId ||
         (current.streamRunId && observedRunId && current.streamRunId !== observedRunId))) return false;
     const streamRunId = (current.state === 'admitted' ? current.streamRunId : undefined) ?? observedRunId;
-    const terminal = receipt.committed_result === true || Boolean(streamRunId && streamRunId === current.terminalHint);
+    const hint = streamRunId && current.terminalHint?.runId === streamRunId ? current.terminalHint : undefined;
+    const terminal = receipt.committed_result === true || Boolean(hint);
     if (current.state === 'admitted' && !terminal && streamRunId === current.streamRunId) return false;
-    set(key, { item: current.item, state: 'admitted', admission, streamRunId, terminal, terminalHint: current.terminalHint });
+    set(key, { item: current.item, state: 'admitted', admission, streamRunId, terminal, terminalHint: current.terminalHint,
+      ...(terminal && { terminalAllowsQueue: hint?.advanceQueue ?? true }) });
     if (current.state !== 'admitted') deps.onAdmitted?.(current.item);
     return true;
   }
@@ -112,7 +115,7 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
         }
         if (!observeReceipt(scope, evidence)) return false;
         const resolved = deliveries.get(key);
-        if (resolved?.item === newest.item && resolved.state === 'admitted' && resolved.terminal) {
+        if (resolved?.item === newest.item && resolved.state === 'admitted' && resolved.terminalAllowsQueue) {
           deps.onRecoveredTerminal?.(resolved.item, resolved.admission);
         }
         return true;
@@ -120,7 +123,7 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
       if (newest.state !== 'admitted' || newest.terminal || typeof evidence !== 'object' || evidence === null ||
         !('committed_result' in evidence) || evidence.committed_result !== true ||
         matchChatAdmission(newest.item, scope, evidence)?.runId !== newest.admission.runId) return false;
-      set(key, { ...newest, terminal: true });
+      set(key, { ...newest, terminal: true, terminalAllowsQueue: true });
       deps.onRecoveredTerminal?.(newest.item, newest.admission);
       return true;
     } catch {
@@ -176,19 +179,22 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
     },
     reconcile,
     observeReceipt,
-    observeTerminal(scope: ChatSendScope, submissionId: string, streamRunId: string, confirmedGatewayRunId?: string) {
+    observeTerminal(scope: ChatSendScope, submissionId: string, streamRunId: string,
+      { gatewayRunId, advanceQueue = true }: { gatewayRunId?: string; advanceQueue?: boolean } = {}) {
       const key = scopeKey(scope);
       const current = deliveries.get(key);
       if (current?.item.id !== submissionId || current.terminal || current.state === 'rejected' || !streamRunId) return false;
-      if (current.state !== 'admitted' || !current.streamRunId && !confirmedGatewayRunId) {
+      if (current.state !== 'admitted' || !current.streamRunId && !gatewayRunId) {
         // A close can arrive before admission. Only a matching receipt can settle it.
-        deliveries.set(key, { ...current, terminalHint: streamRunId });
+        const previous = current.terminalHint;
+        const allowsQueue = advanceQueue && !(previous?.runId === streamRunId && previous.advanceQueue === false);
+        deliveries.set(key, { ...current, terminalHint: { runId: streamRunId, advanceQueue: allowsQueue } });
         if (current.state !== 'waiting-ack') void reconcile(scope, true);
         return false;
       }
       if (current.streamRunId && current.streamRunId !== streamRunId ||
-          confirmedGatewayRunId && current.admission.runId !== confirmedGatewayRunId) return false;
-      deliveries.set(key, { ...current, terminal: true });
+          gatewayRunId && current.admission.runId !== gatewayRunId) return false;
+      deliveries.set(key, { ...current, terminal: true, terminalAllowsQueue: advanceQueue });
       deps.onSettled?.(current.item);
       notify();
       return true;

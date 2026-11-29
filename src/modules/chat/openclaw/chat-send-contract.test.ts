@@ -69,7 +69,28 @@ test('two consumers cannot send the same unresolved input; a late receipt settle
   assert.equal(owner.snapshot(scope)?.terminal, false);
   assert.equal(owner.observeReceipt(scope, receipt), true);
   assert.equal(owner.snapshot(scope)?.terminal, true);
+  assert.equal(owner.snapshot(scope)?.terminalAllowsQueue, true);
   assert.equal(writes, 1);
+  owner.clear();
+});
+
+test('out-of-order failure settles an admitted send without advancing its queue', async () => {
+  const item = captureOrdinaryChatSend({}, scope, input)!;
+  const receipt = { conversation_id: conversationId, client_temp_id: item.id, gateway_run_id: 'gateway-run',
+    run_id: 'core-run', native_session_id: scope.sessionId, method: 'agent', status: 'accepted' };
+  let resumed = 0;
+  const owner = createChatOutboxAdmissions({ deadlineMs: 200,
+    send: () => assert.fail('recovery must not send a turn'),
+    readReceipt: async () => receipt,
+    onRecoveredTerminal: () => { resumed++; },
+  });
+  assert(owner.restore(item, scope));
+  assert.equal(owner.observeTerminal(scope, item.id, 'core-run', { advanceQueue: false }), false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(owner.snapshot(scope)?.state, 'admitted');
+  assert.equal(owner.snapshot(scope)?.terminal, true);
+  assert.equal(owner.snapshot(scope)?.terminalAllowsQueue, false);
+  assert.equal(resumed, 0);
   owner.clear();
 });
 

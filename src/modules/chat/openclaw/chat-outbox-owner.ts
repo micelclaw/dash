@@ -200,6 +200,7 @@ export function dispatchNextNativeTurn(scope: ChatSendScope, manually = false) {
   const current = nativeChatOutbox.snapshot(scope);
   const streaming = useChatStore.getState().streams.get(scope.conversationId);
   if (current && current.state !== 'rejected' && !(current.state === 'admitted' && current.terminal)) return false;
+  if (!manually && current?.terminalAllowsQueue === false) return false;
   if (manually && streaming?.nativeSessionId === scope.sessionId) return false;
   return nativeChatQueue.drain(scope, item => submitItem(item, scope), manually);
 }
@@ -299,7 +300,7 @@ export function observeNativeChatSubmission(event: string, data: Record<string, 
       if (scope.principal !== currentPrincipal() || scope.conversationId !== conversation || scope.sessionId !== stream.nativeSessionId) continue;
       const current = nativeChatOutbox.snapshot(scope);
       if (current?.state === 'admitted' && current.admission.runId === stream.gatewayRunId) {
-        if (nativeChatOutbox.observeTerminal(scope, submission, stream.runId, stream.gatewayRunId)) {
+        if (nativeChatOutbox.observeTerminal(scope, submission, stream.runId, { gatewayRunId: stream.gatewayRunId })) {
           dispatchNextNativeTurn(scope);
         }
       }
@@ -320,8 +321,9 @@ export function observeNativeChatSubmission(event: string, data: Record<string, 
     nativeChatOutbox.observeRejection(scope, id, detail);
   }
   if (event === 'chat.stream.done' && typeof data.run_id === 'string' &&
-      nativeChatOutbox.observeTerminal(scope, id, data.run_id) && !data.error_type && !data.cancellation_reason) {
-    dispatchNextNativeTurn(scope);
+      (data.native_session_id === undefined || data.native_session_id === scope.sessionId)) {
+    const advanceQueue = !data.error_type && !data.cancellation_reason;
+    if (nativeChatOutbox.observeTerminal(scope, id, data.run_id, { advanceQueue }) && advanceQueue) dispatchNextNativeTurn(scope);
   }
 }
 
