@@ -75,12 +75,13 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [approvalHistoryOpen, setApprovalHistoryOpen] = useState(false);
   const [forkOpen, setForkOpen] = useState(false);
+  const [forkBusy, setForkBusy] = useState(false);
   const [forkMessage, setForkMessage] = useState<string>();
   const forkStorageKey = `micelclaw.chat.fork:${JSON.stringify([scope.principal, scope.sessionKey, scope.sessionId])}`;
   const pendingForkRef = useRef<{ key: string; value?: PendingFork }>(undefined);
   const [retryFork, setRetryFork] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
-  const reading = useRef<AbortController | undefined>(undefined);
+  const reading = useRef<{ controller: AbortController; kind: 'transcript' | 'fork' }>(undefined);
   const mobileDestination = useRef<'details' | 'sharing' | 'palette' | undefined>(undefined);
   const snooze = useChatSessionSnooze(scope, trigger);
   const pin = useChatSessionPin(scope, onPinObserved, pinnedInRail);
@@ -104,7 +105,7 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
       pendingForkRef.current = { key: forkStorageKey, value };
     }
   }
-  useEffect(() => () => reading.current?.abort(), []);
+  useEffect(() => () => reading.current?.controller.abort(), []);
   useEffect(() => {
     if (renameRequest === undefined) return;
     const frame = requestAnimationFrame(() => {
@@ -113,14 +114,22 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
     });
     return () => cancelAnimationFrame(frame);
   }, [onRenameHandled, readOnly, renameRequest]);
-  const read = async (action: (signal: AbortSignal) => Promise<void>) => {
+  const read = async (kind: 'transcript' | 'fork', action: (signal: AbortSignal) => Promise<void>) => {
     if (reading.current || principal() !== scope.principal) return;
-    const request = new AbortController();
+    const request = { controller: new AbortController(), kind };
     reading.current = request;
-    try { await action(request.signal); }
-    finally { if (reading.current === request) reading.current = undefined; }
+    if (kind === 'fork') setForkBusy(true);
+    try { await action(request.controller.signal); }
+    finally {
+      reading.current = undefined;
+      if (kind === 'fork') setForkBusy(false);
+    }
   };
-  const copyTranscript = () => void read(async signal => {
+  const closeFork = () => {
+    if (reading.current?.kind === 'fork') reading.current.controller.abort();
+    setForkOpen(false);
+  };
+  const copyTranscript = () => void read('transcript', async signal => {
     try {
       const { markdown } = await readSessionMarkdown(target, 'es', signal);
       if (signal.aborted || principal() !== scope.principal) return;
@@ -130,7 +139,7 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
       } else toast.info('La conversación todavía no tiene transcripción.');
     } catch { if (!signal.aborted) toast.error('No se pudo copiar toda la transcripción.'); }
   });
-  const fork = () => void read(async signal => {
+  const fork = () => void read('fork', async signal => {
     if (readOnly) return;
     setForkMessage('Comprobando la sesión…');
     try {
@@ -282,16 +291,16 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
         <ToolVisibilityOptions />
       </DialogContent>
     </Dialog>
-    <Dialog open={forkOpen} onOpenChange={setForkOpen}>
+    <Dialog open={forkOpen} onOpenChange={open => { if (open) setForkOpen(true); else closeFork(); }}>
       <DialogContent onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }}>
         <DialogTitle>Bifurcar conversación</DialogTitle>
         <DialogDescription>Abre otra rama del historial de esta sesión con el agente actual.</DialogDescription>
-        {forkMessage && <p role="status">{forkMessage}</p>}
+        {(forkBusy || forkMessage) && <p role="status">{forkBusy && retryFork ? 'Esperando respuesta de Gateway…' : forkMessage}</p>}
         <div className="flex flex-wrap gap-2">
-          <button className="btn" type="button" disabled={forkMessage === 'Comprobando la sesión…'} onClick={fork}>
+          <button className="btn" type="button" disabled={forkBusy} onClick={fork}>
             {retryFork ? 'Reintentar esta bifurcación' : 'Bifurcar'}
           </button>
-          <button className="btn btn--ghost" type="button" onClick={() => { reading.current?.abort(); setForkOpen(false); }}>Cerrar</button>
+          <button className="btn btn--ghost" type="button" onClick={closeFork}>Cerrar</button>
         </div>
       </DialogContent>
     </Dialog>
