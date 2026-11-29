@@ -34,6 +34,7 @@ const sizes = [
   { label: 'LG', w: 8, h: 6 }, { label: 'XL', w: 12, h: 8 },
 ];
 const boardTabsLabel = 'Pestañas del dashboard';
+const boardScopeError = 'El panel recibido no corresponde a esta sesión.';
 const object = (value: unknown): SnapshotEntry | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as SnapshotEntry : undefined;
 const finite = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -78,7 +79,7 @@ export function ChatBoardView({ scope, presented, readOnly, sendWidgetPrompt, co
   scope: ChatSendScope; presented: boolean; readOnly?: boolean; sendWidgetPrompt: (prompt: string) => boolean;
   controls: () => ReactNode;
 }) {
-  const { conversationId, principal } = scope;
+  const { conversationId, principal, sessionKey } = scope;
   const storeState = useNativeCanvasBoardStore(state => state.byConversation.get(conversationId));
   const actor = useAuthStore(state => `${state.user?.id ?? ''}:${state.sessionGeneration}`);
   const selection = selectionKey(scope);
@@ -101,24 +102,31 @@ export function ChatBoardView({ scope, presented, readOnly, sendWidgetPrompt, co
   }, [principal]);
   const load = useCallback(async () => {
     const store = useNativeCanvasBoardStore.getState();
-    if (!isCurrentActor() || store.byConversation.get(conversationId)?.loading) return;
+    const cached = store.byConversation.get(conversationId);
+    if (!isCurrentActor() || cached?.loading) return;
+    if (cached?.board && cached.board.session_key !== sessionKey) store.clear(conversationId);
     const epoch = store.setLoading(conversationId);
     const current = () => isCurrentActor() && useNativeCanvasBoardStore.getState().byConversation.get(conversationId)?.epoch === epoch;
     try {
       const board = await nativeCanvasService.board(conversationId);
-      if (current()) store.setBoard(conversationId, board, epoch, 'load');
+      if (!current()) return;
+      if (board.session_key !== sessionKey) store.setError(conversationId, boardScopeError, epoch);
+      else store.setBoard(conversationId, board, epoch, 'load');
     } catch (error) {
       if (!current()) return;
       if (object(error)?.status === 403) store.revoke(conversationId);
       else store.setError(conversationId, 'No se pudo cargar el panel.', epoch);
     }
-  }, [conversationId, isCurrentActor]);
+  }, [conversationId, isCurrentActor, sessionKey]);
 
   useEffect(() => {
-    if (presented && shouldFetchNativeCanvasBoard(storeState)) void load();
-  }, [storeState, load, presented]);
+    const board = storeState?.board;
+    const cachedMismatch = board && board.session_key !== sessionKey && !storeState?.loading && !storeState?.error;
+    if (presented && (shouldFetchNativeCanvasBoard(storeState) || cachedMismatch)) void load();
+  }, [storeState, load, presented, sessionKey]);
 
-  const fresh = actor === principal && !storeState?.error && !storeState?.loading ? storeState?.board : undefined;
+  const fresh = actor === principal && !storeState?.error && !storeState?.loading && storeState?.board?.session_key === sessionKey
+    ? storeState.board : undefined;
   const snapshot = fresh ?? (actor === principal && storeState && !storeState.error ? retained.snapshot : undefined);
   const canEdit = !readOnly && fresh?.can_edit === true;
   const tabs = readTabs(snapshot?.tabs);
@@ -142,7 +150,7 @@ export function ChatBoardView({ scope, presented, readOnly, sendWidgetPrompt, co
   async function apply(op: BoardOp) {
     const store = useNativeCanvasBoardStore.getState();
     const current = store.byConversation.get(conversationId);
-    if (!presented || !canEdit || !isCurrentActor() || !current?.board?.can_edit || current.loading ||
+    if (!presented || !canEdit || !isCurrentActor() || !current?.board?.can_edit || current.board.session_key !== sessionKey || current.loading ||
       current.revision === null || inFlight.current) return false;
     inFlight.current = true;
     setMutation(true);
@@ -150,6 +158,10 @@ export function ChatBoardView({ scope, presented, readOnly, sendWidgetPrompt, co
     try {
       const board = await nativeCanvasService.updateBoard(conversationId, current.revision, [op]);
       if (!isCurrentActor()) return false;
+      if (board.session_key !== sessionKey) {
+        store.setError(conversationId, boardScopeError, current.epoch);
+        return false;
+      }
       // The socket may invalidate before the PATCH response arrives. Its
       // epoch is authoritative for refreshing, never for replaying a write.
       if (useNativeCanvasBoardStore.getState().byConversation.get(conversationId)?.epoch === current.epoch) {
