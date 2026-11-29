@@ -11,6 +11,7 @@
  */
 
 import { Star, Cpu, Image, Undo2, X, SlidersHorizontal } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { getProviderIcon } from '@/config/provider-icons';
 import { useGatewayStore } from '@/stores/gateway.store';
 import { canonicalModelAddKey } from '@/stores/gateway-model-add.store';
@@ -24,20 +25,12 @@ import { AssignAgentButton } from './AssignAgentButton';
 
 const MAX_AVATARS = 5;
 
-export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, assignedAgents, assigning, onAssignAgent, removalQueued, onUndoRemove, onRemove, onEditOllama, contextWindow, sizeBytes, maxContext, caps, knowledge, aaSlug, testResult, isTesting, onTest }: {
+export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRemove, onRemove, onEditOllama, contextWindow, sizeBytes, maxContext, caps, knowledge, aaSlug, testResult, isTesting, onTest }: {
   model: GatewayModel;
   isMobile: boolean;
-  isHovered: boolean;
-  onHover: (id: string | null) => void;
   /** Todos los agentes del usuario (para el popover de Asignar). */
   agents: ManagedAgent[];
-  /** Agentes cuyo modelo actual ES este — avatares en la tarjeta. */
-  assignedAgents: ManagedAgent[];
-  /** Asignación en vuelo `{model, agentId}` (spinner en el popover). */
-  assigning: Record<string, string>;
   onAssignAgent: (agent: ManagedAgent, model: GatewayModel) => void;
-  /** Borrado encolado (ventana de gracia): tarjeta atenuada + Deshacer. */
-  removalQueued: boolean;
   onUndoRemove: (key: string) => void;
   onRemove: (key: string) => void;
   onEditOllama?: (m: GatewayModel) => void;
@@ -63,13 +56,16 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   // testear: se conservan esos warnings y se oculta el TestButton.
   const testable = Boolean(model.provider && model.id.includes('/'));
   const modelKey = model.id || `${model.provider}/${model.model}`;
-  const removal = useGatewayStore(state => state.removalOperation);
   const checkRemoval = useGatewayStore(state => state.checkRemovalOperation);
   const modelIdentity = canonicalModelAddKey(modelKey);
+  const assignedAgents = useGatewayStore(useShallow(state => !modelIdentity ? [] : agents.filter(agent =>
+    canonicalModelAddKey(state.agentModels[agent.id] ?? agent.model) === modelIdentity)));
+  const assigning = useGatewayStore(state => !!modelIdentity && Object.values(state.agentModelAssignments).includes(modelIdentity));
   const queuedForModel = useGatewayStore(state => !!modelIdentity && state.queuedRemovals.some(key => canonicalModelAddKey(key) === modelIdentity));
-  const removalForModel = modelIdentity && removal?.models.some(key => canonicalModelAddKey(key) === modelIdentity) ? removal : null;
-  const removalPending = removalQueued || queuedForModel || !!removalForModel;
-  const assignedIds = new Set(assignedAgents.map((a) => a.id));
+  const removalForModel = useGatewayStore(state => modelIdentity &&
+    state.removalOperation?.models.some(key => canonicalModelAddKey(key) === modelIdentity)
+    ? state.removalOperation : null);
+  const removalPending = queuedForModel || !!removalForModel;
   const assignable = testable;
   const statusLabels: Record<string, string> = {
     declared: 'Configurado en la instancia',
@@ -85,22 +81,22 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
   return (
     <div
       data-model-ref={modelIdentity ?? modelKey}
-      data-model-operation={removalPending ? 'removing' : modelIdentity && Object.values(assigning).includes(modelIdentity) ? 'assigning' : undefined}
-      aria-busy={removalPending || Boolean(modelIdentity && Object.values(assigning).includes(modelIdentity)) || undefined}
-      onMouseEnter={() => onHover(model.id)}
-      onMouseLeave={() => onHover(null)}
+      data-model-operation={removalPending ? 'removing' : assigning ? 'assigning' : undefined}
+      aria-busy={removalPending || assigning || undefined}
+      onMouseEnter={event => { event.currentTarget.style.background = "var(--surface-hover)"; }}
+      onMouseLeave={event => { event.currentTarget.style.background = "var(--card)"; }}
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: 14,
         padding: '12px 14px',
-        background: isHovered ? 'var(--surface-hover)' : 'var(--card)',
+        background: 'var(--card)',
         border: `1px solid ${model.is_default ? 'var(--amber)40' : 'var(--border)'}`,
         borderRadius: 'var(--radius-md)',
         transition: 'var(--transition-fast)',
         flexWrap: isMobile ? 'wrap' : undefined,
         // Encolado para borrar: atenuada mientras dura la ventana de Deshacer.
-        opacity: removalQueued ? 0.45 : 1,
+        opacity: queuedForModel ? 0.45 : 1,
       }}
     >
       {/* Provider icon */}
@@ -238,12 +234,10 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
           {!removalPending && <AssignAgentButton
             agents={agents}
             model={modelKey}
-            assignedAgentIds={assignedIds}
             disabled={!assignable}
             disabledReason={model.orphan
               ? 'Provider eliminado — no se puede asignar'
               : 'Provider sin credencial — añade su API key primero'}
-            assigning={assigning}
             onAssign={(agent) => onAssignAgent(agent, model)}
           />}
         </Slot>
@@ -258,7 +252,7 @@ export function ConfiguredRow({ model, isMobile, isHovered, onHover, agents, ass
             <span role="status" style={{ fontSize: '0.75rem' }}>{removalForModel.message}</span>
           ) : removalForModel?.state === 'uncertain' ? (
             <ActionButton icon={null} label="Comprobar retirada" loading={false} onClick={() => { void checkRemoval(); }} variant="secondary" />
-          ) : model.is_default ? null : (removalQueued || queuedForModel) ? (
+          ) : model.is_default ? null : queuedForModel ? (
             <ActionButton
               icon={<Undo2 size={12} />}
               label="Deshacer"

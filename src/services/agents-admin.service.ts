@@ -18,7 +18,6 @@
 // for managing agents at the configuration layer.
 
 import { api } from './api';
-import type { ManagedAgent as AgentRecord } from '@/modules/agents/types';
 
 // ─── Types: agent tokens ────────────────────────────────────────────
 
@@ -152,8 +151,8 @@ export async function readAgentCreationModels(signal?: AbortSignal) {
 }
 
 export async function updateAgentModel(agentId: string, model: string) {
-  const { data } = await api.post<{ data: AgentRecord & { write_receipt: ModelWriteReceipt } }>(
-    `/managed-agents/${agentId}/set-model`, { model }, { timeout: 150_000 });
+  const { data } = await api.post<{ data: { id: string; model: string; write_receipt: ModelWriteReceipt } }>(
+    `/managed-agents/${agentId}/set-model?projection=model`, { model }, { timeout: 150_000 });
   return data;
 }
 

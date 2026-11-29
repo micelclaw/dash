@@ -98,6 +98,8 @@ interface GatewayStore {
   modelTests: Record<string, ModelTestResult>;
   modelTestAgentId: string | null;
   testingModels: string[];
+  agentModels: Record<string, string>;
+  agentModelAssignments: Record<string, string>;
 
   // Cola de borrado de modelos (batch). Vive en el store (no useState local):
   // el estado async deriva del backend/store y sobrevive a desmontar el tab —
@@ -632,6 +634,8 @@ export const useGatewayStore = create<GatewayStore>()((set) => ({
   modelTests: {},
   modelTestAgentId: null,
   testingModels: [],
+  agentModels: {},
+  agentModelAssignments: {},
 
   queuedRemovals: [],
   inflightRemovals: [],
@@ -912,6 +916,7 @@ useAuthStore.subscribe((state, previous) => {
     gatewayOperation: null, pendingGatewayRequestId: null, operationUncertain: false, operationError: null, operationPermissionDenied: false,
     channels: [], channelsRuntime: null, models: [], usage: null, providersOverview: null,
     modelTests: {}, testingModels: [], modelTestAgentId: null,
+    agentModels: {}, agentModelAssignments: {},
     usageLoading: false, usageError: false,
     catalog: [], catalogProviders: [], installableProviders: [], catalogLoading: false, catalogError: null,
     providersOverviewLoading: false, providersOverviewError: null, queuedRemovals: [], inflightRemovals: [],

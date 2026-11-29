@@ -12,12 +12,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import { useShallow } from 'zustand/react/shallow';
 import { Cpu } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile } from '@/hooks/use-media-query';
 import { useWebSocket } from '@/hooks/use-websocket';
 import { useGatewayStore } from '@/stores/gateway.store';
 import { useAuthStore } from '@/stores/auth.store';
+import { useWebSocketStore } from '@/stores/websocket.store';
 import * as gwService from '@/services/gateway.service';
 import { listManagedAgents } from '@/services/agents-admin.service';
 import type { ManagedAgent } from '@/modules/agents/types';
@@ -67,8 +69,19 @@ export function ModelsTab() {
     catalogWarm, fetchProvidersOverview,
     modelTests, testingModels, runModelTest, hydrateModelTests,
     addModel,
-    queuedRemovals, inflightRemovals, removalOperation, checkRemovalOperation, queueRemoveModel, undoRemoveModel,
-  } = useGatewayStore();
+    removalOperation, checkRemovalOperation, queueRemoveModel, undoRemoveModel,
+  } = useGatewayStore(useShallow(state => ({
+    models: state.models, modelsLoading: state.modelsLoading, modelsError: state.modelsError, fetchModels: state.fetchModels,
+    catalog: state.catalog, catalogLoading: state.catalogLoading, catalogError: state.catalogError, fetchCatalog: state.fetchCatalog,
+    catalogProviders: state.catalogProviders, installableProviders: state.installableProviders,
+    catalogOpenclawVersion: state.catalogOpenclawVersion, catalogDegraded: state.catalogDegraded,
+    providersOverview: state.providersOverview, providersOverviewLoading: state.providersOverviewLoading,
+    catalogWarm: state.catalogWarm, fetchProvidersOverview: state.fetchProvidersOverview,
+    modelTests: state.modelTests, testingModels: state.testingModels, runModelTest: state.runModelTest, hydrateModelTests: state.hydrateModelTests,
+    addModel: state.addModel,
+    removalOperation: state.removalOperation?.state === 'uncertain' ? state.removalOperation : null,
+    checkRemovalOperation: state.checkRemovalOperation, queueRemoveModel: state.queueRemoveModel, undoRemoveModel: state.undoRemoveModel,
+  })));
 
   const [searchParams, setSearchParams] = useSearchParams();
   const initialView = ((searchParams.get('view') as View) === 'catalog' || (searchParams.get('view') as View) === 'advanced' || (searchParams.get('view') as View) === 'decision')
@@ -87,7 +100,6 @@ export function ModelsTab() {
   };
   const [search, setSearch] = useState('');
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
-  const [hoveredRow, setHoveredRow] = useState<string | null>(null);
   const [wizardModel, setWizardModel] = useState<CatalogModel | null>(null);
   const [catalogSubView, setCatalogSubView] = useState<CatalogSubView>('providers');
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
@@ -141,29 +153,16 @@ export function ModelsTab() {
 
   // Refresco en vivo: cualquier cambio de modelo (desde el módulo Agents o
   // desde el propio botón Asignar) emite agent.model_changed por WS.
-  const modelChangedEvent = useWebSocket('agent.model_changed');
-  const observeAgentModel = useCallback((id: string, model: string) => {
-    setAgents(previous => previous.map(agent => agent.id === id && agent.model !== model ? { ...agent, model } : agent));
-  }, []);
+  const modelEventClient = useWebSocketStore(state => state.client);
   useEffect(() => {
-    const { agent_id, model } = modelChangedEvent?.data ?? {};
-    if (typeof agent_id === 'string' && typeof model === 'string') observeAgentModel(agent_id, model);
-  }, [modelChangedEvent, observeAgentModel]);
-
-  // Índice modelo→agentes. agent.model es SIEMPRE fully-qualified
-  // ('provider/modelId'); GatewayModel.id también — el doble lookup de abajo
-  // (id y provider/model) cubre el caso Ollama sin prefijo en model.model.
-  const agentsByModel = useMemo(() => {
-    const m = new Map<string, ManagedAgent[]>();
-    for (const a of agents) {
-      if (!a.model) continue;
-      const key = collapseModelKey(a.model);
-      const arr = m.get(key) ?? [];
-      arr.push(a);
-      m.set(key, arr);
-    }
-    return m;
-  }, [agents]);
+    const generation = useAuthStore.getState().sessionGeneration;
+    return modelEventClient?.on('agent.model_changed', event => {
+      const { agent_id, model } = event.data ?? {};
+      if (useAuthStore.getState().sessionGeneration === generation && typeof agent_id === 'string' && typeof model === 'string') {
+        useGatewayStore.setState(state => ({ agentModels: { ...state.agentModels, [agent_id]: model } }));
+      }
+    });
+  }, [modelEventClient]);
 
   // SSOT de auth: el providers-overview se carga al montar el TAB entero (no
   // solo en view=catalog) para que Catalog/Configured/Advanced deriven de la
@@ -266,13 +265,12 @@ export function ModelsTab() {
   }, [catalog, catalogProviderById]);
 
   const {
-    mutatingModel, addingKey, addProgress, assigning,
+    mutatingModel, addingKey, addProgress,
     handleAssignAgent, handleAddModel, handleRemoveModel,
     handleDeleteFromDisk, handleAddCustomModelDirect,
   } = useModelMutations({
     addModel, queueRemoveModel, fetchCatalog, fetchCustomProviders,
     onNeedsCredential: openCredentialWizard,
-    onAgentModelChanged: observeAgentModel,
   });
 
   // Background discover for custom providers with 0 catalog models (to show count in grid)
@@ -630,19 +628,13 @@ export function ModelsTab() {
                 // Key compartida con el Catalog y con el store de tests:
                 // 'provider/modelId' (== model.id en el contrato actual).
                 const testKey = model.id || `${model.provider}/${model.model}`;
-                const assignedAgents = agentsByModel.get(collapseModelKey(testKey)) ?? [];
                 return (
                 <ConfiguredRow
                   key={model.id || model.model}
                   model={model}
                   isMobile={isMobile}
-                  isHovered={hoveredRow === model.id}
-                  onHover={setHoveredRow}
                   agents={agents}
-                  assignedAgents={assignedAgents}
-                  assigning={assigning}
                   onAssignAgent={handleAssignAgent}
-                  removalQueued={queuedRemovals.includes(model.id)}
                   onUndoRemove={undoRemoveModel}
                   onRemove={handleRemoveModel}
                   onEditOllama={handleEditOllama}
@@ -710,8 +702,6 @@ export function ModelsTab() {
             discoveredModels={discoveredModels}
             discovering={discovering}
             discoverError={discoverError}
-            hoveredRow={hoveredRow}
-            onHover={setHoveredRow}
             mutatingModel={mutatingModel}
             addingKey={addingKey}
             addProgress={addProgress}
@@ -719,8 +709,6 @@ export function ModelsTab() {
             onAddModel={handleAddModel}
             onAddCustomModelDirect={(provider, modelId) => { void handleAddCustomModelDirect(provider, modelId); }}
             onRemoveModel={handleRemoveModel}
-            queuedRemovals={queuedRemovals}
-            inflightRemovals={inflightRemovals}
             onUndoRemove={undoRemoveModel}
             onConfigure={(m) => openCredentialWizard(m.provider)}
             onEditOllama={(key) => { void openOllamaSettings(key); }}
@@ -734,8 +722,7 @@ export function ModelsTab() {
               const ref = collapseModelKey(model.key);
               const configured = models.find(row => collapseModelKey(row.id) === ref);
               if (!configured) return null;
-              return <AssignAgentButton agents={agents} model={ref} assigning={assigning}
-                assignedAgentIds={new Set(agentsByModel.get(ref)?.map(agent => agent.id))}
+              return <AssignAgentButton agents={agents} model={ref}
                 onAssign={agent => { void handleAssignAgent(agent, configured); }} />;
             }}
           />

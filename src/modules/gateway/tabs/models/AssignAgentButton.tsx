@@ -10,7 +10,7 @@
  * https://micelclaw.com
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, UserPlus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { AgentAvatar } from '@/components/shared/AgentAvatar';
@@ -19,22 +19,20 @@ import { useI18n } from '@/i18n';
 import { readAgentModelCatalog, type AgentModelCatalog } from '@/services/agents-admin.service';
 import { canonicalModelAddKey } from '@/stores/gateway-model-add.store';
 import { useAuthStore } from '@/stores/auth.store';
+import { useGatewayStore } from '@/stores/gateway.store';
+import { useShallow } from 'zustand/react/shallow';
 
 /**
  * Botón "Asignar" de la tarjeta de modelo (sustituye al viejo Set Default):
  * popover con los agentes del usuario — elegir uno asigna ESTE modelo a ese
  * agente (POST /managed-agents/:id/set-model, aplica a sesiones nuevas).
  */
-export function AssignAgentButton({ agents, model, assignedAgentIds, disabled, disabledReason, assigning, onAssign }: {
+export function AssignAgentButton({ agents, model, disabled, disabledReason, onAssign }: {
   agents: ManagedAgent[];
   model: string;
-  /** Agentes que ya usan este modelo → check ámbar, no clicables. */
-  assignedAgentIds: Set<string>;
   /** orphan / no_auth: no tiene sentido asignar. */
   disabled?: boolean;
   disabledReason?: string;
-  /** Asignación en vuelo para ESTE modelo → spinner en esa fila. */
-  assigning: Record<string, string>;
   onAssign: (agent: ManagedAgent) => void;
 }) {
   const { t } = useI18n();
@@ -42,21 +40,32 @@ export function AssignAgentButton({ agents, model, assignedAgentIds, disabled, d
   const [hovered, setHovered] = useState(false);
   const auth = useAuthStore(state => state.sessionGeneration);
   const key = canonicalModelAddKey(model);
-  const [catalogs, setCatalogs] = useState<Record<string, AgentModelCatalog | null>>({});
+  const [observed, setObserved] = useState<{ auth: number; catalogs: Record<string, AgentModelCatalog | null> }>();
+  const catalogs = observed?.auth === auth ? observed.catalogs : {};
+  const requests = useRef<{ controller: AbortController; started: Set<string> } | null>(null);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    for (const agent of agents) {
-      void readAgentModelCatalog(agent.id, controller.signal).catch(() => null).then(catalog => {
-        if (!controller.signal.aborted) setCatalogs(previous => ({ ...previous, [agent.id]: catalog }));
-      });
-    }
-    return () => controller.abort();
-  }, [open, agents, auth]);
-  const pending = key && Object.values(assigning).includes(key);
+    requests.current = { controller, started: new Set() };
+    return () => { controller.abort(); requests.current = null; };
+  }, [open, auth]);
+  const readAgent = (id: string) => {
+    const request = requests.current;
+    if (!request || request.started.has(id)) return;
+    request.started.add(id);
+    void readAgentModelCatalog(id, request.controller.signal).catch(() => null).then(catalog => {
+      if (!request.controller.signal.aborted) setObserved(previous => ({ auth, catalogs: {
+        ...previous?.auth === auth ? previous.catalogs : {}, [id]: catalog,
+      } }));
+    });
+  };
+  const pending = useGatewayStore(state => !!key && Object.values(state.agentModelAssignments).includes(key));
+  const assigned = useGatewayStore(useShallow(state => open ? agents.map(agent =>
+    canonicalModelAddKey(state.agentModels[agent.id] ?? agent.model) === key) : []));
+  const assigning = useGatewayStore(useShallow(state => open ? agents.map(agent => Boolean(state.agentModelAssignments[agent.id])) : []));
 
   return (
-    <Popover open={open} onOpenChange={value => { if (value) setCatalogs({}); setOpen(value); }}>
+    <Popover open={open} onOpenChange={value => { if (value) setObserved(undefined); setOpen(value); }}>
       <PopoverTrigger asChild>
         <button
           disabled={disabled}
@@ -93,19 +102,20 @@ export function AssignAgentButton({ agents, model, assignedAgentIds, disabled, d
             {t('gateway.models.noAgents')}
           </div>
         )}
-        {agents.map((a) => {
+        {agents.map((a, i) => {
           const catalog = catalogs[a.id];
           const already = catalog
             ? catalog.defaults?.primary_source === 'agent' && canonicalModelAddKey(catalog.agent_default_model ?? '') === key
-            : assignedAgentIds.has(a.id);
-          const busy = Boolean(assigning[a.id]);
+            : assigned[i];
+          const busy = assigning[i];
           const selectable = catalog?.catalog_status === 'confirmed' && catalog.models.some(option => option.id === key);
-          const restriction = catalog === undefined ? 'Consultando disponibilidad…'
-            : catalog?.catalog_status !== 'confirmed' ? 'Disponibilidad sin comprobar' : 'Modelo no seleccionable para este agente';
+          const denied = catalog?.catalog_status === 'confirmed' && !selectable;
+          const restriction = denied ? 'Modelo no seleccionable para este agente' : 'Disponibilidad sin comprobar';
           return (
             <button
               key={a.id}
-              disabled={already || busy || !selectable}
+              disabled={already || busy || denied}
+              data-model-availability={selectable ? 'selectable' : denied ? 'denied' : 'unknown'}
               title={already ? t('gateway.models.alreadyAssigned', { agent: a.display_name }) : selectable ? undefined : restriction}
               onClick={() => { onAssign(a); setOpen(false); }}
               style={{
@@ -116,7 +126,11 @@ export function AssignAgentButton({ agents, model, assignedAgentIds, disabled, d
                 cursor: already || busy ? 'default' : 'pointer',
                 fontFamily: 'var(--font-sans)',
               }}
-              onMouseEnter={(e) => { if (!already && !busy) e.currentTarget.style.background = 'var(--surface-hover)'; }}
+              onFocus={() => readAgent(a.id)}
+              onMouseEnter={(e) => {
+                readAgent(a.id);
+                if (!already && !busy && !denied) e.currentTarget.style.background = 'var(--surface-hover)';
+              }}
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} size={20} title={a.display_name} />

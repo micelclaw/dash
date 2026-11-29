@@ -19,15 +19,13 @@ import type { CatalogModel, ModelTestResult } from '../../types';
 import { PROVIDER_COLORS } from './constants';
 import { ActionButton, AaLinkButton, ModelMetaCluster, Slot, TestButton, TestResultPill } from './buttons';
 
-export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, onHover, mutatingModel, isAdding, addProgress, onAdd, onRemove, removalQueued, removalInflight, onUndoRemove, onConfigure, onEdit, onDeleteFromDisk, testResult, isTesting, onTest, assignment }: {
+export function CatalogRow({ model, providerHasCredential, isMobile, mutatingModel, isAdding, addProgress, onAdd, onRemove, onUndoRemove, onConfigure, onEdit, onDeleteFromDisk, testResult, isTesting, onTest, assignment }: {
   model: CatalogModel;
   /** LA señal de auth del provider (overview.has_credential). Gobierna el gate
    *  +Add vs "Configure provider" y el badge de la fila. NO usar
    *  `model.available` para auth: ese flag significa "modelo destacado". */
   providerHasCredential: boolean;
   isMobile: boolean;
-  isHovered: boolean;
-  onHover: (id: string | null) => void;
   mutatingModel: string | null;
   /** El +Add está en curso y carga el modelo en VRAM → la tarjeta entera se vuelve barra de carga. */
   isAdding: boolean;
@@ -35,14 +33,6 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
   addProgress: number;
   onAdd: (key: string) => void;
   onRemove: (key: string) => void;
-  /** GM3: el Remove del catálogo entra por la MISMA cola con debounce que el de
-   *  Configured → la fila se atenúa y ofrece Deshacer hasta el flush. */
-  removalQueued?: boolean;
-  /** GM3: el batch POST del borrado YA salió (hasta 90 s de vuelo). La fila sigue
-   *  atenuada, pero ya NO se puede deshacer: se muestra "Removing…" deshabilitado.
-   *  Sin esto la fila volvía a brillar con un «Remove» que `queueRemoveModel`
-   *  ignoraba por estar en vuelo — un botón muerto. */
-  removalInflight?: boolean;
   onUndoRemove?: (key: string) => void;
   onConfigure: (model: CatalogModel) => void;
   /** Set for user-managed (custom-api-*, ollama, vllm, sglang, lm-studio)
@@ -63,12 +53,15 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
   const isMutating = mutatingModel === model.key;
   const addOperation = useGatewayModelAddStore((state) => findModelAddEntry(state.modelAddOperations, model.key));
   const checkModelAdd = useGatewayModelAddStore((state) => state.checkModelAdd);
-  const removal = useGatewayStore(state => state.removalOperation);
   const checkRemoval = useGatewayStore(state => state.checkRemovalOperation);
   const modelIdentity = canonicalModelAddKey(model.key);
   const queuedForModel = useGatewayStore(state => !!modelIdentity && state.queuedRemovals.some(key => canonicalModelAddKey(key) === modelIdentity));
-  const removalForModel = modelIdentity && removal?.models.some(key => canonicalModelAddKey(key) === modelIdentity) ? removal : null;
-  const removalPending = removalQueued || queuedForModel || removalInflight || !!removalForModel;
+  const removalForModel = useGatewayStore(state => modelIdentity &&
+    state.removalOperation?.models.some(key => canonicalModelAddKey(key) === modelIdentity)
+    ? state.removalOperation : null);
+  const removalInflight = useGatewayStore(state => !!modelIdentity &&
+    state.inflightRemovals.some(key => canonicalModelAddKey(key) === modelIdentity));
+  const removalPending = queuedForModel || removalInflight || !!removalForModel;
   const configured = !['running', 'uncertain'].includes(addOperation?.state ?? '')
     && (model.configured || addOperation?.state === 'succeeded');
 
@@ -105,14 +98,14 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
       data-model-ref={modelIdentity ?? model.key}
       data-model-operation={removalPending ? 'removing' : addOperation?.state === 'running' ? 'adding' : undefined}
       aria-busy={removalPending || addOperation?.state === 'running' || undefined}
-      onMouseEnter={() => onHover(model.key)}
-      onMouseLeave={() => onHover(null)}
+      onMouseEnter={event => { event.currentTarget.style.background = "var(--surface-hover)"; }}
+      onMouseLeave={event => { event.currentTarget.style.background = "var(--card)"; }}
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: 14,
         padding: '10px 14px',
-        background: isHovered ? 'var(--surface-hover)' : 'var(--card)',
+        background: 'var(--card)',
         border: `1px solid ${configured ? '#10b98130' : 'var(--border)'}`,
         borderRadius: 'var(--radius-md)',
         transition: 'var(--transition-fast)',
@@ -120,7 +113,7 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
         // Encolado para borrar: atenuada mientras dura la ventana de Deshacer
         // (mismo lenguaje visual que la fila de Configured) y TAMBIÉN mientras
         // el batch está en vuelo (GM3) — si no, la fila revive a media operación.
-        opacity: removalQueued || removalInflight ? 0.45 : 1,
+        opacity: queuedForModel || removalInflight ? 0.45 : 1,
       }}
     >
       {/* Provider icon */}
@@ -283,7 +276,7 @@ export function CatalogRow({ model, providerHasCredential, isMobile, isHovered, 
                 variant="secondary"
                 title="Removing… — el borrado ya salió al servidor, no se puede deshacer"
               />
-            ) : (removalQueued || queuedForModel) && onUndoRemove ? (
+            ) : queuedForModel && onUndoRemove ? (
               <ActionButton
                 icon={<Undo2 size={12} />}
                 label="Deshacer"

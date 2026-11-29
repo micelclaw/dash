@@ -416,7 +416,7 @@ function observeModelClock(time: number | undefined) {
 }
 
 export async function newModelRequestId(read: () => Promise<{ server_time_ms: number }>) {
-  if (!modelClock || performance.now() - modelClock.sampledAt >= 30_000) {
+  if (!modelClock || performance.now() - modelClock.sampledAt >= 120_000) {
     modelClock = undefined;
     const clock = await read();
     observeModelClock(clock.server_time_ms);

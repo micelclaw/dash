@@ -55,7 +55,9 @@ export function Component() {
   const [openingControlUi, setOpeningControlUi] = useState(false);
   const controlUiOpening = useRef(false);
 
-  const { fetchSnapshot, statusLoading } = useGatewayStore();
+  const fetchSnapshot = useGatewayStore(state => state.fetchSnapshot);
+  const statusLoading = useGatewayStore(state => state.statusLoading);
+  const hasStatus = useGatewayStore(state => Boolean(state.status));
   const nativeTab = initialTab === 'sessions' || initialTab === 'cron' ? initialTab : null;
   const selectedKey = nativeTab === 'sessions' ? searchParams.get('session_key') : null;
   const selectedId = nativeTab === 'sessions' ? searchParams.get('session_id') : null;
@@ -111,7 +113,7 @@ export function Component() {
     }
   }, []);
 
-  if (needsLegacyAvailability && statusLoading && !useGatewayStore.getState().status) {
+  if (needsLegacyAvailability && statusLoading && !hasStatus) {
     return (
       <div style={{
         display: 'flex',

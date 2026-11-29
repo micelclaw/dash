@@ -35,8 +35,6 @@ interface ProviderModelsViewProps {
   discoveredModels: gwService.DiscoveredModel[];
   discovering: boolean;
   discoverError: string | null;
-  hoveredRow: string | null;
-  onHover: (id: string | null) => void;
   mutatingModel: string | null;
   addingKey: string | null;
   addProgress: number;
@@ -44,12 +42,6 @@ interface ProviderModelsViewProps {
   onAddModel: (key: string) => void;
   onAddCustomModelDirect: (provider: string, modelId: string) => void;
   onRemoveModel: (key: string) => void;
-  /** GM3: claves con borrado ENCOLADO (ventana de Deshacer del gateway.store) —
-   *  la fila del catálogo se atenúa igual que la de Configured. */
-  queuedRemovals: string[];
-  /** GM3: claves cuyo borrado YA salió en el batch POST (hasta 90 s). Siguen
-   *  atenuadas y SIN Deshacer — antes revivían con un «Remove» muerto. */
-  inflightRemovals: string[];
   onUndoRemove: (key: string) => void;
   onConfigure: (model: CatalogModel) => void;
   onEditOllama: (key: string) => void;
@@ -65,9 +57,9 @@ interface ProviderModelsViewProps {
 
 export function ProviderModelsView({
   provider, entry, isMobile, search, catalog, filteredCatalog, customProviderIds,
-  discoveredModels, discovering, discoverError, hoveredRow, onHover,
+  discoveredModels, discovering, discoverError,
   mutatingModel, addingKey, addProgress, onBack, onAddModel, onAddCustomModelDirect,
-  onRemoveModel, queuedRemovals, inflightRemovals, onUndoRemove, onConfigure, onEditOllama, onEditCustomModel, onDeleteFromDisk, onOpenAddOllama,
+  onRemoveModel, onUndoRemove, onConfigure, onEditOllama, onEditCustomModel, onDeleteFromDisk, onOpenAddOllama,
   modelTests, testingModels, onTestModel, renderAssignment,
 }: ProviderModelsViewProps) {
   const { t } = useI18n();
@@ -260,13 +252,9 @@ export function ProviderModelsView({
               model={model}
               providerHasCredential={hasCredential}
               isMobile={isMobile}
-              isHovered={hoveredRow === model.key}
-              onHover={onHover}
               mutatingModel={mutatingModel}
               isAdding={addingKey === model.key}
               addProgress={addProgress}
-              removalQueued={queuedRemovals.includes(model.key)}
-              removalInflight={inflightRemovals.includes(model.key)}
               onUndoRemove={onUndoRemove}
               testResult={modelTests[model.key] ?? null}
               isTesting={testingModels.includes(model.key)}

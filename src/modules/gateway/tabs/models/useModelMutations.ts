@@ -10,7 +10,7 @@
  * https://micelclaw.com
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import * as gwService from '@/services/gateway.service';
 import { updateAgentModel } from '@/services/agents-admin.service';
@@ -19,10 +19,11 @@ import type { GatewayModel, CatalogModel } from '../../types';
 import { describeCredentialError, isProviderNotAuthenticated, providerFromAuthError } from '../../lib/credential-errors';
 import { canonicalModelAddKey, useGatewayModelAddStore } from '@/stores/gateway-model-add.store';
 import { useAuthStore } from '@/stores/auth.store';
+import { useGatewayStore } from '@/stores/gateway.store';
 
 // Mutaciones de modelos (asignar a agente, add, remove, borrado en disco) +
 // el estado de progreso asociado. La UI del tab solo consume handlers y flags.
-export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomProviders, onNeedsCredential, onAgentModelChanged }: {
+export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomProviders, onNeedsCredential }: {
   addModel: (key: string) => Promise<void>;
   /** Encola la retirada con recibo en gateway.store. */
   queueRemoveModel: (key: string) => void;
@@ -31,7 +32,6 @@ export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomP
   /** 409 PROVIDER_NOT_AUTHENTICATED al añadir/asignar un modelo → el tab abre
    *  el formulario de pegar-key de ese provider. */
   onNeedsCredential?: (provider: string) => void;
-  onAgentModelChanged: (agentId: string, model: string) => void;
 }) {
   const [mutatingModel, setMutatingModel] = useState<string | null>(null);
   // El progreso de alta pertenece al store y es independiente por modelo.
@@ -40,8 +40,6 @@ export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomP
   const addingKey: string | null = null;
   const addProgress = 0;
   // Asignación modelo→agente en vuelo (spinner en la fila del popover).
-  const activeAssignments = useRef(new Set<string>());
-  const [assigning, setAssigning] = useState<Record<string, string>>({});
 
   // El editor custom necesita la definición recién guardada, pero ese
   // enriquecimiento no retrasa la confirmación de la fila.
@@ -54,14 +52,13 @@ export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomP
 
   const handleAssignAgent = async (agent: ManagedAgent, model: GatewayModel) => {
     const key = canonicalModelAddKey(model.id || `${model.provider}/${model.model}`);
-    if (!key || activeAssignments.current.has(agent.id)) return;
+    if (!key || useGatewayStore.getState().agentModelAssignments[agent.id]) return;
     const owner = useAuthStore.getState().sessionGeneration;
-    activeAssignments.current.add(agent.id);
-    setAssigning(state => ({ ...state, [agent.id]: key }));
+    useGatewayStore.setState(state => ({ agentModelAssignments: { ...state.agentModelAssignments, [agent.id]: key } }));
     try {
       const result = await updateAgentModel(agent.id, key);
       if (useAuthStore.getState().sessionGeneration !== owner || result.id !== agent.id) return;
-      onAgentModelChanged(result.id, result.model);
+      useGatewayStore.setState(state => ({ agentModels: { ...state.agentModels, [result.id]: result.model } }));
       if (result.write_receipt.pending) toast.info('Asignación guardada. Aplicación pendiente en Gateway.');
       else toast.success(`${model.model || key} asignado a ${agent.display_name}. Aplica a sesiones nuevas.`);
     } catch (err) {
@@ -72,8 +69,9 @@ export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomP
         toast.error(describeCredentialError(err, 'No se pudo asignar el modelo'));
       }
     } finally {
-      activeAssignments.current.delete(agent.id);
-      setAssigning(state => Object.fromEntries(Object.entries(state).filter(([id]) => id !== agent.id)));
+      if (useAuthStore.getState().sessionGeneration === owner) useGatewayStore.setState(state => ({
+        agentModelAssignments: Object.fromEntries(Object.entries(state.agentModelAssignments).filter(([id]) => id !== agent.id)),
+      }));
     }
   };
 
@@ -143,7 +141,7 @@ export function useModelMutations({ queueRemoveModel, fetchCatalog, fetchCustomP
   };
 
   return {
-    mutatingModel, addingKey, addProgress, assigning,
+    mutatingModel, addingKey, addProgress,
     handleAssignAgent, handleAddModel, handleRemoveModel,
     handleDeleteFromDisk, handleAddCustomModelDirect,
   };
