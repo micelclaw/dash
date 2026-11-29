@@ -10,6 +10,7 @@ type Delivery = Readonly<{ item: ChatQueueItem; terminal?: boolean } & (
   { state: 'admitted'; admission: ChatAdmission }
 )>;
 type AdmissionDeps = {
+  reserve?: (item: ChatQueueItem) => boolean;
   send: (item: ChatQueueItem) => boolean;
   readReceipt: (item: ChatQueueItem, signal: AbortSignal) => Promise<unknown>;
   deadlineMs: number;
@@ -130,6 +131,7 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
       const existing = deliveries.get(key);
       if (!sameChatSendScope(item.scope, scope) || existing && existing.state !== 'rejected' &&
         !(existing.state === 'admitted' && existing.terminal)) return false;
+      if (deps.reserve && !deps.reserve(item)) return false;
       const pending = { item, state: 'waiting-ack' } as const;
       set(key, pending);
       if (!deps.send(item)) {

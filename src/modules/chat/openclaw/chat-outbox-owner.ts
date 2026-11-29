@@ -2,6 +2,7 @@
  * e31bbf0 · chat-outbox-owner.ts and chat-send-delivery.ts.
  */
 import { api } from '@/services/api';
+import { toast } from 'sonner';
 import { confirmChatDraft, restoreRejectedChatDraft, type ChatDraftSubmission } from '@/lib/chat-composer-draft';
 import { useAuthStore } from '@/stores/auth.store';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
@@ -43,6 +44,23 @@ function forgetPending(item: ChatQueueItem) {
   } catch { /* In-memory delivery still settles. */ }
 }
 
+function reservePending(item: ChatQueueItem): boolean {
+  try {
+    const key = pendingKey(item.scope);
+    if (sessionStorage.getItem(key) !== null) {
+      toast.error('Todavía hay un envío por comprobar en esta conversación.');
+      return false;
+    }
+    const pending: PendingSubmission = { id: item.id, status: item.goalIssuedAt === undefined && item.text.trim() === '/status',
+      ...(item.goalIssuedAt !== undefined && { goal: { objective: item.text, issuedAt: item.goalIssuedAt } }) };
+    sessionStorage.setItem(key, JSON.stringify(pending));
+    return true;
+  } catch {
+    toast.error('No se pudo guardar el intento de envío. El borrador se conserva.');
+    return false;
+  }
+}
+
 export const nativeChatQueue = createChatTurnQueue(typeof window === 'undefined' ? undefined : {
   getItem: key => sessionStorage.getItem(key),
   setItem: (key, value) => sessionStorage.setItem(key, value),
@@ -50,6 +68,7 @@ export const nativeChatQueue = createChatTurnQueue(typeof window === 'undefined'
 });
 export const nativeChatOutbox = createChatOutboxAdmissions({
   deadlineMs: 10000,
+  reserve: reservePending,
   onSettled: forgetPending,
   onAdmitted(item) {
     const actor = useAuthStore.getState().user;
@@ -113,12 +132,7 @@ function submitItem(item: ChatQueueItem, scope: ChatSendScope) {
   const previous = nativeChatOutbox.snapshot(scope);
   scopes.set(item.id, scope);
   if (nativeChatOutbox.begin(item, scope)) {
-    try {
-      const pending: PendingSubmission = { id: item.id, status: item.goalIssuedAt === undefined && item.text.trim() === '/status',
-        ...(item.goalIssuedAt !== undefined && { goal: { objective: item.text, issuedAt: item.goalIssuedAt } }) };
-      sessionStorage.setItem(pendingKey(scope), JSON.stringify(pending));
-    } catch { /* Safe read-only recovery is still available while mounted. */ }
-    if (previous) scopes.delete(previous.item.id);
+    if (previous && previous.item.id !== item.id) scopes.delete(previous.item.id);
     return true;
   }
   scopes.delete(item.id);

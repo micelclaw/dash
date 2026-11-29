@@ -94,6 +94,39 @@ test('a lost terminal frame is settled only by a matching durable Gateway result
   owner.clear();
 });
 
+test('transport starts only after the receipt identity is reserved and clears it on local refusal', () => {
+  const item = captureOrdinaryChatSend({}, scope, input)!;
+  const events: string[] = [];
+  let writable = false;
+  let reserved: string | undefined;
+  const owner = createChatOutboxAdmissions({ deadlineMs: 200,
+    reserve: candidate => {
+      events.push('reserve');
+      if (writable) reserved = candidate.id;
+      return writable;
+    },
+    send: candidate => {
+      assert.equal(reserved, candidate.id);
+      events.push('transport');
+      return false;
+    },
+    onSettled: candidate => {
+      assert.equal(reserved, candidate.id);
+      reserved = undefined;
+      events.push('release');
+    },
+    readReceipt: async () => undefined,
+  });
+  assert.equal(owner.begin(item, scope), false);
+  assert.deepEqual(events, ['reserve']);
+  assert.equal(owner.snapshot(scope), undefined);
+  writable = true;
+  assert.equal(owner.begin(item, scope), false);
+  assert.deepEqual(events, ['reserve', 'reserve', 'transport', 'release']);
+  assert.equal(owner.snapshot(scope)?.state, 'rejected');
+  assert.equal(reserved, undefined);
+});
+
 test('reconnection during a receipt read schedules one follow-up for the same attempt', async () => {
   const item = captureOrdinaryChatSend({}, scope, input)!;
   const reads: { signal: AbortSignal; finish: (value: unknown) => void }[] = [];
