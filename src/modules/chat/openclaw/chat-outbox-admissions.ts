@@ -17,6 +17,7 @@ type AdmissionDeps = {
   onAdmitted?: (item: ChatQueueItem) => void;
   onRejected?: (item: ChatQueueItem) => void;
   onSettled?: (item: ChatQueueItem) => void;
+  onRecoveredTerminal?: (item: ChatQueueItem, admission: ChatAdmission) => void;
 };
 type ReceiptRead = { controller: AbortController; readAgain?: true };
 
@@ -109,12 +110,18 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
           rejection.conversation_id === scope.conversationId && rejection.native_session_id === scope.sessionId) {
           return observeRejection(scope, newest.item.id, runtimeChangedNotice);
         }
-        return observeReceipt(scope, evidence);
+        if (!observeReceipt(scope, evidence)) return false;
+        const resolved = deliveries.get(key);
+        if (resolved?.item === newest.item && resolved.state === 'admitted' && resolved.terminal) {
+          deps.onRecoveredTerminal?.(resolved.item, resolved.admission);
+        }
+        return true;
       }
       if (newest.state !== 'admitted' || newest.terminal || typeof evidence !== 'object' || evidence === null ||
         !('committed_result' in evidence) || evidence.committed_result !== true ||
         matchChatAdmission(newest.item, scope, evidence)?.runId !== newest.admission.runId) return false;
       set(key, { ...newest, terminal: true });
+      deps.onRecoveredTerminal?.(newest.item, newest.admission);
       return true;
     } catch {
       return false;

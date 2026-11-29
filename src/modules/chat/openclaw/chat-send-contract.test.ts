@@ -83,17 +83,25 @@ test('a lost terminal frame is settled only by a matching durable Gateway result
   const terminal = { run_id: 'registered', session_id: scope.sessionId };
   let receipt = projectChatReceipt(item, { id: item.id, admission, terminal: { ...terminal, run_id: 'other' } }, false);
   let sends = 0;
-  const owner = createChatOutboxAdmissions({ deadlineMs: 5000, send: () => { sends++; return true; }, readReceipt: async () => receipt });
+  const recovered: string[] = [];
+  const owner = createChatOutboxAdmissions({ deadlineMs: 5000, send: () => { sends++; return true; }, readReceipt: async () => receipt,
+    onRecoveredTerminal: (turn, result) => {
+      assert.equal(turn.id, item.id);
+      recovered.push(result.runId);
+    } });
   assert.equal(owner.begin(item, scope), true);
   assert.equal(owner.observeTerminal(scope, item.id, 'other-core-run'), false);
   assert.equal(owner.observeReceipt(scope, { ...admitted, run_id: 'core-run' }), true);
   assert.equal(owner.observeTerminal(scope, item.id, 'other-core-run'), false);
   assert.equal(await owner.reconcile(scope), false);
   assert.equal(owner.snapshot(scope)?.terminal, false);
+  assert.deepEqual(recovered, []);
   assert.equal(projectChatReceipt(item, { id: item.id, admission: { ...admission, session_id: 'other' }, terminal }, false), undefined);
   receipt = projectChatReceipt(item, { id: item.id, admission, terminal }, false);
   assert.equal(await owner.reconcile(scope), true);
   assert.equal(owner.snapshot(scope)?.terminal, true);
+  assert.equal(await owner.reconcile(scope), false);
+  assert.deepEqual(recovered, ['registered']);
   assert.equal(sends, 1);
   owner.clear();
 });

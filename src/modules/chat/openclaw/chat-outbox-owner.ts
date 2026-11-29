@@ -86,6 +86,13 @@ export const nativeChatOutbox = createChatOutboxAdmissions({
     nativeChatQueue.hold(item.scope, item.id, crypto.randomUUID());
     scopes.delete(item.id);
   },
+  onRecoveredTerminal(item, admission) {
+    const { scope } = item;
+    const stream = useChatStore.getState().streams.get(scope.conversationId);
+    // The receipt closes its own run. An independently started run keeps the queue parked.
+    if (stream && (stream.nativeSessionId !== scope.sessionId || stream.gatewayRunId !== admission.runId)) return;
+    dispatchNextNativeTurn(scope);
+  },
   send: item => useWebSocketStore.getState().send('chat.send', {
     conversation_id: item.scope.conversationId,
     expected_native_session_id: item.scope.sessionId,
