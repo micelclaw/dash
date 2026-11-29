@@ -2,7 +2,7 @@
  * e31bbf0 · chat-sidebar-file-view.tsx, chat-sidebar-file-chrome.tsx,
  * chat-file-reader-controls.ts and chat-sidebar-attachment.tsx.
  */
-import { ArrowDown, ArrowUp, Code, Copy, Download, FileText, FolderSearch, MoreHorizontal, PanelLeft, Paperclip, Pencil, Search, WrapText, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Code, Copy, Download, Eye, FileText, FolderSearch, MoreHorizontal, PanelLeft, Paperclip, Pencil, Search, WrapText, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { toast } from 'sonner';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
@@ -46,6 +46,15 @@ type FileViewProps = {
 
 type ReadResult = { key: string; file?: ChatFilePreview; error?: string };
 type FileAction = 'mode' | 'find' | 'wrap' | 'highlight' | 'edit' | 'download' | 'attach' | 'reveal' | 'copy-path' | 'copy-content';
+type FileActionEntry = { id: FileAction | ChatFileReaderMode; label: string; icon: typeof MoreHorizontal;
+  pressed?: boolean; disabled?: boolean; radio?: boolean };
+const fileReadingModes = [
+  { id: 'reading', label: 'Vista previa', icon: Eye },
+  { id: 'highlighted', label: 'Código fuente con resaltado', icon: Code },
+  { id: 'plain', label: 'Código fuente sin resaltado', icon: FileText },
+] as const;
+const compactActionOrder: readonly FileAction[] =
+  ['attach', 'mode', 'highlight', 'wrap', 'edit', 'find', 'copy-path', 'reveal', 'copy-content', 'download'];
 const ChatWorkspaceSourceEditor = lazy(() => import('./chat-workspace-source-editor'));
 const ChatHtmlPreview = lazy(() => import('./chat-html-preview'));
 const ChatPdfPreview = lazy(() => import('./chat-sidebar-pdf-preview'));
@@ -287,12 +296,19 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       }
     });
   }, [attach, presented]);
-  const actions: { id: FileAction; label: string; icon: typeof MoreHorizontal; pressed?: boolean; disabled?: boolean }[] = file ? [
+  const readingMode = source || findOpen ? highlight ? 'highlighted' : 'plain' : 'reading';
+  const currentReadingMode = fileReadingModes.find(mode => mode.id === readingMode)!;
+  const modeOptions = fileReadingModes.map(mode => ({
+    ...mode, radio: true, pressed: mode.id === readingMode, disabled: Boolean(draft),
+  }));
+  const actions: (FileActionEntry & { id: FileAction })[] = file ? [
     ...(formatted ? [{ id: 'mode' as const, label: source || findOpen ? 'Vista previa' : 'Fuente', icon: source || findOpen ? FileText : Code,
       pressed: source || findOpen, disabled: Boolean(draft) }] : []),
     ...(searchableText !== undefined ? [{ id: 'find' as const, label: 'Buscar', icon: Search, pressed: findOpen }] : []),
-    ...(textSource ? [{ id: 'wrap' as const, label: 'Ajustar líneas', icon: WrapText, pressed: wrap },
-      { id: 'highlight' as const, label: 'Resaltado de sintaxis', icon: Code, pressed: highlight, disabled: findOpen || Boolean(draft) }] : []),
+    ...(text !== undefined ? [{ id: 'wrap' as const, label: 'Ajustar líneas', icon: WrapText, pressed: wrap,
+      disabled: !textSource && !canEditDraft }] : []),
+    ...(textSource ? [{ id: 'highlight' as const, label: 'Resaltado de sintaxis', icon: Code, pressed: highlight,
+      disabled: findOpen || Boolean(draft) }] : []),
     ...(file.edit_revision && file.edit_identity && !draft && text !== undefined ? [{ id: 'edit' as const, label: 'Editar', icon: Pencil }] : []),
     ...(file.downloadable !== false ? [{ id: 'download' as const, label: 'Descargar', icon: Download }] : []),
     ...(attach && file.downloadable !== false ? [{ id: 'attach' as const, label: 'Adjuntar', icon: Paperclip, disabled: attaching }] : []),
@@ -302,9 +318,21 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   ] : [];
   const mobileReadingActions = draft ? [] : (['mode', 'edit', 'find'] as const)
     .map(id => actions.find(action => action.id === id)).filter(action => action !== undefined);
-  function run(id: FileAction) {
+  const compactMenuActions = compactActionOrder.flatMap<FileActionEntry>(id => {
+    if (markdown && id === 'mode') return modeOptions;
+    if (markdown && id === 'highlight' || !narrow && id === 'download') return [];
+    const action = actions.find(entry => entry.id === id);
+    return action ? [action] : [];
+  });
+  function run(id: FileActionEntry['id']) {
     switch (id) {
       case 'mode': setReaderMode({ location, request: requestedMode, source: !(source || findOpen), highlight }); closeFind(false); break;
+      case 'reading':
+      case 'highlighted':
+      case 'plain':
+        setReaderMode({ location, request: requestedMode, source: id !== 'reading', highlight: id === 'reading' ? highlight : id === 'highlighted' });
+        closeFind(false);
+        break;
       case 'find':
         if (findOpen) closeFind(true);
         else { setQuery(''); setMatchIndex(0); setFind({ request: requestedMode }); }
@@ -322,6 +350,14 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       case 'copy-content': if (text !== undefined) copy(draft?.content ?? text); break;
     }
   }
+  const menuAction = ({ id, label, icon: Icon, pressed, disabled, radio }: FileActionEntry) =>
+    <DropdownMenuItem key={id} disabled={disabled} role={radio ? 'menuitemradio' : pressed !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+      aria-checked={pressed} onSelect={() => {
+        if (id === 'find' && !findOpen) findFromMenu.current = true;
+        run(id);
+      }}>
+      <Icon size={15} aria-hidden="true" />{label}{radio && pressed && <Check size={14} aria-hidden="true" className="ms-auto" />}
+    </DropdownMenuItem>;
   return <section className="chat-workspace-file" aria-label={file?.name ?? artifact?.name ?? path.split('/').at(-1)}
     onKeyDownCapture={event => {
       if (!presented || searchableText === undefined || !event.currentTarget.contains(event.target as Node) ||
@@ -356,14 +392,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
             event.preventDefault();
             requestAnimationFrame(() => findField.current?.focus({ preventScroll: true }));
           }}>
-            {(narrow ? actions.filter(action => !mobileReadingActions.includes(action)) : actions.filter(({ id }) => id !== 'download'))
-              .map(({ id, label, icon: Icon, pressed, disabled }) => <DropdownMenuItem key={id} disabled={disabled}
-              role={pressed !== undefined ? 'menuitemcheckbox' : 'menuitem'} aria-checked={pressed} onSelect={() => {
-                if (id === 'find' && !findOpen) findFromMenu.current = true;
-                run(id);
-              }}>
-              <Icon size={15} aria-hidden="true" />{label}
-            </DropdownMenuItem>)}
+            {compactMenuActions.map(menuAction)}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>}
@@ -371,7 +400,13 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     {!ready && <p role="status">Cargando archivo…</p>}
     {ready?.error && <p role="alert">{ready.error} <button type="button" className="btn" onClick={() => setReadEpoch(value => value + 1)}>Volver a intentar</button></p>}
     {file && !narrow && <div className="chat-workspace-file__actions chat-workspace-file__actions--wide" role="group" aria-label="Acciones del archivo">
-      {actions.map(({ id, label, icon: Icon, pressed, disabled }) => <button type="button" key={id} aria-pressed={pressed}
+      {markdown && <DropdownMenu>
+        <DropdownMenuTrigger asChild><button type="button" disabled={Boolean(draft)} aria-label={`Modo de lectura: ${currentReadingMode.label}`}>
+          <currentReadingMode.icon size={15} aria-hidden="true" />{currentReadingMode.label}<ChevronDown size={13} aria-hidden="true" />
+        </button></DropdownMenuTrigger>
+        <DropdownMenuContent aria-label="Modo de lectura" align="start">{modeOptions.map(menuAction)}</DropdownMenuContent>
+      </DropdownMenu>}
+      {actions.filter(({ id }) => !markdown || id !== 'mode' && id !== 'highlight').map(({ id, label, icon: Icon, pressed, disabled }) => <button type="button" key={id} aria-pressed={pressed}
         ref={id === 'find' ? findAction : undefined}
         disabled={disabled} onClick={() => run(id)}><Icon size={15} aria-hidden="true" />{label}</button>)}
     </div>}
