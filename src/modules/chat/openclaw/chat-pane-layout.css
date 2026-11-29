@@ -725,15 +725,16 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-sm);
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 14%, var(--surface));
 }
 .chat-subagents__detail-pane > p { padding: 12px; color: var(--text-muted); }
 .chat-subagents__transcript {
   flex: 1 1 auto; min-height: 0; overflow: auto; padding: 22px clamp(14px, 9%, 42px) 20px;
   overscroll-behavior-y: contain;
 }
-.chat-subagents__transcript.chat-thread .chat-group.user { --chat-message-column-max: 76%; padding-inline: 0; }
+.chat-subagents__transcript.chat-thread { padding-inline: clamp(14px, 8%, 36px); }
+.chat-subagents__transcript.chat-thread .chat-group.user { padding-inline: 0; }
 .chat-subagents__transcript.chat-thread .chat-group-footer { max-width: 100%; gap: 4px; flex-wrap: wrap; }
 
 .chat-side-panel-host > header .tabstrip-tab { color: var(--text-muted); font-size: 12px; border-radius: var(--radius-md); }
