@@ -104,10 +104,12 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
       if (!ownsRequest()) return;
       active = undefined;
       const previous = state.snapshot;
-      const snapshot = previous?.session_id === result.session_id && previous.session_key === result.session_key &&
+      const sameScope = previous?.session_id === result.session_id && previous.session_key === result.session_key && previous.access === result.access;
+      if (!sameScope) hidden = undefined;
+      const snapshot = sameScope &&
         observedMarkerVersion !== markerVersion ? { ...result, session_read_marker: previous.session_read_marker,
           session_attention: previous.session_attention } : result;
-      const retained = extended && previous?.session_id === snapshot.session_id
+      const retained = extended && sameScope
         ? prependRetainedPrefix(previous.history.messages, snapshot.history.messages) : undefined;
       if (retained && previous) {
         publish({ phase: 'committed', snapshot: { ...snapshot, history: { ...snapshot.history, messages: retained,
@@ -151,7 +153,7 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
       if (activeOlder !== request || request.signal.aborted) return false;
       const sameSession = (page: NativeChatStartup) => page.session_id === snapshot.session_id && page.session_key === snapshot.session_key;
       if (!sameSession(first)) {
-        publish({ phase: 'committed', snapshot, older: 'failed' });
+        publish({ ...state, older: 'failed' });
         return false;
       }
       const cursor = 'cursor' in boundary ? boundary.cursor : first.history.olderCursor;
@@ -159,12 +161,14 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
         ? await readOlder(route.conversationId, { cursor, sessionId: snapshot.session_id }, request.signal) : first;
       if (activeOlder !== request || request.signal.aborted) return false;
       if (!sameSession(page) || cursor !== undefined && page.history.olderCursor === cursor) {
-        publish({ phase: 'committed', snapshot, older: 'failed' });
+        publish({ ...state, older: 'failed' });
         return false;
       }
+      const current = state.snapshot;
+      if (!current || !sameSession(current)) return false;
       extended = true;
-      publish({ phase: 'committed', snapshot: { ...snapshot, history: { ...snapshot.history,
-        messages: prependUniqueNativeMessages(page.history.messages, snapshot.history.messages),
+      publish({ ...state, older: undefined, snapshot: { ...current, history: { ...current.history,
+        messages: prependUniqueNativeMessages(page.history.messages, current.history.messages),
         olderCursor: page.history.olderCursor, hasMore: page.history.hasMore } } });
       return true;
     } catch (error: unknown) {
@@ -174,7 +178,7 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
         refresh();
         return false;
       }
-      publish(failedRead(error) ? { phase: 'denied' } : { phase: 'committed', snapshot, older: 'failed' });
+      publish(failedRead(error) ? { phase: 'denied' } : { ...state, older: 'failed' });
       return false;
     } finally {
       if (activeOlder === request) {

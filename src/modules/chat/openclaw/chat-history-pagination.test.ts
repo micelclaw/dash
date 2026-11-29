@@ -165,6 +165,48 @@ test('older history keeps distinct siblings, consumes a boundary once and surviv
   assert.deepEqual(owner.snapshot().snapshot?.history.messages, [final]);
 });
 
+test('reconnection retains previously loaded pages only for the same session key and access', async () => {
+  for (const updated of [{ session_key: 'agent:other:webchat:conversation', access: 'owner' }, { session_key, access: 'viewer' }] as const) {
+    const earlier = row('earlier', 'Páginas del ámbito anterior');
+    const overlap = row('tail', 'Mensajes confirmados en ambos ámbitos');
+    let newest: NativeChatStartup = { ...snapshot('physical', [overlap], 'before'), access: 'owner' };
+    const owner = createChatHistoryOwner(route, async () => newest,
+      async () => ({ ...snapshot('physical', [earlier]), access: 'owner' }));
+    owner.present({ epoch: 1, connected: true, presented: true });
+    await Promise.resolve();
+    assert.equal(await owner.loadOlder(), true);
+    assert.deepEqual(owner.snapshot().snapshot?.history.messages, [earlier, overlap]);
+    owner.present({ epoch: 1, connected: false, presented: true });
+    newest = { ...snapshot('physical', [overlap], 'fresh-cursor'), ...updated };
+    owner.present({ epoch: 1, connected: true, presented: true });
+    await Promise.resolve();
+    assert.deepEqual(owner.snapshot().snapshot, newest);
+    owner.dispose();
+  }
+});
+
+test('a delayed older page preserves the latest read marker on success and on failure', async () => {
+  for (const fails of [false, true]) {
+    const unread = { unread: true, markedAt: 42, revision: 'r1' };
+    const read = { unread: false, markedAt: null, revision: 'r2' };
+    const latest = row('tail', 'Último mensaje');
+    const earlier = row('earlier', 'Mensaje anterior');
+    const initial = { ...snapshot('physical', [latest], 'before'), session_read_marker: unread };
+    const page = Promise.withResolvers<NativeChatStartup>();
+    const owner = createChatHistoryOwner(route, async () => initial, () => page.promise);
+    owner.present({ epoch: 1, connected: true, presented: true });
+    await Promise.resolve();
+    const pending = owner.loadOlder();
+    owner.observeReadMarker(session_key, 'physical', read);
+    if (fails) page.reject(Object.assign(new Error('Consulta interrumpida'), { status: 503 }));
+    else page.resolve(snapshot('physical', [earlier]));
+    assert.equal(await pending, !fails);
+    assert.deepEqual(owner.snapshot().snapshot?.session_read_marker, read);
+    assert.deepEqual(owner.snapshot().snapshot?.history.messages, fails ? [latest] : [earlier, latest]);
+    owner.dispose();
+  }
+});
+
 test('message groups preserve sender, native boundaries and visible errors while filtering service acknowledgements', () => {
   const raw = [
     { ...row('1', 'uno'), senderLabel: 'Paco' },
