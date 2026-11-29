@@ -173,6 +173,8 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     if (draftKey) writeChatDraft(draftKey, { ...readChatDraft(draftKey), text });
   };
   const delivery = useSyncExternalStore(nativeChatOutbox.subscribe, () => allowed ? nativeChatOutbox.snapshot(scope) : undefined);
+  const draftNeedsCleanup = delivery?.state === 'admitted' && delivery.terminal && draft.submission?.id === delivery.item.id &&
+    draft.submission.nativeSessionId === scope?.sessionId;
   const queued = useSyncExternalStore(nativeChatQueue.subscribe, () => allowed ? nativeChatQueue.read(scope) : emptyQueue);
   const live = useChatStore(state => scope && state.streams.get(scope.conversationId));
   const activeRun = allowed && scope && live?.nativeSessionId === scope.sessionId ? live.runId : undefined;
@@ -437,11 +439,15 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     </section>}
     {delivery?.state === 'rejected' && delivery.item.goalIssuedAt === undefined && delivery.detail && <p role="alert">{delivery.detail}</p>}
     {scope && (delivery?.state === 'unconfirmed' && delivery.item.goalIssuedAt === undefined || !delivery && draft.submission ||
-      delivery?.state === 'admitted' && !delivery.terminal && !activeRun) && <div role="status">
-      {delivery?.state === 'admitted' ? 'Gateway admitió el envío. Falta confirmar el resultado.' : 'Aún no se pudo confirmar el envío.'}
+      delivery?.state === 'admitted' && !delivery.terminal && !activeRun || draftNeedsCleanup) && <div role="status">
+      {draftNeedsCleanup ? 'El envío se confirmó. Falta actualizar el borrador.' :
+        delivery?.state === 'admitted' ? 'Gateway admitió el envío. Falta confirmar el resultado.' : 'Aún no se pudo confirmar el envío.'}
       {' '}<button type="button" className="btn" disabled={!connected}
-        onClick={() => void (draft.submission ? recoverNativeChatSubmission(scope, draft.submission) : nativeChatOutbox.reconcile(scope))}>
-        Comprobar el envío</button>
+        onClick={() => {
+          if (draftNeedsCleanup && typeof props.editorRef !== 'function') props.editorRef?.current?.focus({ preventScroll: true });
+          void (draft.submission ? recoverNativeChatSubmission(scope, draft.submission) : nativeChatOutbox.reconcile(scope));
+        }}>
+        {draftNeedsCleanup ? 'Actualizar borrador' : 'Comprobar el envío'}</button>
     </div>}</>} />;
 }
 

@@ -3,7 +3,7 @@
  */
 import { api } from '@/services/api';
 import { toast } from 'sonner';
-import { chatDraftKey, confirmChatDraft, restoreRejectedChatDraft, writeChatDraft,
+import { chatDraftKey, confirmChatDraft, readChatDraft, restoreRejectedChatDraft, writeChatDraft,
   type ChatDraft, type ChatDraftSubmission } from '@/lib/chat-composer-draft';
 import { useAuthStore } from '@/stores/auth.store';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
@@ -226,8 +226,13 @@ export function submitNativeGoal(scope: ChatSendScope, objective: string, getWor
 }
 
 export async function recoverNativeChatSubmission(scope: ChatSendScope, draft: ChatDraftSubmission) {
-  if (scope.principal !== currentPrincipal() || draft.nativeSessionId !== scope.sessionId ||
-    useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked) return false;
+  const actor = useAuthStore.getState().user;
+  if (!actor || !authorizedScope(scope) || draft.nativeSessionId !== scope.sessionId) return false;
+  const current = nativeChatOutbox.snapshot(scope);
+  if (current?.state === 'admitted' && current.item.id === draft.id) {
+    const cleaned = confirmChatDraft(actor.id, scope.conversationId, draft.id, scope.sessionId);
+    return current.terminal ? cleaned : await nativeChatOutbox.reconcile(scope) || cleaned;
+  }
   const item = captureOrdinaryChatSend({}, scope, { id: draft.id, text: draft.text, action: 'send',
     createdAt: draft.startedAt, ordinary: false });
   if (!item) return false;
@@ -236,13 +241,20 @@ export async function recoverNativeChatSubmission(scope: ChatSendScope, draft: C
 }
 
 export function observePendingNativeTurn(scope: ChatSendScope) {
-  if (!authorizedScope(scope)) return;
-  if (nativeChatOutbox.snapshot(scope)) {
+  const actor = useAuthStore.getState().user;
+  if (!actor || !authorizedScope(scope)) return;
+  const delivery = nativeChatOutbox.snapshot(scope);
+  if (delivery) {
+    if (delivery.state === 'admitted') confirmChatDraft(actor.id, scope.conversationId, delivery.item.id, scope.sessionId);
     void nativeChatOutbox.reconcile(scope, true);
     return;
   }
   const pending = readPending(scope);
-  if (!pending) return;
+  if (!pending) {
+    const draft = readChatDraft(chatDraftKey(actor.id, scope.conversationId, '')).submission;
+    if (draft) void recoverNativeChatSubmission(scope, draft);
+    return;
+  }
   const row = nativeChatQueue.read(scope).find(row => row.state === 'pending' && row.item.id === pending.id);
   const recovered = captureOrdinaryChatSend({}, scope, { id: pending.id, text: pending.goal?.objective ?? (pending.status ? '/status' : ''),
     action: 'send', createdAt: pending.goal?.issuedAt ?? 0, ordinary: false });

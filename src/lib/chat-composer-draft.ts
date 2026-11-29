@@ -56,9 +56,9 @@ export function confirmChatDraft(owner: string, conversation: string, submission
   const key = chatDraftKey(owner, conversation, '');
   const current = readChatDraft(key);
   if (current.submission?.id !== submissionId ||
-    current.submission.nativeSessionId && current.submission.nativeSessionId !== nativeSessionId) return;
+      current.submission.nativeSessionId && current.submission.nativeSessionId !== nativeSessionId) return false;
   const sent = current.submission;
-  writeChatDraft(key, {
+  return writeChatDraft(key, {
     text: current.text === sent.text ? '' : current.text,
     files: current.files.filter(file => !sent.files.includes(file.id)),
   });
