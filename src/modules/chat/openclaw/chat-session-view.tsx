@@ -411,6 +411,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
       if (!open) setProcessReturn(undefined);
     },
     processScope: hasSide ? scope : undefined,
+    processReadOnly: readOnly,
     processReturn: processReturn && processReturn.key === key ? processReturn.instanceId : undefined,
     openProcesses: hasSide ? (instanceId?: string) => {
       if (canOpenSessionResource()) selectSide({ slot: 'processes', processInstanceId: instanceId ?? null });

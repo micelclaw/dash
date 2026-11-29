@@ -8,6 +8,7 @@ import { clearNativeChatOutbox } from '@/modules/chat/openclaw/chat-outbox-owner
 import { clearChatFileDrafts } from '@/modules/chat/openclaw/chat-file-drafts';
 import { clearChatCompanionDrafts } from '@/modules/chat/openclaw/chat-companion-drafts';
 import { clearChatInputHistory } from '@/modules/chat/openclaw/chat-input-history';
+import { clearChatProcessStops } from '@/modules/chat/openclaw/chat-process-stop';
 
 function adoptSession(clearChat = false) {
   const s = useAuthStore.getState();
@@ -17,6 +18,7 @@ function adoptSession(clearChat = false) {
     clearChatInputHistory();
     clearChatFileDrafts();
     clearChatCompanionDrafts();
+    clearChatProcessStops();
   }
   if (clearChat) useChatStore.setState({ activeConversationId: null, conversations: [], conversationsGeneration: undefined, nativeTitles: new Map(), messages: new Map(), olderHistoryBefore: new Map(), unreadByConv: new Map(), streams: new Map(), streamingMessage: null, pendingDraft: null, bubbleMessage: null, backgroundRuns: new Map(), agents: [], agentsPrincipal: undefined });
   useChatWorkspaceStore.setState({ owner: s.user?.id ?? null, generation: s.sessionGeneration, byConversation: {} });

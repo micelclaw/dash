@@ -36,6 +36,10 @@
 .chat-details-processes__icon { flex: none; color: var(--text-muted); }
 .chat-details-processes__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-details-processes__view-all { margin-block-start: 4px; }
+.chat-details-processes__row { display: flex; flex-wrap: wrap; align-items: center; }
+.chat-details-processes__row > :first-child { flex: 1; min-width: 0; }
+.chat-details-processes__stop { flex: none; color: var(--danger); margin-inline-end: 6px; }
+.chat-details-processes__status { flex-basis: 100%; padding-inline: 8px; color: var(--text-muted); }
 .chat-details-people__row { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .chat-details-people__avatar {
   display: inline-grid; place-items: center; width: 19px; height: 19px;

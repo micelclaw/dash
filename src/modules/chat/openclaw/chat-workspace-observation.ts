@@ -42,7 +42,7 @@ function createObserver(client: ClawWebSocket) {
           const current = targets.get(targetKey(data.conversation_id, data.session_id, data.resource));
           if (!current) return;
           // A notification must reread from the server even if an earlier read is still loading.
-          if (current.resource === 'processes') reads.delete(readKey(current.scope));
+          if (current.resource === 'processes') invalidateSessionProcessesRead(current.scope);
           current.listeners.forEach(notify => notify());
         });
         const offPullRequests = client.on('chat.workspace.pull-requests', ({ data }) => {
@@ -81,6 +81,10 @@ export function retainChatWorkspaceWatch(client: ClawWebSocket, scope: Scope, re
 
 type ProcessRead = { readers: number; controller: AbortController; result: Promise<unknown> };
 const reads = new Map<string, ProcessRead>();
+
+export function invalidateSessionProcessesRead(scope: Scope) {
+  reads.delete(readKey(scope));
+}
 
 /** A divided pane can share an in-flight read. Losing one consumer keeps the other alive. */
 export async function readSessionProcesses<T extends { session_id: string }>(scope: Scope, signal: AbortSignal): Promise<T> {

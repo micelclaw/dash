@@ -19,6 +19,7 @@ import { ComposerMicrophone, type DictationPhase, type DirectDictationHandle } f
 import { placeComposerDictation } from '@/lib/openclaw-chat/composer-dictation';
 import type { ChatSendScope } from './chat-send-contract';
 import { readSessionProcesses, retainChatWorkspaceWatch } from './chat-workspace-observation';
+import { requestChatProcessStop, useProcessStopSnapshot } from './chat-process-stop';
 import { subagentDuration, subagentGroup, subagentGroupEntries, subagentLabel, subagentState,
   type ChatSubagent, type ChatSubagentObservation } from './chat-subagent-observation';
 import { reviewFileStatus, reviewTree, type ReviewNode, type SessionDiffFile } from './chat-review-tree';
@@ -70,6 +71,7 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
   const client = useWebSocketStore(state => resource === 'processes' ? state.client : undefined);
   const poll = resource === 'subagents' ? 5000 : resource === 'processes' ? 60000 : undefined;
   const connectionGeneration = useWebSocketStore(state => poll ? state.connectionGeneration : undefined);
+  const { revision: stopRevision } = useProcessStopSnapshot(scope, resource === 'processes');
   const [revision, setRevision] = useState(0);
   const reviewScope = revisionSelection?.scope ?? 'uncommitted';
   const reviewCommit = revisionSelection?.commit;
@@ -115,7 +117,7 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
     }
     queueMicrotask(() => { if (!request.signal.aborted) void read(); });
     return () => { request.abort(); clearTimeout(timer); };
-  }, [connected, conversationId, key, poll, presented, principal, resetRevision, resource, revision, reviewCommit, reviewScope, sessionId, source]);
+  }, [connected, conversationId, key, poll, presented, principal, resetRevision, resource, revision, reviewCommit, reviewScope, sessionId, source, stopRevision]);
   const priorDiff = (value?.data as { result?: SessionDiff } | undefined)?.result;
   const retained = resource === 'native-files' && value?.source === source && priorDiff && !priorDiff.unavailableReason
     ? { ...value, refreshing: true as const } : undefined;
@@ -543,7 +545,7 @@ function PanelEmpty({ icon, title, description }: { icon: ReactNode; title: stri
   </div>;
 }
 
-function usePanelStop({ presented, readOnly, scope }: PanelProps, kind: 'processes' | 'subagents', refresh: () => void) {
+function useSubagentStop({ presented, readOnly, scope }: PanelProps, refresh: () => void) {
   type Outcome = 'requesting' | 'requested' | 'unconfirmed' | 'denied';
   const [pending, setPending] = useState<ReadonlyMap<string, Outcome>>(() => new Map());
   const request = useRef<AbortController | undefined>(undefined);
@@ -560,7 +562,7 @@ function usePanelStop({ presented, readOnly, scope }: PanelProps, kind: 'process
     const mark = (outcome: Outcome) => setPending(previous => new Map(previous).set(id, outcome));
     mark('requesting');
     try {
-      const { data } = await api.post<{ data: { requested: boolean } }>(panelRoute(scope.conversationId, kind + '/stop'), {
+      const { data } = await api.post<{ data: { requested: boolean } }>(panelRoute(scope.conversationId, 'subagents/stop'), {
         session_id: scope.sessionId, ...body,
       }, { signal: current.signal });
       if (!current.signal.aborted && authorized()) {
@@ -587,7 +589,7 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   const { observed, connected, reading, refresh } = usePersonalPanelRead<ChatSubagentObservation>(props, 'subagents');
-  const { pending, stop, inFlight } = usePanelStop(props, 'subagents', refresh);
+  const { pending, stop, inFlight } = useSubagentStop(props, refresh);
   const rows = observed?.data?.sessions ?? [];
   const local = observed?.data?.native;
   const [doneOpen, setDoneOpen] = useState(true);
@@ -827,7 +829,8 @@ export function ChatProcessesView(props: ProcessesProps) {
 
 function ProcessesForSession(props: ProcessesProps) {
   const { observed, refresh, connected, reading } = usePersonalPanelRead<ProcessInventory>(props, 'processes');
-  const { pending, stop, inFlight } = usePanelStop(props, 'processes', refresh);
+  const { pending } = useProcessStopSnapshot(props.scope);
+  const inFlight = [...pending.values()].includes('requesting');
   const [selection, setSelection] = useState<{ instanceId: string; fromDetails: boolean }>();
   const selected = selection?.instanceId;
   const [handledRequest, setHandledRequest] = useState<number>();
@@ -883,10 +886,10 @@ function ProcessesForSession(props: ProcessesProps) {
     destination?.focus({ preventScroll: true });
   }, [observed, props.presented, reading, selected]);
   const labels: Record<Process['status'], string> = { running: 'En ejecución', completed: 'Terminado', failed: 'Falló', killed: 'Detenido' };
-  const action = (row: Process) => row.can_stop && !props.readOnly && row.status === 'running' &&
+  const action = (row: Process) => row.can_stop && props.presented && !props.readOnly && row.status === 'running' &&
     <button type="button" className="btn btn--ghost chat-processes__stop" disabled={inFlight || pending.has(row.instance_id)}
-      aria-label="Detener proceso" onClick={() => void stop(row.instance_id, `¿Detener el proceso «${row.name}» de esta sesión?`,
-        { process_id: row.process_id, instance_id: row.instance_id })}><Square size={10} aria-hidden="true" />Detener</button>;
+      aria-label="Detener proceso" onClick={() => void requestChatProcessStop(props.scope, row)}>
+      <Square size={10} aria-hidden="true" />Detener</button>;
   const rowLabel = (row: Process) => {
     const end = row.status === 'running' ? now : row.ended_at;
     const seconds = end === undefined || row.started_at === undefined ? undefined : Math.max(0, Math.floor((end - row.started_at) / 1000));
@@ -916,7 +919,9 @@ function ProcessesForSession(props: ProcessesProps) {
       outcome === 'denied' ? 'Tu sesión no puede detener el proceso.' :
         outcome === 'unconfirmed' ? 'No se pudo confirmar la detención del proceso.' : 'Solicitando detención…'}</p>
     {active?.status === 'running' && (outcome === 'requested' || outcome === 'unconfirmed') &&
-      <button type="button" className="btn" onClick={refresh}>Comprobar estado</button>}
+      <button type="button" className="btn" aria-disabled={reading} onClick={() => {
+        if (!reading) refresh();
+      }}>Comprobar estado</button>}
   </div>;
   return <section className="chat-processes" aria-label="Procesos">
     {!observed && <div className="chat-processes__message" role="status">Cargando procesos…</div>}

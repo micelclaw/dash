@@ -2,7 +2,7 @@
  * e31bbf0 · chat-details-desktop-body, chat-details-mobile-root, chat-mobile-people
  * and chat-details-processes (desktop/mobile).
  */
-import { Activity, CalendarClock, ChevronRight, FileText, Folder, Folders, GitPullRequest, History, ListChecks, Share2, Terminal, Users } from 'lucide-react';
+import { Activity, CalendarClock, ChevronRight, FileText, Folder, Folders, GitPullRequest, History, ListChecks, Share2, Square, Terminal, Users } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ApiError, api } from '@/services/api';
@@ -22,6 +22,7 @@ import { DetailsPublication } from './chat-details-publication';
 import { chatHumanIdentity, ChatSpeakerAvatar } from './chat-speaker-avatar';
 import type { ChatSendScope } from './chat-send-contract';
 import { useDetailsProcessInventory } from './chat-sidebar-session-views';
+import { requestChatProcessStop, useProcessStopSnapshot } from './chat-process-stop';
 import './chat-details.css';
 
 type DetailsProps = {
@@ -39,6 +40,7 @@ type DetailsProps = {
   opened?: boolean;
   onPresentationChange?: (open: boolean) => void;
   processScope?: ChatSendScope;
+  processReadOnly?: boolean;
   processReturn?: string;
   openProcesses?: (instanceId?: string) => void;
   openPanel?: (panel: SessionPanelSlot, file?: ChatFileEntry) => void;
@@ -90,10 +92,12 @@ function DetailsSection({ label, aside, children, expanded }: { label: string; a
   </details>;
 }
 
-function DetailsProcesses({ scope, mobile, returnInstance, onOpen }: {
-  scope: ChatSendScope; mobile: boolean; returnInstance?: string; onOpen: (instanceId?: string) => void;
+function DetailsProcesses({ scope, mobile, readOnly, returnInstance, onOpen }: {
+  scope: ChatSendScope; mobile: boolean; readOnly?: boolean; returnInstance?: string; onOpen: (instanceId?: string) => void;
 }) {
   const { observed, refresh, reading, connected } = useDetailsProcessInventory({ scope, presented: true });
+  const { pending } = useProcessStopSnapshot(scope);
+  const inFlight = [...pending.values()].includes('requesting');
   const running = observed?.data?.processes.filter(row => row.status === 'running') ?? [];
   const shown = running.slice(0, mobile ? 2 : 3);
   const returnRow = useRef<HTMLButtonElement>(null);
@@ -113,15 +117,25 @@ function DetailsProcesses({ scope, mobile, returnInstance, onOpen }: {
     </p>}
     {shown.length > 0 && <>
       <div role="list" aria-label="Procesos">
-        {shown.map(row => <div role="listitem" key={row.instance_id}>
-          <button ref={row.instance_id === returnInstance ? returnRow : undefined} type="button"
-            className={mobile ? 'chat-details-mobile-root__entry' : 'chat-details-processes__open'}
-            onClick={() => onOpen(row.instance_id)}>
-            <span className="chat-details-processes__icon" aria-hidden="true"><Terminal size={15} /></span>
-            <span className="chat-details-processes__name" title={row.name}>{row.name}</span>
-            {mobile && <ChevronRight className="chat-details-mobile-root__chevron" aria-hidden="true" />}
-          </button>
-        </div>)}
+        {shown.map(row => {
+          const outcome = pending.get(row.instance_id);
+          return <div role="listitem" key={row.instance_id} className="chat-details-processes__row">
+            <button ref={row.instance_id === returnInstance ? returnRow : undefined} type="button"
+              className={mobile ? 'chat-details-mobile-root__entry' : 'chat-details-processes__open'}
+              onClick={() => onOpen(row.instance_id)}>
+              <span className="chat-details-processes__icon" aria-hidden="true"><Terminal size={15} /></span>
+              <span className="chat-details-processes__name" title={row.name}>{row.name}</span>
+              {mobile && <ChevronRight className="chat-details-mobile-root__chevron" aria-hidden="true" />}
+            </button>
+            {!readOnly && row.can_stop && <button type="button" className="btn btn--ghost chat-details-processes__stop"
+              aria-label={`Detener ${row.name}`} title="Detener proceso" disabled={inFlight || Boolean(outcome)}
+              onClick={() => void requestChatProcessStop(scope, row)}><Square size={14} aria-hidden="true" /></button>}
+            {outcome && <small className="chat-details-processes__status" role="status">
+              {outcome === 'requesting' ? 'Solicitando detención…' : outcome === 'requested' ? 'Detención solicitada'
+                : outcome === 'denied' ? 'Detención denegada' : 'Detención sin confirmar'}
+            </small>}
+          </div>;
+        })}
       </div>
       <button ref={openAll} type="button" className="btn chat-details-processes__view-all" onClick={() => onOpen()}>
         {running.length > shown.length ? `Ver ${running.length - shown.length} más` : 'Ver todos los procesos'}
@@ -135,7 +149,7 @@ function DetailsProcesses({ scope, mobile, returnInstance, onOpen }: {
 
 export function ChatDetailsContents({ conversationId, sessionKey, sessionId, presented, related, progress, progressRunning = false,
   hasChildRuns, openPanel, openArtifact, openWorkspaceCatalog, outputLeaf, openResource, mobile, versions,
-  processScope, processReturn, openProcesses }:
+  processScope, processReadOnly, processReturn, openProcesses }:
   DetailsProps & { mobile?: DetailsMobileRoute }) {
   const [read, setRead] = useState<DetailRead>();
   const [version, setVersion] = useState(0);
@@ -201,7 +215,8 @@ export function ChatDetailsContents({ conversationId, sessionKey, sessionId, pre
     ? <DetailsPullRequests snapshot={pullRequests} conversationId={conversationId} sessionId={sessionId} hide={hidePullRequest} /> : null;
   const ownerMark = people?.owner && <DetailPersonAvatar person={people.owner} />;
   const processes = presented && !mobile?.pages.length && config && processScope && openProcesses &&
-    <DetailsProcesses scope={processScope} mobile={Boolean(mobile)} returnInstance={processReturn} onOpen={openProcesses} />;
+    <DetailsProcesses scope={processScope} mobile={Boolean(mobile)} readOnly={processReadOnly}
+      returnInstance={processReturn} onOpen={openProcesses} />;
   if (mobile) {
     const sharingEntry = related && people && !people.failed && <DetailsMobileEntry icon={<Share2 />} label="Opciones para compartir"
       metadata={people.members?.length ? 'Compartido' : undefined} action={source => mobile.open('sharing', source)} />;
