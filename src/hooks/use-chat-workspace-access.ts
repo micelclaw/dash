@@ -26,6 +26,11 @@ export function useChatWorkspaceAccess(): void {
         retireNativeChatSubmission(chat);
         if (event.event === 'chat.access.revoked') { retireChatStreamPresentation(chat); useChatStore.getState().clearConversationMessages(chat); }
         store.revokeSource(chat); useNativeCanvasBoardStore.getState().revoke(chat); useCanvasStore.getState().clearCanvas(chat);
+      } else if (event.event === 'chat.collaboration.changed') {
+        if (store.byConversation[chat]?.revoked) return;
+        notifySharedChatHistory({ principal: `${identity.user?.id ?? ''}:${generation}`, conversationId: chat }, 'access-changed');
+        store.revalidate(chat);
+        useNativeCanvasBoardStore.getState().invalidate(chat);
       } else if (event.event === 'canvas.access_changed') {
         for (const [id, value] of Object.entries(store.byConversation)) if (id === chat || Object.values(value.resources).some(r => r.sourceConversationId === chat)) store.revalidate(id);
         useNativeCanvasBoardStore.getState().invalidate(chat);

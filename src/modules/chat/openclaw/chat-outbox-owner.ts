@@ -13,6 +13,7 @@ import { createChatOutboxAdmissions, projectChatReceipt, runtimeChangedNotice } 
 import { createChatTurnQueue } from './chat-outbox-queue';
 import type { ChatWorkContext } from './chat-work-context';
 import type { ChatAttachment } from '@/types/chat';
+import { permitsChatSendAfterAccessChange } from './chat-history-registry';
 
 const scopes = new Map<string, ChatSendScope>();
 const pendingPrefix = 'micelclaw.chat.pending:';
@@ -98,7 +99,8 @@ function currentPrincipal() {
 }
 
 function authorizedScope(scope: ChatSendScope) {
-  return scope.principal === currentPrincipal() && !useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked;
+  return scope.principal === currentPrincipal() && !useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked &&
+    permitsChatSendAfterAccessChange(scope);
 }
 
 function submitItem(item: ChatQueueItem, scope: ChatSendScope) {

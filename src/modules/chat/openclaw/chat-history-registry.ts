@@ -6,12 +6,21 @@ import { createChatHistoryOwner, type ChatHistoryRoute } from './chat-history-st
 import type { ChatSendScope } from './chat-send-contract';
 
 type PanePresentation = { connected: boolean; presented: boolean; epoch: number };
+type AccessCheck = { writable?: { sessionKey: string; sessionId: string } };
+const accessChecks = new Map<string, AccessCheck>();
+const routeKey = (route: ChatHistoryRoute) => JSON.stringify([route.principal, route.conversationId]);
 
 function createEntry(route: ChatHistoryRoute) {
   // The native transcript remains authoritative. Core's window only enriches
   // its exact persisted rows with Micelclaw tool presentations and links.
   const owner = createChatHistoryOwner(route, async (conversationId, signal) => {
+    const key = routeKey(route);
+    const check = accessChecks.get(key);
     const startup = await readOpenClawChatStartup(conversationId, signal);
+    if (check && !signal.aborted && accessChecks.get(key) === check) {
+      check.writable = !startup.session_archived && (startup.access === 'owner' || startup.access === 'participant')
+        ? { sessionKey: startup.session_key, sessionId: startup.session_id } : undefined;
+    }
     void import('@/stores/chat.store').then(({ useChatStore }) => {
       if (signal.aborted) return;
       return useChatStore.getState().loadMessages(conversationId, { resetWindow: true, signal });
@@ -88,7 +97,7 @@ const dropObservationsOnDisconnect = useWebSocketStore.subscribe((next, previous
 import.meta.hot?.dispose(() => { dropObservationsOnDisconnect(); clearObservations(); });
 
 export function sharedChatHistory(route: ChatHistoryRoute) {
-  const key = JSON.stringify([route.principal, route.conversationId]);
+  const key = routeKey(route);
   const entry = entries.get(key) ?? createEntry(route);
   entries.set(key, entry);
   return {
@@ -117,7 +126,13 @@ export function sharedChatHistory(route: ChatHistoryRoute) {
 export function clearSharedChatHistory(): void {
   for (const entry of entries.values()) entry.owner.dispose();
   entries.clear();
+  accessChecks.clear();
   clearObservations();
+}
+
+export function permitsChatSendAfterAccessChange(scope: ChatSendScope): boolean {
+  const check = accessChecks.get(routeKey(scope));
+  return !check || (check.writable?.sessionKey === scope.sessionKey && check.writable.sessionId === scope.sessionId);
 }
 
 export function hasPresentedChatHistory(route: ChatHistoryRoute): boolean {
@@ -137,7 +152,10 @@ export function observeChatReadMarker(route: ChatHistoryRoute, key: string, id: 
   entries.get(JSON.stringify([route.principal, route.conversationId]))?.owner.observeReadMarker(key, id, marker, attention);
 }
 
-export function notifySharedChatHistory(route: ChatHistoryRoute, event: 'committed' | 'reset' | 'revoked'): void {
+export function notifySharedChatHistory(route: ChatHistoryRoute, event: 'committed' | 'reset' | 'revoked' | 'access-changed'): void {
+  const key = routeKey(route);
+  if (event === 'access-changed') accessChecks.set(key, {});
+  if (event === 'revoked') accessChecks.delete(key);
   if (event !== 'committed') {
     for (const cache of [versions, progress]) {
       for (const [key, cached] of cache) {
@@ -145,8 +163,8 @@ export function notifySharedChatHistory(route: ChatHistoryRoute, event: 'committ
       }
     }
   }
-  const owner = entries.get(JSON.stringify([route.principal, route.conversationId]))?.owner;
+  const owner = entries.get(key)?.owner;
   if (event === 'committed') owner?.observeCommittedTurn();
-  else if (event === 'reset') owner?.resetHistory();
+  else if (event === 'reset' || event === 'access-changed') owner?.resetHistory();
   else owner?.revoke();
 }
