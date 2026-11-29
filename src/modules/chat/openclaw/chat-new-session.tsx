@@ -356,8 +356,12 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       setNotice(rejectedDraftNotice);
     };
     const draft = readAvailableChatDraft(key);
+    const staging = readAvailableChatDraft(stagedDraftKey);
+    const restored = draft && { ...draft, text: previewText.current };
+    const occupied = staging && (staging.text || staging.files.length || staging.submission || staging.reply);
     if (!draft || !sameDraftAttachments(draft.files, files) ||
-        !writeChatDraft(stagedDraftKey, { ...draft, text: previewText.current })) {
+        !staging || (occupied && JSON.stringify(staging) !== JSON.stringify(restored)) ||
+        !restored || !writeChatDraft(stagedDraftKey, restored)) {
       failed();
       return;
     }
@@ -411,6 +415,12 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       setStorageFailed(true);
       return;
     }
+    // The attempt owns the copied draft now. A later response must never
+    // clear the welcome draft, which another surface may have filled again.
+    if (!existing && stagedDraftKey &&
+        JSON.stringify(readAvailableChatDraft(stagedDraftKey)) === JSON.stringify(sourceDraft)) {
+      writeChatDraft(stagedDraftKey, { text: '', files: [] });
+    }
     setStorageFailed(false);
     focusEditor.current = control === 'editor' || control === 'send';
     const abort = new AbortController();
@@ -445,8 +455,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         const sameProfile = useProfileStore.getState().activeProfileId === confirmedProfile;
         const id = prompt !== undefined && sameText && sameAttachments && sameProfile
           ? submitNativeTurn(prepared, prompt, () => workContext, latest) : undefined;
-        const savedDraft = id !== undefined || writeChatDraft(draftKey, latest);
-        if (stagedDraftKey && savedDraft) writeChatDraft(stagedDraftKey, { text: '', files: [] });
+        if (id === undefined) writeChatDraft(draftKey, latest);
       }
       setInitialControl(composerControl(control));
       setInitialPlusSection(control === 'add' ? target.plusSection : undefined);
