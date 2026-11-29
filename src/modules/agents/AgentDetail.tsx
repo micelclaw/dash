@@ -43,6 +43,7 @@ interface AgentDetailProps {
   agents: ManagedAgent[];
   onSelect: (id: string) => void;
   onAgentChanged?: () => void;
+  onModelChanged?: (id: string, model: string) => void;
   onBrowseFiles?: (agentId: string) => void;
 }
 
@@ -65,7 +66,7 @@ function formatRelativeTime(dateStr: string | null): string {
   return `${days}d ago`;
 }
 
-export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrowseFiles }: AgentDetailProps) {
+export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onModelChanged, onBrowseFiles }: AgentDetailProps) {
   const navigate = useNavigate();
   const { agent, loading, refetch, observeModel } = useAgentDetail(agentId);
   // Context budget (Overview bar + per-app token badges). Refetches when the
@@ -146,12 +147,13 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onBrows
     try {
       const result = await updateAgentModel(agent.id, model);
       observeModel(result.id, result.model);
+      onModelChanged?.(result.id, result.model);
       if (result.write_receipt.pending) toast.info('Modelo guardado. Aplicación pendiente en Gateway.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to set model';
       toast.error(msg);
     } finally { setModelSaving(false); }
-  }, [agent, modelSaving, observeModel]);
+  }, [agent, modelSaving, observeModel, onModelChanged]);
 
   if (loading || !agent) {
     return (

@@ -10,7 +10,7 @@
  * https://micelclaw.com
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '@/services/api';
 import type { ManagedAgent } from '../types';
 
@@ -18,11 +18,21 @@ export function useAgents() {
   const [agents, setAgents] = useState<ManagedAgent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const modelUpdates = useRef(new Map<string, { model: string }>());
+
+  const observeModel = useCallback((id: string, model: string) => {
+    modelUpdates.current.set(id, { model });
+    setAgents(current => current.map(agent => agent.id === id ? { ...agent, model } : agent));
+  }, []);
 
   const load = useCallback(async () => {
+    const modelsAtStart = new Map(modelUpdates.current);
     try {
       const res = await api.get<{ data: ManagedAgent[] }>('/managed-agents');
-      setAgents(res.data);
+      setAgents(res.data.map(agent => {
+        const update = modelUpdates.current.get(agent.id);
+        return update && update !== modelsAtStart.get(agent.id) ? { ...agent, model: update.model } : agent;
+      }));
       setLoading(false);
     } catch (err: unknown) {
       const status = (err as { status?: number })?.status;
@@ -47,5 +57,5 @@ export function useAgents() {
 
   const refetch = useCallback(() => { load(); }, [load]);
 
-  return { agents, loading, error, addAgent, refetch };
+  return { agents, loading, error, addAgent, refetch, observeModel };
 }

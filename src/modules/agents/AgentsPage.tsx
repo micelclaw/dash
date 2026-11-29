@@ -39,7 +39,7 @@ const TABS: readonly [Section, ...Section[]] = [
 ];
 
 export function Component() {
-  const { agents, loading, error, addAgent, refetch } = useAgents();
+  const { agents, loading, error, addAgent, refetch, observeModel } = useAgents();
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
@@ -246,6 +246,7 @@ export function Component() {
             onSelect={setSelectedAgentId}
             isMobile={isMobile}
             onAgentChanged={refetch}
+            onModelChanged={observeModel}
             onBrowseFiles={(agentId) => {
               setSelectedAgentId(agentId);
               setActiveTab('workspaces');

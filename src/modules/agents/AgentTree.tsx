@@ -23,6 +23,7 @@ interface AgentTreeProps {
   onSelect: (id: string) => void;
   isMobile?: boolean;
   onAgentChanged?: () => void;
+  onModelChanged?: (id: string, model: string) => void;
   onBrowseFiles?: (agentId: string) => void;
 }
 
@@ -260,7 +261,7 @@ function buildChildCountMap(agents: ManagedAgent[]): Map<string, number> {
 
 // ─── Main component ───────────────────────────────────────────────
 
-export function AgentTree({ agents, selectedId, onSelect, isMobile, onAgentChanged, onBrowseFiles }: AgentTreeProps) {
+export function AgentTree({ agents, selectedId, onSelect, isMobile, onAgentChanged, onModelChanged, onBrowseFiles }: AgentTreeProps) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [zoom, setZoom] = useState(0.85);
@@ -469,6 +470,7 @@ export function AgentTree({ agents, selectedId, onSelect, isMobile, onAgentChang
             agents={agents}
             onSelect={onSelect}
             onAgentChanged={onAgentChanged}
+            onModelChanged={onModelChanged}
             onBrowseFiles={onBrowseFiles}
           />
         </div>
@@ -651,6 +653,7 @@ export function AgentTree({ agents, selectedId, onSelect, isMobile, onAgentChang
             agents={agents}
             onSelect={onSelect}
             onAgentChanged={onAgentChanged}
+            onModelChanged={onModelChanged}
             onBrowseFiles={onBrowseFiles}
           />
         </div>
