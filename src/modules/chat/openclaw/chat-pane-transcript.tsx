@@ -268,8 +268,8 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   };
 
   useLayoutEffect(() => {
-    if (olderLoading) return;
     const focus = olderFocus.current;
+    if (olderLoading || (history.phase === 'in-flight' && focus?.sessionId === snapshot?.session_id)) return;
     olderFocus.current = undefined;
     if (focus && presented && history.phase === 'committed' && snapshot?.session_id === focus.sessionId &&
         !olderAvailable && !focus.button.isConnected && document.activeElement === document.body) {
@@ -389,8 +389,13 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
       followTail.current = atTail;
       if (presented) onTailVisibility?.(atTail);
     }}
-    entries={<><div className="chat-virtual-sizer" ref={sizer} style={{ height: totalSize }} data-transcript-rows={keys.length}>
-      {rowsInView.map(row => {
+    entries={<><div className="chat-virtual-sizer" ref={sizer}
+      style={{ paddingBlockEnd: Math.max(0, scrollMargin + totalSize - (rowsInView.at(-1)?.end ?? scrollMargin)) }}
+      data-transcript-rows={keys.length}>
+      {rowsInView.map((row, position) => {
+        // Only unmounted rows need an estimated gap. Mounted rows use their
+        // actual height even before ResizeObserver updates the virtualizer.
+        const previousEnd = rowsInView[position - 1]?.end ?? scrollMargin;
         const entry = entries[row.index];
         const group = entry && 'group' in entry ? entry.group : undefined;
         const reviewMessage = group?.messages.find(message => message.workshopReview);
@@ -401,7 +406,7 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
           ? { ...attachmentScope, messageId: reviewMessage.sourceMessageId } : undefined;
         const pendingItem = entry && 'pending' in entry ? entry.pending : undefined;
         return <div className="chat-virtual-row" key={row.key} data-index={row.index} data-virtual-row-key={row.key} ref={virtualizer.measureElement}
-          style={{ top: row.start - scrollMargin }}>
+          style={{ marginBlockStart: Math.max(0, row.start - previousEnd) }}>
           {notice ? <ChatWorkshopReview key={JSON.stringify([principal, snapshot?.session_id, notice.runId])}
             notice={notice} agentId={reviewAgent?.id} scope={reviewScope} /> : group ? <FramedMessageGroup group={group}
             duration={tail === group ? duration : undefined} toolsBySource={toolsBySource} visibility={visibility} showTools={transcript.tools}

@@ -348,8 +348,8 @@
 .chat-composer__reply > div { min-width: 0; }
 .chat-composer__reply p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.chat-virtual-sizer { position: relative; overflow-anchor: none; }
-.chat-virtual-row { position: absolute; inset-inline: 0; display: flow-root; transition-property: none; }
+.chat-virtual-sizer { display: flow-root; overflow-anchor: none; }
+.chat-virtual-row { display: flow-root; transition-property: none; }
 .chat-position-rail {
   contain: layout;
   --chat-position-rail-clearance: 60px;
