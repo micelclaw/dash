@@ -182,7 +182,12 @@ function FileForPath({ scope, path, artifact, location, requestedMode, editReque
   const file = ready?.file;
   const canEditDraft = draft && matchesEdit(file, draft);
   const draftBindingLost = draft && file && !canEditDraft;
-  const markUnavailable = useCallback(() => setRead({ key, error: fileUnavailable }), [key]);
+  const markUnavailable = useCallback(() => {
+    pendingAttachment.current?.abort();
+    transfer.current?.abort();
+    setComparison(undefined);
+    setRead({ key, error: fileUnavailable });
+  }, [key]);
   const attachmentKind = artifactId && file?.downloadable
     ? file.mime_type?.startsWith('audio/') ? 'audio' : file.mime_type?.startsWith('video/') ? 'video' : undefined
     : undefined;
@@ -267,10 +272,8 @@ function FileForPath({ scope, path, artifact, location, requestedMode, editReque
       saveChatFileDownload(blob, file?.name ?? path.split('/').at(-1) ?? 'archivo');
     } catch (error) {
       if (request.signal.aborted) return;
-      if (readAccessLost(error)) {
-        setComparison(undefined);
-        markUnavailable();
-      } else toast.error('No se pudo descargar el archivo.');
+      if (readAccessLost(error)) markUnavailable();
+      else toast.error('No se pudo descargar el archivo.');
     } finally {
       if (transfer.current === request) transfer.current = undefined;
     }
@@ -312,15 +315,17 @@ function FileForPath({ scope, path, artifact, location, requestedMode, editReque
     const request = new AbortController();
     pendingAttachment.current = request;
     setAttaching(true);
-    void attach(file, request.signal).catch(() => {
-      if (!request.signal.aborted) toast.error('No se pudo adjuntar el archivo.');
+    void attach(file, request.signal).catch(error => {
+      if (request.signal.aborted) return;
+      if (readAccessLost(error)) markUnavailable();
+      else toast.error('No se pudo adjuntar el archivo.');
     }).finally(() => {
       if (pendingAttachment.current === request) {
         pendingAttachment.current = undefined;
         setAttaching(false);
       }
     });
-  }, [attach, presented]);
+  }, [attach, markUnavailable, presented]);
   const readingMode = source || findOpen ? highlight ? 'highlighted' : 'plain' : 'reading';
   const currentReadingMode = fileReadingModes.find(mode => mode.id === readingMode)!;
   const modeOptions = fileReadingModes.map(mode => ({

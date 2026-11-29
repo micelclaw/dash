@@ -279,12 +279,8 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   const workspace = workspaceFiles && scope && !workspaceState?.revoked ? {
     header: undefined,
     body: <ChatSidePanelHost onAttach={readOnly ? undefined : workspaceFiles.onAttach ?? (async (file, signal) => {
-      try {
-        const attached = await attachNativeWorkspaceFile(scope, file, signal);
-        if (!attached && !signal.aborted) toast.error('No se pudo añadir el archivo al borrador.');
-      } catch {
-        if (!signal.aborted) toast.error('No se pudo adjuntar el archivo.');
-      }
+      const attached = await attachNativeWorkspaceFile(scope, file, signal);
+      if (!attached && !signal.aborted) toast.error('No se pudo añadir el archivo al borrador.');
     })} scope={scope} instance={instance} presented={presented && frame.open && !(narrow && mobileInspector === key)} epoch={sideEpoch} close={closeSide}
       assistantName={composer.agentDisplayName}
       onBackToProcessDetails={(instanceId, lastPanel) => {
