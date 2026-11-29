@@ -7,8 +7,8 @@ import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 import type { ChatSendScope } from './chat-send-contract';
 
 function authorizedDraft(scope: ChatSendScope): string | undefined {
-  const { user, sessionGeneration } = useAuthStore.getState();
-  if (!user || `${user.id}:${sessionGeneration}` !== scope.principal ||
+  const { user, sessionGeneration, logoutState } = useAuthStore.getState();
+  if (!user || logoutState !== 'idle' || `${user.id}:${sessionGeneration}` !== scope.principal ||
     useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked) return;
   return chatDraftKey(user.id, scope.conversationId, '');
 }
