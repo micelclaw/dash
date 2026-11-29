@@ -168,13 +168,15 @@ export function presentedToolState(tool: Pick<ToolCallRecord, 'status' | 'presen
   return tool.status ?? tool.presentation?.state ?? 'success';
 }
 
-export function presentedToolNeedsAttention(tool: Pick<ToolCallRecord, 'status' | 'presentation' | 'metadata'>): boolean {
+type ToolAttention = Pick<ToolCallRecord, 'status' | 'presentation' | 'metadata' | 'native_output_message_id'>;
+
+export function presentedToolNeedsAttention(tool: ToolAttention): boolean {
   const state = presentedToolState(tool);
   return state === 'approval' || state === 'error' &&
-    (tool.presentation?.technical.error != null || tool.metadata?.error_available === true);
+    (Boolean(tool.native_output_message_id) || tool.presentation?.technical.error != null || tool.metadata?.error_available === true);
 }
 
-export function shouldRenderPresentedTool(tool: Pick<ToolCallRecord, 'tool' | 'status' | 'presentation' | 'metadata'>,
+export function shouldRenderPresentedTool(tool: ToolAttention & Pick<ToolCallRecord, 'tool'>,
   visibility: ToolVisibility, showTools = true): boolean {
   return presentedToolNeedsAttention(tool) || showTools && shouldRenderTool(tool.tool, visibility, tool.presentation);
 }

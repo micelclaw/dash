@@ -60,15 +60,15 @@ export function projectNativeHistoryActivity(history: readonly unknown[]): Map<s
     if (!callId || ambiguous.has(callId)) continue;
     const record = calls.get(callId);
     if (!record || row.toolName !== undefined && row.toolName !== record.tool) continue;
+    const metadata = asRecord(row.__openclaw);
+    if (record.run_id && metadata?.runId && record.run_id !== metadata.runId) continue;
     if (record.status !== 'pending') {
       delete record.native_output_message_id;
       continue;
     }
     record.status = row.isError === true ? 'error' : 'success';
-    const metadata = asRecord(row.__openclaw);
     const messageId = text(metadata?.id);
     if (row.toolName === record.tool && metadata?.catalogSource !== true &&
-        (!record.run_id || !metadata?.runId || record.run_id === metadata.runId) &&
         messageId && /^[A-Za-z0-9_.:-]{1,128}$/u.test(messageId)) record.native_output_message_id = messageId;
   }
   return byMessage;

@@ -4,6 +4,7 @@ import { createChatHistoryOwner } from './chat-history-state.ts';
 import { coalesceChatActivity, groupChatHistory } from './chat-thread-grouping.ts';
 import { coalesceAgentRunFrames, splitActiveRunActivity } from './chat-agent-run-grouping.ts';
 import { projectNativeHistoryActivity } from './chat-history-activity.ts';
+import { shouldRenderPresentedTool } from '../../../config/tool-rendering.ts';
 import { stripInternalRuntimeContext } from './chat-display-text.ts';
 import { splitAssistantReply } from '../../../lib/openclaw-chat/assistant-reply-text.ts';
 import type { NativeChatPendingInput, NativeChatStartup } from '../../../services/openclaw-react-chat.service';
@@ -525,6 +526,38 @@ test('native tool output references require one result for the same tool and run
   assert.equal(reference(start, result), 'result');
   assert.equal(reference(start, { ...result, __openclaw: { ...result.__openclaw, runId: 'run-b' } }), undefined);
   assert.equal(reference(start, result, result), undefined);
+});
+
+test('a tool result for another run cannot replace or settle the current call', () => {
+  const call = { role: 'assistant', __openclaw: { id: 'assistant', runId: 'run-a' },
+    content: [{ type: 'toolCall', id: 'call-a', name: 'read' }] };
+  const result = { role: 'toolResult', toolName: 'read', toolCallId: 'call-a', __openclaw: { id: 'result-a', runId: 'run-a' } };
+  const foreign = { ...result, isError: true, __openclaw: { id: 'result-b', runId: 'run-b' } };
+  const read = (...rows: unknown[]) => projectNativeHistoryActivity([call, ...rows]).get('assistant')?.[0];
+  assert.equal(read(foreign)?.status, 'pending');
+  for (const results of [[foreign, result], [result, foreign]]) {
+    const projected = read(...results);
+    assert.equal(projected?.status, 'success');
+    assert.equal(projected?.native_output_message_id, 'result-a');
+  }
+});
+
+test('hidden activity retains native errors with a verified output reference', () => {
+  const call = { role: 'assistant', __openclaw: { id: 'assistant', runId: 'run-a' },
+    content: [{ type: 'toolCall', id: 'call-a', name: 'read' }] };
+  const output = { role: 'toolResult', toolName: 'read', toolCallId: 'call-a', __openclaw: { id: 'result', runId: 'run-a' } };
+  const failure = { ...output, isError: true };
+  const visibility = { preset: 'custom' as const, disabledOverrides: ['read'] };
+  const visible = (result: typeof output | typeof failure, showTools = false) => {
+    const tool = projectNativeHistoryActivity([call, result]).get('assistant')?.[0];
+    assert.ok(tool);
+    return shouldRenderPresentedTool(tool, visibility, showTools);
+  };
+  assert.equal(visible(failure), true);
+  assert.equal(visible(failure, true), true);
+  assert.equal(visible(output), false);
+  assert.equal(visible(output, true), false);
+  assert.equal(visible({ ...failure, __openclaw: { ...failure.__openclaw, runId: 'run-b' } }), false);
 });
 
 test('the retained owner retries a transient startup read once without reopening a retired pane', async () => {
