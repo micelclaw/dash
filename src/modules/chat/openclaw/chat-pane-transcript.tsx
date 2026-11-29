@@ -2,6 +2,7 @@
  * e31bbf0 · chat-pane-history.ts and chat-thread-view.tsx.
  */
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { useChatStore } from '@/stores/chat.store';
 import { useAuthStore } from '@/stores/auth.store';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
@@ -58,6 +59,15 @@ function turnDuration(ms: number) {
     const value = values[index];
     return value ? [new Intl.NumberFormat('es', { style: 'unit', unit, unitDisplay: 'long' }).format(value)] : [];
   }).join(' ');
+}
+
+function measureMountedRows(virtualizer: ReturnType<typeof useChatTranscriptVirtualizer>, rows: HTMLDivElement) {
+  for (const row of rows.children) {
+    if (!(row instanceof HTMLDivElement) || row.dataset.index === undefined) continue;
+    const index = Number(row.dataset.index);
+    if (virtualizer.options.getItemKey(index) !== row.dataset.virtualRowKey) continue;
+    if (row.offsetHeight > 0) virtualizer.resizeItem(index, row.offsetHeight);
+  }
 }
 
 export function ChatPaneTranscript({ history, presented, conversationId, readOnly, onReply, onTailVisibility, tailJumpRef, openAttachment, openFileLink, openToolOutput }: Props) {
@@ -175,6 +185,10 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   const mountedRows = rowsInView.map(row => row.key).join('\n');
   const hasRows = keys.length > 0;
 
+  useLayoutEffect(() => {
+    if (presented && sizer.current) measureMountedRows(virtualizer, sizer.current);
+  }, [mountedRows, presented, virtualizer]);
+
   useImperativeHandle(tailJumpRef, () => (smooth: boolean) => {
     const viewport = scroll.current;
     if (!viewport || !presented) return;
@@ -219,7 +233,12 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
       setScrollMargin(previous => previous === offset ? previous : offset);
       if (rows.clientWidth > 0 && rows.clientWidth !== previousWidth) {
         previousWidth = rows.clientWidth;
-        virtualizer.measure();
+        // Clearing the cache also drops rows whose height did not change.
+        // ResizeObserver does not deliver those rows again by itself.
+        flushSync(() => {
+          virtualizer.measure();
+          measureMountedRows(virtualizer, rows);
+        });
       }
     };
     const observer = new ResizeObserver(syncGeometry);
