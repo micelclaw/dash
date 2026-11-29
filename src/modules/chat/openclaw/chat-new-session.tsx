@@ -95,7 +95,10 @@ function readPreparation(storageKey: string, principal: string): PreparationReco
 }
 
 function rememberPreparation(storageKey: string, value: PreparationRecord) {
-  try { sessionStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* Current draft still works. */ }
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify(value));
+    return true;
+  } catch { return false; }
 }
 
 function readDraftAgent(storageKey: string) {
@@ -152,6 +155,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const [readRevision, setReadRevision] = useState(0);
   const [notice, setNotice] = useState<string | undefined>(saved && !saved.sessionId
     ? 'La preparación anterior sigue sin confirmarse.' : undefined);
+  const [storageFailed, setStorageFailed] = useState(false);
   const [preparationAbsent, setPreparationAbsent] = useState(false);
   const welcomeDraftKey = attempt && userId ? chatDraftKey(userId, attempt.conversationId, '') : stagedDraftKey;
   const [preview, setPreview] = useState(() => readChatDraft(welcomeDraftKey ?? null).text);
@@ -338,15 +342,20 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     const prompt = control === 'send' ? previewText.current.trim() : undefined;
     const context = control === 'send' ? getWorkContext() : undefined;
     const workContext = context ? captureChatWorkContext(context) : undefined;
+    const draftKey = chatDraftKey(userId, target.conversationId, '');
+    const sourceDraft = readChatDraft(existing ? draftKey : stagedDraftKey ?? null);
+    const storedDraft = writeChatDraft(draftKey, { ...sourceDraft, text: previewText.current });
+    if (!storedDraft || !rememberPreparation(storageKey, target)) {
+      if (storedDraft && !existing) writeChatDraft(draftKey, { text: '', files: [] });
+      setStorageFailed(true);
+      return;
+    }
+    setStorageFailed(false);
     focusEditor.current = control === 'editor' || control === 'send';
     const abort = new AbortController();
     preparation.current = abort;
     attemptRef.current = target;
     setAttempt(target);
-    rememberPreparation(storageKey, target);
-    const draftKey = chatDraftKey(userId, target.conversationId, '');
-    const sourceDraft = readChatDraft(existing ? draftKey : stagedDraftKey ?? null);
-    writeChatDraft(draftKey, { ...sourceDraft, text: previewText.current });
     setWaiting(true);
     try {
       const next = await prepareOpenClawChat(target.conversationId, target.initialAgent, abort.signal, intent,
@@ -358,7 +367,12 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       }
       const prepared = { principal, conversationId: target.conversationId, sessionId: next.session_id,
         sessionKey: next.session_key, initialAgent: target.initialAgent, model: target.model };
-      rememberPreparation(storageKey, prepared);
+      if (!rememberPreparation(storageKey, prepared)) {
+        setPreparationAbsent(false);
+        setThinkingUnconfirmed(false);
+        setNotice('No se pudo guardar la referencia de la sesión preparada. Vuelve a comprobarla.');
+        return;
+      }
       if (reviewThinking) chooseDraftThinking();
       if (actor.user) {
         const latest = { ...readChatDraft(draftKey), text: previewText.current };
@@ -498,6 +512,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
               updatePreview(insertion.value);
             }} />}
           notices={<>{waiting && <p role="status">Preparando conversación…</p>}
+            {storageFailed && <p role="alert">No se pudo guardar el borrador para preparar la sesión. Vuelve a intentarlo.</p>}
             {attachmentNotice && <p role="alert">{attachmentNotice}</p>}{notice ? <p role="alert">{notice} <button type="button" className="btn"
             aria-disabled={waiting} onClick={() => {
               if (!waiting) void prepare(composerControl(attempt?.control ?? 'editor') ?? 'editor', preparationAbsent ? undefined : 'observe');
