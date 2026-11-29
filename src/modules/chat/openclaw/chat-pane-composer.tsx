@@ -67,10 +67,19 @@ function prependReplyQuote(message: string, reply: ChatDraftReply | undefined) {
 }
 
 function createDraftSnapshotReader(key: string | null) {
-  let last = JSON.stringify(emptyChatDraft);
+  let last = { draft: emptyChatDraft, readable: false };
+  let serialized = '';
   return () => {
     const current = readAvailableChatDraft(key);
-    if (current) last = JSON.stringify(current);
+    if (!current) {
+      if (last.readable) last = { ...last, readable: false };
+      return last;
+    }
+    const next = JSON.stringify(current);
+    if (!last.readable || next !== serialized) {
+      last = { draft: current, readable: true };
+      serialized = next;
+    }
     return last;
   };
 }
@@ -82,8 +91,7 @@ function useScopedDraft(key: string | null) {
     return () => window.removeEventListener(CHAT_DRAFT_CHANGED, onChanged);
   }, [key]);
   const snapshot = useMemo(() => createDraftSnapshotReader(key), [key]);
-  const raw = useSyncExternalStore(subscribe, snapshot);
-  return useMemo(() => JSON.parse(raw) as ChatDraft, [raw]);
+  return useSyncExternalStore(subscribe, snapshot);
 }
 
 export function ChatPaneComposer({ scope, getWorkContext, commands: nativeCommands, composerSettings, agentDisplayName,
@@ -142,7 +150,8 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     voiceOwner.current = voiceKey;
     return () => { voiceOwner.current = null; dictationSelection.current = null; uploadActive.current?.abort(); };
   }, [voiceKey]);
-  const draft = useScopedDraft(draftKey);
+  const { draft, readable } = useScopedDraft(draftKey);
+  const canEditDraft = Boolean(allowed && readable);
   const reply = draft.reply?.sessionId === scope?.sessionId ? draft.reply : undefined;
   useLayoutEffect(() => {
     if (allowed && principal && conversation && sessionKey && physicalSession && presented && connected && !props.readOnly) {
@@ -183,7 +192,11 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
   const updateStoredDraft = (update: (stored: ChatDraft) => ChatDraft) => {
     if (!draftKey) return;
     const stored = readAvailableChatDraft(draftKey);
-    if (!stored || !writeChatDraft(draftKey, update(stored))) draftWriteFailed();
+    if (!stored) {
+      window.dispatchEvent(new CustomEvent(CHAT_DRAFT_CHANGED, { detail: draftKey }));
+      return;
+    }
+    if (!writeChatDraft(draftKey, update(stored))) draftWriteFailed();
   };
   const setDraft = (text: string) => {
     inputHistory.current = undefined;
@@ -208,7 +221,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
   const holdForRun = Boolean(activeRun || delivery?.state === 'admitted' && !delivery.terminal || queued.length);
   const canQueue = holdForRun && !draft.submission && !/^\s*\//u.test(draft.text);
   const attachFiles = async (files: File[]) => {
-    if (!scope || !draftKey || !presented || props.readOnly || uploadActive.current || !files.length) return;
+    if (!scope || !draftKey || !readable || !presented || props.readOnly || uploadActive.current || !files.length) return;
     const request = new AbortController();
     uploadActive.current = request;
     setUploading(true);
@@ -350,18 +363,18 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
       inputHistory.current = result.round;
     }}
     placeholder={allowed && agentName ? `Envía un mensaje a ${agentName}` : undefined}
-    readOnly={props.readOnly} disconnected={!connected} canCompose={Boolean(allowed)}
-    canSend={Boolean(allowed && connected && (isCompanionCommand || isStopCommand || canReadSubagents || canQueue || canStart && !queued.length))} hasAttachments={draft.files.length > 0}
+    readOnly={props.readOnly} disconnected={!connected} canCompose={canEditDraft}
+    canSend={Boolean(canEditDraft && connected && (isCompanionCommand || isStopCommand || canReadSubagents || canQueue || canStart && !queued.length))} hasAttachments={draft.files.length > 0}
     followUpMode={canQueue ? 'queue' : 'send'}
     reply={reply && <div className="chat-composer__reply" aria-label="Cita para responder">
       <div><strong>En respuesta a {reply.senderLabel}</strong><p>{reply.text}</p></div>
-      <button type="button" className="btn btn--ghost btn--icon" aria-label="Quitar cita" disabled={Boolean(draft.submission)} onClick={() => {
+      <button type="button" className="btn btn--ghost btn--icon" aria-label="Quitar cita" disabled={!readable || Boolean(draft.submission)} onClick={() => {
         updateStoredDraft(stored => ({ ...stored, reply: undefined }));
       }}><X size={14} aria-hidden="true" /></button>
     </div>}
     disabledReason={reason} sending={delivery?.state === 'waiting-ack'} preparingAttachments={uploading}
     goal={allowed && scope && <ChatComposerGoal scope={scope} presented={presented} connected={connected} readOnly={props.readOnly}
-      canBegin={!pending && !queued.length && !uploading && !commandNotice?.busy}
+      canBegin={readable && !pending && !queued.length && !uploading && !commandNotice?.busy}
       creationRequested={goalRequested}
       closeCreation={() => {
         if (!draftKey || readChatDraft(draftKey).text !== '/goal') return;
@@ -400,7 +413,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     </>}
     microphone={props.microphone ?? (scope && user && voiceKey && <ComposerMicrophone nativePicker actorId={user.id}
       generation={generation} conversationId={scope.conversationId} nativeSessionId={scope.sessionId}
-      canDictate={connected} ownsPresentation={() => voiceOwner.current === voiceKey &&
+      canDictate={connected && readable} ownsPresentation={() => voiceOwner.current === voiceKey &&
         !useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked}
       onStart={() => {
         const editor = typeof props.editorRef !== 'function' ? props.editorRef?.current : undefined;
@@ -433,24 +446,32 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
         return id ? { accepted: true, conversation_id: scope.conversationId, submission_id: id }
           : { accepted: false, reason: 'send_failed' };
       }} />)}
-    add={props.add ?? (scope && <ChatComposerPlusMenu scope={scope} available={Boolean(allowed && presented && !props.readOnly)}
+    add={props.add ?? (scope && <ChatComposerPlusMenu scope={scope} available={canEditDraft && presented && !props.readOnly}
       uploading={uploading} onFiles={files => void attachFiles(files)} initiallyOpen={initialControl === 'add'} initialSection={initialPlusSection} />)}
-    onDropFiles={allowed && presented && !props.readOnly ? files => void attachFiles(files) : undefined}
+    onDropFiles={canEditDraft && presented && !props.readOnly ? files => void attachFiles(files) : undefined}
     onPaste={event => {
       const files = Array.from(event.clipboardData.files);
-      if (!allowed || props.readOnly || !files.length) return;
+      if (!canEditDraft || props.readOnly || !files.length) return;
       event.preventDefault();
       void attachFiles(files);
     }}
     attachmentPreview={<ChatComposerAttachmentList files={draft.files}
-      locked={id => Boolean(props.readOnly || draft.submission?.files.includes(id))} onRemove={id => {
+      locked={id => !readable || Boolean(props.readOnly || draft.submission?.files.includes(id))} onRemove={id => {
         updateStoredDraft(stored => ({ ...stored, files: stored.files.filter(item => item.id !== id) }));
       }} />}
     send={submit}
     abort={canStopRun ? stopActiveRun : undefined}
     abortPending={Boolean(activeRun && live?.cancellationPending)}
     runStatusAnnouncement={activeRun ? live?.cancellationPending ? 'Cancelación solicitada' : 'Respuesta en curso' : undefined}
-    notices={<>{catalogNeeded && draft.text.includes('/') && <p role="status">
+    notices={<>{allowed && presented && !props.readOnly && !readable && <p role="alert">
+      No se pudo leer el borrador.{' '}<button className="btn" type="button" onClick={() => {
+        const input = typeof props.editorRef !== 'function' ? props.editorRef?.current : undefined;
+        window.dispatchEvent(new CustomEvent(CHAT_DRAFT_CHANGED, { detail: draftKey }));
+        requestAnimationFrame(() => {
+          if (input?.isConnected && !input.disabled && ownsScope()) input.focus({ preventScroll: true });
+        });
+      }}>Volver a leer borrador</button>
+    </p>}{catalogNeeded && draft.text.includes('/') && <p role="status">
       {catalogHere ? <>No se pudo consultar el catálogo de esta sesión.{' '}
         <button className="btn btn--ghost" type="button" onClick={() => {
           if (commandKey) { setCommandCatalog(undefined); setCommandIntent({ key: commandKey }); }
