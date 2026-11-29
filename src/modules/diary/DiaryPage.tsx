@@ -52,26 +52,37 @@ export function Component() {
   }, [searchParams, setSearchParams, entries]);
 
   const linkedEntryId = searchParams.get('id');
+  const generation = useAuthStore(state => state.sessionGeneration);
   useEffect(() => {
     if (!linkedEntryId) return;
     const request = new AbortController();
-    const generation = useAuthStore.getState().sessionGeneration;
     const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === generation;
-    setSelectedId(null);
-    setLinkedEntry(null);
-    void api.get<{ data: DiaryEntry }>(
-      `/diary/${encodeURIComponent(linkedEntryId)}`, undefined, { signal: request.signal },
-    ).then(({ data }) => {
+    const clearEntryLink = () => setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('id');
+      next.delete('date');
+      return next;
+    }, { replace: true });
+    void Promise.resolve().then(async () => {
       if (!current()) return;
+      setSelectedId(null);
+      setLinkedEntry(null);
+      const { data } = await api.get<{ data: DiaryEntry }>(
+        `/diary/${encodeURIComponent(linkedEntryId)}`, undefined, { signal: request.signal },
+      );
+      if (!current()) return;
+      if (data?.id !== linkedEntryId) throw new Error('La lectura devolvió otra entrada de Diario.');
+      // Commit the list URL before the mobile editor adds its back entry.
+      clearEntryLink();
       setLinkedEntry(data);
       setSelectedId(data.id);
     }).catch(() => {
-      if (current()) toast.error('La entrada del diario ya no está disponible.');
-    }).finally(() => {
-      if (current()) setSearchParams({}, { replace: true });
+      if (!current()) return;
+      toast.error('La entrada del diario ya no está disponible.');
+      clearEntryLink();
     });
     return () => request.abort();
-  }, [linkedEntryId, setSearchParams]);
+  }, [generation, linkedEntryId, setSearchParams]);
 
   const selectedEntry = entries.find(e => e.id === selectedId)
     ?? (linkedEntry?.id === selectedId ? linkedEntry : null);
