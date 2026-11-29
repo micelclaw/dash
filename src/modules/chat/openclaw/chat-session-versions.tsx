@@ -20,8 +20,9 @@ export function useChatSessionVersions(scope: ChatSendScope | undefined, leaf: s
   const connected = useWebSocketStore(state => state.status === 'connected');
   const [observation, setObservation] = useState<Observation>();
   const [version, setVersion] = useState(0);
-  const [write, setWrite] = useState<{ key: string; phase: 'pending' | 'unconfirmed' }>();
+  const [write, setWrite] = useState<{ key: string; before: string; phase: 'pending' | 'unconfirmed' }>();
   const writeOwner = useRef<string | undefined>(undefined);
+  const verification = useRef<{ key: string; version: number; before: string } | undefined>(undefined);
   const retry = () => {
     if (scope) invalidateSharedChatVersions(scope);
     setVersion(value => value + 1);
@@ -41,6 +42,15 @@ export function useChatSessionVersions(scope: ChatSendScope | undefined, leaf: s
         }) ?? [] : [];
         return { key, leaf, version, data: { ...result, branches: [...retained, ...known.values()] } };
       });
+      const check = verification.current;
+      const activeBranches = result.branches.filter(branch => branch.active);
+      if (check?.key === key && check.version === version && activeBranches.length === 1) {
+        verification.current = undefined;
+        setWrite(previous => previous?.key === key && previous.phase === 'unconfirmed' ? undefined : previous);
+        if (activeBranches[0]!.leaf_entry_id !== check.before) {
+          notifySharedChatHistory({ principal, conversationId }, 'reset');
+        }
+      }
     }, () => {
       if (!retired) setObservation(previous => ({
         key, leaf, version, error: true, data: previous?.key === key ? previous.data : undefined,
@@ -63,7 +73,7 @@ export function useChatSessionVersions(scope: ChatSendScope | undefined, leaf: s
     };
     if (!ownsScope()) return;
     writeOwner.current = key;
-    setWrite({ key, phase: 'pending' });
+    setWrite({ key, before: active, phase: 'pending' });
     try {
       await switchChatSessionVersion(scope, active, next);
       if (!ownsScope()) return;
@@ -71,15 +81,15 @@ export function useChatSessionVersions(scope: ChatSendScope | undefined, leaf: s
       setWrite(previous => previous?.key === key ? undefined : previous);
       retry();
     } catch {
-      if (ownsScope()) setWrite(previous => previous?.key === key ? { key, phase: 'unconfirmed' } : previous);
+      if (ownsScope()) setWrite(previous => previous?.key === key ? { ...previous, phase: 'unconfirmed' } : previous);
     } finally {
       if (writeOwner.current === key) writeOwner.current = undefined;
     }
   };
   const check = () => {
-    if (phase === 'unconfirmed' && scope) {
-      notifySharedChatHistory(scope, 'reset');
-      setWrite(undefined);
+    if (!scope || !key || loading || (verification.current?.key === key && verification.current.version > version)) return;
+    if (write?.key === key && write.phase === 'unconfirmed') {
+      verification.current = { key, version: version + 1, before: write.before };
     }
     retry();
   };
@@ -119,7 +129,8 @@ export function ChatVersionsBody({ model }: { model: ChatVersions }) {
     {message && <p id={noteId} className="chat-session-versions__note" role="status">{message}</p>}
     {model.loading && !model.branches.length && <p role="status">Consultando versiones…</p>}
     {model.error && <p role="alert">No se pudieron comprobar las versiones.</p>}
-    {(model.error || model.phase === 'unconfirmed') && <button type="button" className="btn" onClick={model.check}>Volver a consultar</button>}
+    {(model.error || model.phase === 'unconfirmed') && <button type="button" className="btn"
+      aria-disabled={model.loading} onClick={model.check}>Volver a consultar</button>}
     {!model.loading && !model.error && !model.branches.length && <p>Esta sesión no tiene versiones guardadas.</p>}
     {model.branches.length > 0 && <ol className="chat-session-versions__list" role="radiogroup" aria-label="Versiones"
       aria-describedby={message ? noteId : undefined} aria-busy={model.loading} onKeyDown={move}>
