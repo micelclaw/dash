@@ -51,6 +51,9 @@ const ChatHtmlPreview = lazy(() => import('./chat-html-preview'));
 const ChatPdfPreview = lazy(() => import('./chat-sidebar-pdf-preview'));
 const AttachmentPlayback = lazy(() => import('./chat-attachment-playback').then(module => ({ default: module.ChatAttachmentPlayback })));
 const fileUnavailable = 'El archivo ya no está disponible para esta sesión.';
+const readAccessLost = (error: unknown) => error instanceof ApiError &&
+  ([401, 403, 404, 409, 410].includes(error.status ?? 0) ||
+    error.code === 'NATIVE_FILE_SESSION_CHANGED' || error.code === 'NATIVE_FILE_TARGET_CHANGED');
 
 export function ChatSidebarFileView(props: FileViewProps) {
   const key = chatFileDraftKey(props.scope, props.principal ?? '', props.instance, props.path);
@@ -100,8 +103,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
         if (!operation.signal.aborted) setRead({ key, file });
       }).catch((error: unknown) => {
         if (operation.signal.aborted) return;
-        setRead({ key, error: error instanceof ApiError && [403, 404, 409, 410].includes(error.status ?? 0)
-          ? fileUnavailable : 'No se pudo leer el archivo.' });
+        setRead({ key, error: readAccessLost(error) ? fileUnavailable : 'No se pudo leer el archivo.' });
       });
     });
     return () => operation.abort();
@@ -196,7 +198,8 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     try {
       const saved = await saveChatFile(scope, { path, revision, content: draft.content }, request.signal);
       if (request.signal.aborted) return false;
-      setRead({ key, file: { ...file, content: draft.content, edit_revision: saved.revision } });
+      setRead(current => current?.key === key && current.file
+        ? { key, file: { ...current.file, content: draft.content, edit_revision: saved.revision } } : current);
       updateEditState();
       return true;
     } catch (error) {
@@ -216,9 +219,14 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     transfer.current = request;
     try {
       const { blob } = artifactId ? await downloadChatArtifact(scope, artifactId, request.signal) : await downloadChatFile(scope, path, request.signal);
+      request.signal.throwIfAborted();
       saveChatFileDownload(blob, file?.name ?? path.split('/').at(-1) ?? 'archivo');
-    } catch {
-      if (!request.signal.aborted) toast.error('No se pudo descargar el archivo.');
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (readAccessLost(error)) {
+        setComparison(undefined);
+        markUnavailable();
+      } else toast.error('No se pudo descargar el archivo.');
     } finally {
       if (transfer.current === request) transfer.current = undefined;
     }
@@ -236,8 +244,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       }
     } catch (error) {
       if (!request.signal.aborted) {
-        const denied = error instanceof ApiError && ([403, 404, 409, 410].includes(error.status ?? 0) ||
-          error.code === 'NATIVE_FILE_SESSION_CHANGED' || error.code === 'NATIVE_FILE_TARGET_CHANGED');
+        const denied = readAccessLost(error);
         if (denied) setRead({ key, error: fileUnavailable });
         setComparison(denied ? undefined : { key, issue: 'unavailable' });
       }
@@ -360,7 +367,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       <button type="button" aria-label="Coincidencia siguiente" disabled={!matches.length} onClick={() => setMatchIndex((activeIndex + 1) % matches.length)}><ArrowDown size={15} /></button>
       <button type="button" aria-label="Cerrar búsqueda" onClick={() => closeFind(true)}><X size={15} /></button>
     </div>}
-    {draft && <div className="chat-workspace-file__editor" hidden={!file?.edit_revision} inert={!file?.edit_revision}>
+    {draft && read?.error !== fileUnavailable && <div className="chat-workspace-file__editor" hidden={!file?.edit_revision} inert={!file?.edit_revision}>
       <Suspense fallback={<p role="status">Cargando editor…</p>}>
         <ChatWorkspaceSourceEditor path={path} content={draft.content} wrap={wrap} disabled={write === 'saving' || !file?.edit_revision}
           onChange={content => updateEditState({ ...draft, content }, write)} />
