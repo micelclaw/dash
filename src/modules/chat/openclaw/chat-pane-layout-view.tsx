@@ -90,7 +90,7 @@ function SidebarRegion({ dock, presented, conversationVisible, open, expanded, e
     <section className="chat-mobile-host" data-mode={mobile?.mode} hidden={Boolean(mobile && !mobile.visible)}
       inert={!presented || Boolean(mobile && !mobile.visible)} aria-label={mobile ? 'Vistas de la sesión' : undefined}
       onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented && mobile) {
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && event.keyCode !== 229 && mobile) {
           event.preventDefault();
           mobile.close();
         }

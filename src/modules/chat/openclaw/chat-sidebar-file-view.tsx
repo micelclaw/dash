@@ -358,14 +358,14 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     </div>}
     {findOpen && !draft && text !== undefined && <div ref={findRegion} role="search" aria-label="Buscar en el archivo"
       className="chat-workspace-search" onKeyDown={event => {
-        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
           event.preventDefault(); event.stopPropagation(); closeFind(true);
         }
       }}>
       <input ref={findField} type="search" aria-label="Buscar en el archivo" value={query}
         onChange={event => { setQuery(event.currentTarget.value); setMatchIndex(0); }}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing && matches.length) {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && matches.length) {
             event.preventDefault(); setMatchIndex((activeIndex + matches.length + (event.shiftKey ? -1 : 1)) % matches.length);
           }
         }} />
