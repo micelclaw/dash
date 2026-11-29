@@ -1,6 +1,6 @@
 import { dismissOpenClawChatPending, readChatProgress, readChatSessionVersions, readOpenClawChatOlder, readOpenClawChatPending,
   readOpenClawChatStartup, type ChatProgressObservation, type ChatSessionVersions, type NativeChatReadMarker,
-  type NativeSessionAttention } from '@/services/openclaw-react-chat.service';
+  type NativeSessionAttention, type NativeChatStartup } from '@/services/openclaw-react-chat.service';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import { createChatHistoryOwner, type ChatHistoryRoute } from './chat-history-state';
 import type { ChatSendScope } from './chat-send-contract';
@@ -9,6 +9,9 @@ type PanePresentation = { connected: boolean; presented: boolean; epoch: number 
 type AccessCheck = { writable?: { sessionKey: string; sessionId: string } };
 const accessChecks = new Map<string, AccessCheck>();
 const routeKey = (route: ChatHistoryRoute) => JSON.stringify([route.principal, route.conversationId]);
+const writableSession = (startup: NativeChatStartup) =>
+  !startup.session_archived && (startup.access === 'owner' || startup.access === 'participant')
+    ? { sessionKey: startup.session_key, sessionId: startup.session_id } : undefined;
 
 function createEntry(route: ChatHistoryRoute) {
   // The native transcript remains authoritative. Core's window only enriches
@@ -18,8 +21,7 @@ function createEntry(route: ChatHistoryRoute) {
     const check = accessChecks.get(key);
     const startup = await readOpenClawChatStartup(conversationId, signal);
     if (check && !signal.aborted && accessChecks.get(key) === check) {
-      check.writable = !startup.session_archived && (startup.access === 'owner' || startup.access === 'participant')
-        ? { sessionKey: startup.session_key, sessionId: startup.session_id } : undefined;
+      check.writable = writableSession(startup);
     }
     void import('@/stores/chat.store').then(({ useChatStore }) => {
       if (signal.aborted) return;
@@ -133,6 +135,12 @@ export function clearSharedChatHistory(): void {
 export function permitsChatSendAfterAccessChange(scope: ChatSendScope): boolean {
   const check = accessChecks.get(routeKey(scope));
   return !check || (check.writable?.sessionKey === scope.sessionKey && check.writable.sessionId === scope.sessionId);
+}
+
+export function confirmRestoredChatAccess(route: ChatHistoryRoute, snapshot: NativeChatStartup): void {
+  const key = routeKey(route);
+  accessChecks.set(key, { writable: writableSession(snapshot) });
+  entries.get(key)?.owner.confirmRestoredAccess(snapshot);
 }
 
 export function hasPresentedChatHistory(route: ChatHistoryRoute): boolean {

@@ -284,6 +284,13 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
       publish({ phase: 'idle' });
       refresh();
     },
+    confirmRestoredAccess(snapshot: NativeChatStartup) {
+      if (closed) return;
+      retire();
+      extended = false;
+      refreshAfterRead = false;
+      publish({ phase: 'committed', snapshot });
+    },
     revoke() {
       retire();
       publish({ phase: 'denied' });

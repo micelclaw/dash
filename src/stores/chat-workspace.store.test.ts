@@ -44,3 +44,14 @@ test('another owner or conversation cannot restore the stored lookup reference',
  data.set(`micelclaw.chat-workspace.v1.${owner}.${other}`, JSON.stringify({ version: 1, resources: [{ ...first, sourceConversationId: other }] }));
  store.getState().ensure(other); assert.deepEqual(store.getState().byConversation[other]!.resources, {});
 });
+
+test('a conversation membership change does not erase a separate Canvas revocation', () => {
+ store.getState().revokeSource(chat, 'conversation');
+ const first = workspace().epoch;
+ assert.equal(workspace().revokedBy, 'conversation');
+ store.getState().revokeSource(chat, 'canvas');
+ store.getState().revokeSource(chat, 'conversation');
+ assert.equal(workspace().revoked, true);
+ assert.equal(workspace().revokedBy, 'canvas');
+ assert.ok(workspace().epoch > first);
+});

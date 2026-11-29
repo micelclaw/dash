@@ -24,6 +24,7 @@ export interface ChatWorkspace {
   closedIds: string[];
   epoch: number;
   revoked: boolean;
+  revokedBy?: 'conversation' | 'canvas';
   restoredLayout?: boolean;
   restoredActiveId?: string;
 }
@@ -118,7 +119,7 @@ interface WorkspaceStore {
   revalidate(chat: string): void;
   suspendApps(chat: string): void;
   invalidateProductivityProfiles(): void;
-  revokeSource(chat: string): void;
+  revokeSource(chat: string, source?: 'conversation' | 'canvas'): void;
   reset(chat: string): void;
   authorize(chat: string): void;
   remove(chat: string): void;
@@ -186,12 +187,14 @@ export const useChatWorkspaceStore = create<WorkspaceStore>()((set, get) => {
     invalidateProductivityProfiles: () => {
       for (const chat of Object.keys(get().byConversation)) update(chat, w => ({ ...w, resources: Object.fromEntries(Object.entries(w.resources).map(([id, r]) => [id, r.kind === 'productivity' && r.reference.erp_profile_id ? retireApp(r) : r])) }));
     },
-    revokeSource: (source) => {
+    revokeSource: (source, revokedBy) => {
+      const retire = (w: ChatWorkspace): ChatWorkspace => ({ ...empty(), epoch: w.epoch + 1, revoked: true, seen: true,
+        revokedBy: w.revokedBy === 'canvas' ? 'canvas' : revokedBy ?? w.revokedBy });
       for (const [chat, w] of Object.entries(get().byConversation)) {
-        if (chat === source) update(chat, (v) => ({ ...empty(), epoch: v.epoch + 1, revoked: true, seen: true }));
+        if (chat === source) update(chat, retire);
         else for (const r of Object.values(w.resources)) if (r.sourceConversationId === source) update(chat, (v) => ({ ...v, resources: Object.fromEntries(Object.entries(v.resources).filter(([, item]) => item.sourceConversationId !== source)), openIds: v.openIds.filter((id) => v.resources[id]?.sourceConversationId !== source), activeId: null, epoch: v.epoch + 1 }));
       }
-      if (!get().byConversation[source]) update(source, (w) => ({ ...empty(), epoch: w.epoch + 1, revoked: true, seen: true }));
+      if (!get().byConversation[source]) update(source, retire);
     },
     reset: (chat) => update(chat, (w) => w.revoked ? w : ({ ...empty(), epoch: w.epoch + 1 })),
     authorize: (chat) => update(chat, (w) => w.revoked ? { ...empty(), epoch: w.epoch + 1 } : w),
