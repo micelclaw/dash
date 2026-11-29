@@ -336,10 +336,11 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       setReadRevision(value => value + 1);
       return;
     }
-    // An observation checks the original preparation. It does not apply the
-    // current picker selection or prepare a new session.
-    if (intent !== 'observe' && (modelRejected || accountChoiceUnverified)) return;
     const existing = attemptRef.current;
+    // Reconciliation uses the original selection. After Core confirms
+    // absence, its writer revalidates that selection on the same attempt.
+    const resumesAttempt = existing && (intent === 'observe' || preparationAbsent);
+    if (!resumesAttempt && (modelRejected || accountChoiceUnverified)) return;
     const target: PreparationRecord = existing ? { ...existing, control, thinking: reviewThinking ? undefined : existing.thinking }
       : { principal, conversationId: crypto.randomUUID(), initialAgent: choice, control,
         model: stagedModel, account: stagedAccount, thinking: stagedThinking, plusSection };
