@@ -197,7 +197,11 @@ export async function recoverNativeChatSubmission(scope: ChatSendScope, draft: C
 }
 
 export function observePendingNativeTurn(scope: ChatSendScope) {
-  if (!authorizedScope(scope) || nativeChatOutbox.snapshot(scope)) return;
+  if (!authorizedScope(scope)) return;
+  if (nativeChatOutbox.snapshot(scope)) {
+    void nativeChatOutbox.reconcile(scope);
+    return;
+  }
   const pending = readPending(scope);
   if (!pending) return;
   const row = nativeChatQueue.read(scope).find(row => row.state === 'pending' && row.item.id === pending.id);

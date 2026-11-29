@@ -90,6 +90,8 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
   const sessionKey = scope?.sessionKey;
   const physicalSession = scope?.sessionId;
   const conversation = scope?.conversationId;
+  const principal = scope?.principal;
+  const initialAgent = scope?.initialAgent;
   const prepared = Boolean(scope?.initialAgent);
   const settingsKey = allowed ? JSON.stringify([scope.principal, sessionKey, physicalSession, composerSettings?.model]) : undefined;
   const [observedSettings, setObservedSettings] = useState<{ key: string; configuration: NativeChatConfiguration }>();
@@ -132,8 +134,10 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
   const draft = useScopedDraft(draftKey);
   const reply = draft.reply?.sessionId === scope?.sessionId ? draft.reply : undefined;
   useLayoutEffect(() => {
-    if (allowed && scope && presented && connected && !props.readOnly) observePendingNativeTurn(scope);
-  }, [allowed, connected, presented, props.readOnly, scope]);
+    if (allowed && principal && conversation && sessionKey && physicalSession && presented && connected && !props.readOnly) {
+      observePendingNativeTurn({ principal, conversationId: conversation, sessionKey, sessionId: physicalSession, initialAgent });
+    }
+  }, [allowed, connected, conversation, initialAgent, physicalSession, presented, principal, props.readOnly, sessionKey]);
   const commandKey = allowed && scope && presented && !props.readOnly
     ? JSON.stringify([scope.principal, scope.sessionId, scope.conversationId, scope.sessionKey]) : undefined;
   const [commandIntent, setCommandIntent] = useState<{ key: string }>();
