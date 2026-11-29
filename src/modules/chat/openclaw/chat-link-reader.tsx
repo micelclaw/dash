@@ -163,7 +163,20 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
   </section>;
 }
 
-const protectedResponse = (error: unknown) => error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status ?? 0);
+type DocumentReceipt = { session_id: string; document: ReaderDocument };
+const readerTargetMismatch = 'NATIVE_CHAT_TARGET_MISMATCH';
+function confirmReaderDocument(data: DocumentReceipt, sessionId: string, url: string) {
+  if (data?.session_id !== sessionId || data.document?.url !== url) {
+    throw new ApiError(readerTargetMismatch, 'La respuesta del lector no corresponde a esta sesión y enlace.');
+  }
+  return data.document;
+}
+
+function readerAccessIssue(error: unknown) {
+  if (!(error instanceof ApiError)) return;
+  if (error.code === readerTargetMismatch) return error.message;
+  if ([401, 403, 404, 409, 410].includes(error.status ?? 0)) return 'El lector ya no está autorizado para esta sesión.';
+}
 
 // e31bbf0 · createReaderReadyView; only retain deferred data of the same source revision.
 function retainDeferredDocument(next: ReaderDocument, previous?: ReaderDocument): ReaderDocument {
@@ -225,28 +238,28 @@ function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFoc
       const refresh = reload.url === targetUrl && reload.id > refreshed.current;
       if (!refresh) setSectionErrors({});
       if (refresh) refreshed.current = reload.id;
-      const { data } = await api.post<{ data: { session_id: string; document: ReaderDocument } }>(base,
+      const { data } = await api.post<{ data: DocumentReceipt }>(base,
         { session_id: sessionId, url: targetUrl, refresh }, { signal: request.signal });
       request.signal.throwIfAborted();
-      if (data.session_id !== sessionId || data.document?.url !== targetUrl) throw new Error('El lector respondió para otro enlace.');
+      const document = confirmReaderDocument(data, sessionId, targetUrl);
       setSectionErrors({});
       setResult(previous => ({
-        policy, url: targetUrl, pending: data.document.deferredSections,
-        document: retainDeferredDocument(data.document, previous?.policy === policy ? previous.document : undefined),
+        policy, url: targetUrl, pending: document.deferredSections,
+        document: retainDeferredDocument(document, previous?.policy === policy ? previous.document : undefined),
       }));
-      labelOwner.current(data.document.title || new URL(targetUrl).hostname);
+      labelOwner.current(document.title || new URL(targetUrl).hostname);
     };
     void Promise.resolve().then(start).catch(error => {
       if (request.signal.aborted) return;
-      const revoked = protectedResponse(error);
-      if (revoked) labelOwner.current('Nuevo enlace');
+      const accessIssue = readerAccessIssue(error);
+      if (accessIssue) labelOwner.current('Nuevo enlace');
       setResult(previous => {
-        const retained = !revoked && previous?.url === targetUrl && previous.policy === policy ? previous : undefined;
+        const retained = !accessIssue && previous?.url === targetUrl && previous.policy === policy ? previous : undefined;
         return {
           policy, url: targetUrl,
           document: retained?.document,
           pending: retained?.pending,
-          error: revoked ? 'El lector ya no está autorizado para esta sesión.' : 'No se pudo leer el enlace.',
+          error: accessIssue ?? 'No se pudo leer el enlace.',
         };
       });
     }).finally(() => {
@@ -312,11 +325,10 @@ function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFoc
     setSectionPending(section);
     setSectionErrors(previous => ({ ...previous, [section]: undefined }));
     try {
-      const { data } = await api.post<{ data: { session_id: string; document: ReaderDocument } }>(base,
+      const { data } = await api.post<{ data: DocumentReceipt }>(base,
         { session_id: sessionId, url: target.url, section, ...(refresh && { refresh: true }) }, { signal: request.signal });
       request.signal.throwIfAborted();
-      const next = data.document;
-      if (data.session_id !== sessionId || next?.url !== target.url) throw new Error();
+      const next = confirmReaderDocument(data, sessionId, target.url);
       if (!document.revision || next.revision !== document.revision) {
         setSectionErrors(previous => ({ ...previous, [section]: 'El documento cambió. Actualiza el resumen antes de volver a consultar.' }));
         return;
@@ -333,9 +345,10 @@ function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFoc
         : previous);
     } catch (error) {
       if (!request.signal.aborted) {
-        if (protectedResponse(error)) {
+        const accessIssue = readerAccessIssue(error);
+        if (accessIssue) {
           labelOwner.current('Nuevo enlace');
-          setResult({ policy, url: target.url, error: 'El lector ya no está autorizado para esta sesión.' });
+          setResult({ policy, url: target.url, error: accessIssue });
         }
         else setSectionErrors(previous => ({ ...previous, [section]: 'No se pudo cargar esta sección.' }));
       }
