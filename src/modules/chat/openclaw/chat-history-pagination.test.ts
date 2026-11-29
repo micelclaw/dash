@@ -207,6 +207,59 @@ test('a delayed older page preserves the latest read marker on success and on fa
   }
 });
 
+test('refresh waits for an older page and coalesces updates before rereading the tail', async () => {
+  const earlier = row('earlier', 'Mensaje anterior');
+  const tail = row('tail', 'Mensaje visible');
+  const latest = row('latest', 'Mensaje nuevo en la relectura');
+  const initial = snapshot('physical', [tail], 'before');
+  const page = Promise.withResolvers<NativeChatStartup>();
+  let initialReads = 0;
+  let olderSignal: AbortSignal | undefined;
+  const owner = createChatHistoryOwner(route, async () => ++initialReads === 1 ? initial : snapshot('physical', [tail, latest]),
+    async (_conversation, _boundary, signal) => {
+      olderSignal = signal;
+      return page.promise;
+    });
+  owner.present({ epoch: 1, connected: true, presented: true });
+  await Promise.resolve();
+  const pending = owner.loadOlder();
+  owner.refresh();
+  owner.refresh();
+  assert.equal(olderSignal?.aborted, false);
+  assert.equal(initialReads, 1);
+  page.resolve(snapshot('physical', [earlier]));
+  assert.equal(await pending, true);
+  await Promise.resolve();
+  assert.equal(initialReads, 2);
+  assert.deepEqual(owner.snapshot().snapshot?.history.messages, [earlier, tail, latest]);
+  owner.dispose();
+});
+
+test('a changed cursor rereads the current window without replaying the old cursor', async () => {
+  const scopes = { epoch: 1, connected: true, presented: true };
+  const previous = row('old', 'Ventana anterior');
+  const next = row('new', 'Ventana confirmada');
+  const page = Promise.withResolvers<NativeChatStartup>();
+  let currentReads = 0;
+  let olderReads = 0;
+  const owner = createChatHistoryOwner(route, async () => ++currentReads === 1
+    ? snapshot('physical', [previous], 'stale') : snapshot('physical', [next], 'current'), () => {
+    olderReads++;
+    return page.promise;
+  });
+  owner.present(scopes);
+  await Promise.resolve();
+  const pending = owner.loadOlder();
+  owner.refresh();
+  page.reject(Object.assign(new Error('Cursor previo'), { code: 'NATIVE_CHAT_HISTORY_BOUNDARY_CHANGED' }));
+  assert.equal(await pending, false);
+  await Promise.resolve();
+  assert.equal(currentReads, 2);
+  assert.equal(olderReads, 1);
+  assert.deepEqual(owner.snapshot().snapshot?.history, { messages: [next], olderCursor: 'current' });
+  owner.dispose();
+});
+
 test('message groups preserve sender, native boundaries and visible errors while filtering service acknowledgements', () => {
   const raw = [
     { ...row('1', 'uno'), senderLabel: 'Paco' },

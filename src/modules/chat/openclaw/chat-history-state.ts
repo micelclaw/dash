@@ -82,12 +82,10 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
 
   function refresh() {
     if (closed || active || state.phase === 'denied') return;
-    if (activePending) {
+    if (activePending || activeOlder) {
       refreshAfterRead = true;
       return;
     }
-    activeOlder?.abort();
-    activeOlder = undefined;
     if (!presentation.connected || !presentation.presented) {
       publish({ phase: presentation.connected ? 'pending-presentation' : 'pending-connection', snapshot: state.snapshot });
       return;
@@ -175,7 +173,7 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
       if (activeOlder !== request || request.signal.aborted) return false;
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'NATIVE_CHAT_HISTORY_BOUNDARY_CHANGED') {
         extended = false;
-        refresh();
+        refreshAfterRead = true;
         return false;
       }
       publish(failedRead(error) ? { phase: 'denied' } : { ...state, older: 'failed' });
