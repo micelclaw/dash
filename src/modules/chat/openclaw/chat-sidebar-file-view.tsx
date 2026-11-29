@@ -188,16 +188,21 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     else if (markRect.bottom > bodyRect.bottom) body.scrollTop += markRect.bottom - bodyRect.bottom;
   }, [activeMatchStart, presented]);
 
+  const revisionChanged = Boolean(canEditDraft && file?.edit_revision !== draft?.revision &&
+    write !== 'saving' && write !== 'uncertain');
+  const writeStatus = revisionChanged ? 'conflict' : write;
   const currentComparison = comparison?.key === key ? comparison : undefined;
-  const compared = currentComparison && 'file' in currentComparison ? currentComparison.file : undefined;
+  const compared = currentComparison
+    ? 'file' in currentComparison ? currentComparison.file : undefined
+    : revisionChanged ? file : undefined;
   const comparisonMessage = compared ? compared.content === draft?.content
     ? 'La última lectura contiene tu edición. El recibo original sigue sin confirmarse.'
     : 'El contenido actual es distinto de tu edición.'
     : currentComparison ? 'No se pudo comprobar el archivo.' : undefined;
-  const canOverwrite = Boolean(write === 'conflict' && compared?.edit_identity && compared.edit_identity === draft?.identity &&
+  const canOverwrite = Boolean(writeStatus === 'conflict' && compared?.edit_identity && compared.edit_identity === draft?.identity &&
     compared.edit_revision && compared.content !== draft?.content);
   const canSaveDraft = Boolean(draft && canEditDraft && presented && draft.content !== draft.original &&
-    write !== 'saving' && write !== 'conflict' && write !== 'uncertain');
+    writeStatus !== 'saving' && writeStatus !== 'conflict' && writeStatus !== 'uncertain');
   const canSave = () => canSaveDraft && !operation.current;
   const updateEditState = (next?: ChatFileDraft, state?: ChatFileWriteState) => {
     const { user, sessionGeneration } = useAuthStore.getState();
@@ -350,7 +355,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       case 'attach': if (file) attachFile(file); break;
       case 'reveal': revealFile(path); break;
       case 'copy-path': copy(path); break;
-      case 'copy-content': if (text !== undefined) copy(draft?.content ?? text); break;
+      case 'copy-content': if (text !== undefined) copy(canEditDraft ? draft?.content ?? text : text); break;
     }
   }
   const menuAction = ({ id, label, icon: Icon, pressed, disabled, radio }: FileActionEntry) =>
@@ -450,13 +455,13 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       }}>Descartar borrador</button>
     </div>}
     {draft && canEditDraft ? <>
-      {write && write !== 'saving' && <p role="alert">{write === 'conflict' ? 'El archivo cambió. Se conserva tu edición.' :
-        write === 'uncertain' ? 'El guardado no se pudo confirmar. Comprueba el archivo antes de volver a guardar.' : 'No se pudo guardar el archivo.'}</p>}
+      {writeStatus && writeStatus !== 'saving' && <p role="alert">{writeStatus === 'conflict' ? 'El archivo cambió. Se conserva tu edición.' :
+        writeStatus === 'uncertain' ? 'El guardado no se pudo confirmar. Comprueba el archivo antes de volver a guardar.' : 'No se pudo guardar el archivo.'}</p>}
       {comparisonMessage && <p role="status">{comparisonMessage}</p>}
       <div className="chat-workspace-file__actions">
         <button type="button" disabled={!canSaveDraft}
           onClick={() => void save()}>{write === 'saving' ? 'Guardando…' : 'Guardar'}</button>
-        {(write === 'conflict' || write === 'uncertain') && <button type="button" onClick={() => void reconcileWrite()}>Comprobar archivo</button>}
+        {(writeStatus === 'conflict' || writeStatus === 'uncertain') && <button type="button" onClick={() => void reconcileWrite()}>Comprobar archivo</button>}
         {canOverwrite && <button type="button" onClick={() => void save(true)}>Guardar sobre la revisión comprobada</button>}
         {compared && <button type="button" onClick={() => {
           if (draft.content !== compared.content && !window.confirm('¿Descartar la edición y cargar la versión comprobada?')) return;
