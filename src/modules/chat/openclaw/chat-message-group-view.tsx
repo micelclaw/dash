@@ -4,7 +4,7 @@
  */
 
 import { Gauge, Paperclip } from 'lucide-react';
-import { useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
 import { Link } from 'react-router';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
@@ -17,6 +17,7 @@ import { ChatSpeakerAvatar } from './chat-speaker-avatar';
 import { MessageActions, type MessageActionTarget } from './chat-message-actions';
 import type { OpenToolOutput } from './chat-tool-card-row';
 import { ChatActivityGroup } from './chat-message-activity-view';
+import { markdownEntityReferences, renderedMarkdownEntityKeys } from './chat-entity-reference-keys';
 import type { ChatAttachment, ToolCallRecord } from '@/types/chat';
 import { DEFAULT_VISIBILITY, type ToolVisibility } from '@/config/tool-rendering';
 import { ApiError } from '@/services/api';
@@ -141,13 +142,23 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
   const toolsFor = (messages: readonly ThreadMessage[]) => [...new Map(messages.flatMap(row => row.activitySourceId
     ? (toolsBySource?.get(row.activitySourceId) ?? []).map(tool => [JSON.stringify([tool.run_id, tool.id]), tool] as const) : [])).values()];
   const activityTools = activity ? toolsFor(group.messages) : undefined;
-  const mergedRows = group.workChunks && new Set(Array.from(group.workChunks.values()).flatMap(chunk => chunk.slice(1).map(row => row.key)));
+  const mergedRows = useMemo(() => group.workChunks &&
+    new Set(Array.from(group.workChunks.values()).flatMap(chunk => chunk.slice(1).map(row => row.key))), [group.workChunks]);
   const [recovered, setRecovered] = useState<{ authorityKey: string; messageKey: string; text: string }>();
   const currentRecovery = recovered && finalMessage?.truncated &&
     recovered.authorityKey === recoveryAuthority?.key && recovered.messageKey === finalMessage.key
     ? recovered : undefined;
   if (recovered && !currentRecovery) setRecovered(undefined);
   const fullText = currentRecovery?.text;
+  const hasToolRefs = !user && group.messages.some(message => message.activitySourceId &&
+    toolsBySource?.get(message.activitySourceId)?.some(tool => tool.entity_refs?.length));
+  const inlineReferences = useMemo(() => {
+    if (!hasToolRefs) return undefined;
+    return markdownEntityReferences(group.messages.filter(message =>
+      !message.command && !mergedRows?.has(message.key) && !group.workChunks?.has(message.key))
+      .map(message => message === finalMessage ? fullText ?? message.text : message.text));
+  }, [finalMessage, fullText, group.messages, group.workChunks, hasToolRefs, mergedRows]);
+  const inlineEntityKeys = inlineReferences && renderedMarkdownEntityKeys(inlineReferences);
   const speechContext = readAloudContext && currentRecovery ? currentRecovery.authorityKey : readAloudContext;
   const actions = finalMessage && !streaming ? <MessageActions key={finalMessage.key} target={{ messageId: finalMessage.key,
     sourceMessageId: finalMessage.sourceMessageId, senderLabel: label, text: fullText ?? finalMessage.text }}
@@ -157,12 +168,13 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
     <div className="chat-group-avatar" aria-hidden="true"><ChatSpeakerAvatar speaker={group.speaker} role={group.role} /></div>
     <div className="chat-group-messages">
       {activityTools ? <div className="chat-bubble" data-chat-message-key={group.messages[0]?.key}>
-        <ChatActivityGroup tools={activityTools} visibility={visibility} showTools={showTools} openOutput={openToolOutput} />
+        <ChatActivityGroup tools={activityTools} visibility={visibility} showTools={showTools} openOutput={openToolOutput} inlineEntityKeys={inlineEntityKeys} />
       </div> : group.messages.map(item => {
         if (mergedRows?.has(item.key)) return null;
         const work = group.workChunks?.get(item.key);
         if (work) return <div key={item.key} className="chat-bubble" data-chat-message-key={item.key}>
-          <ChatActivityGroup tools={toolsFor(work)} visibility={visibility} showTools={showTools} openOutput={openToolOutput} completedWork />
+          <ChatActivityGroup tools={toolsFor(work)} visibility={visibility} showTools={showTools} openOutput={openToolOutput}
+            inlineEntityKeys={inlineEntityKeys} completedWork />
         </div>;
         const readFull = !user && recoveryScope && recoveryAuthority && item.truncated && item.sourceMessageId
           ? <FullAssistantMessage scope={recoveryScope} ready={recoveryAuthority.ready}
@@ -177,7 +189,8 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
             <summary>Razonamiento</summary><div className="chat-text" dir="auto">{item.thinking}</div>
           </details>}
           {item.activitySourceId && toolsBySource?.has(item.activitySourceId) &&
-            <ChatActivityGroup tools={toolsBySource.get(item.activitySourceId)!} visibility={visibility} showTools={showTools} openOutput={openToolOutput} />}
+            <ChatActivityGroup tools={toolsBySource.get(item.activitySourceId)!} visibility={visibility} showTools={showTools} openOutput={openToolOutput}
+              inlineEntityKeys={inlineEntityKeys} />}
           {item.sourceMessageId && item.inlineApps?.map(reference => <ChatInlineApp key={reference.viewId} scope={recoveryScope}
             messageId={item.sourceMessageId!} reference={reference} />)}
           {user && item.sourceMessageId && attachmentsBySource?.get(item.sourceMessageId)?.map(attachment =>

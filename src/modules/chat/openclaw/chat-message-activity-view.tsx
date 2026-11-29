@@ -8,6 +8,7 @@ import { ChatToolCardRow, type OpenToolOutput } from './chat-tool-card-row';
 import { presentedToolNeedsAttention, presentedToolState, shouldRenderPresentedTool, type ToolVisibility } from '@/config/tool-rendering';
 import type { ToolCallRecord } from '@/types/chat';
 import { groupChatToolCalls, type ChatToolGroup } from './chat-nested-tool-groups';
+import { chatEntityReferenceKey } from './chat-entity-reference-keys';
 
 function ToolGroupRows({ groups, openOutput }: { groups: readonly ChatToolGroup[]; openOutput?: OpenToolOutput }) {
   return groups.map(({ tool, children }, index) =>
@@ -16,14 +17,18 @@ function ToolGroupRows({ groups, openOutput }: { groups: readonly ChatToolGroup[
     </ChatToolCardRow>);
 }
 
-export function ChatActivityGroup({ tools, visibility, showTools, completedWork, openOutput }: {
+export function ChatActivityGroup({ tools, visibility, showTools, completedWork, openOutput, inlineEntityKeys }: {
   tools: readonly ToolCallRecord[]; visibility: ToolVisibility; showTools?: boolean; completedWork?: boolean; openOutput?: OpenToolOutput;
+  inlineEntityKeys?: ReadonlySet<string>;
 }) {
   const id = useId();
   // Entity provenance belongs to the result. Preference is only a presentation filter.
   const refs = new Map<string, NonNullable<ToolCallRecord['entity_refs']>[number]>();
   for (const tool of tools) {
-    for (const reference of tool.entity_refs ?? []) refs.set(JSON.stringify([reference.type, reference.id]), reference);
+    for (const reference of tool.entity_refs ?? []) {
+      const key = chatEntityReferenceKey(reference.type, reference.id);
+      if (!inlineEntityKeys?.has(key) && (!refs.has(key) || reference.title && !refs.get(key)?.title)) refs.set(key, reference);
+    }
   }
   const visible = tools.filter(tool => shouldRenderPresentedTool(tool, visibility, showTools));
   const actionable = visible.filter(presentedToolNeedsAttention);

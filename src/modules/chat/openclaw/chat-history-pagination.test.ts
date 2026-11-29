@@ -6,6 +6,7 @@ import { coalesceAgentRunFrames, splitActiveRunActivity } from './chat-agent-run
 import { projectNativeHistoryActivity } from './chat-history-activity.ts';
 import { shouldRenderPresentedTool } from '../../../config/tool-rendering.ts';
 import { groupChatToolCalls } from './chat-nested-tool-groups.ts';
+import { chatEntityReferenceKey, markdownEntityReferences, renderedMarkdownEntityKeys } from './chat-entity-reference-keys.ts';
 import { mergeLedgerToolRecord, normalizeToolCallRecord } from '../../../lib/tool-call-record.ts';
 import { stripInternalRuntimeContext } from './chat-display-text.ts';
 import { splitAssistantReply } from '../../../lib/openclaw-chat/assistant-reply-text.ts';
@@ -601,6 +602,33 @@ test('a replay preserves a native parent until conflicting evidence makes the ca
   const conflict = mergeLedgerToolRecord(first, { ...call, parent_tool_call_id: null });
   assert.equal(mergeLedgerToolRecord(conflict, first).parent_tool_call_id, null);
   assert.equal(normalizeToolCallRecord({ ...call, run_id: undefined, parent_tool_call_id: 'outer' })?.parent_tool_call_id, undefined);
+});
+
+test('only Markdown links that render as entity chips can remove a duplicate tool reference', () => {
+  const text = [
+    '[Nota](claw://note/visible) y [Factura histórica](claw://finance_invoice/factura)',
+    'Referencia de calendario: [entra][calendar]',
+    '',
+    '[calendar]: claw://event/visible',
+    '',
+    '`[No es un link](claw://note/inline-code)`',
+    '',
+    '```md',
+    '[No es un link](claw://note/fenced)',
+    '```',
+    '',
+    '<pre>',
+    '[No es un link](claw://note/raw-html)',
+    '</pre>',
+    '',
+    '[Tipo ajeno](claw://unknown/not-mapped)',
+  ].join('\n');
+  assert.deepEqual(renderedMarkdownEntityKeys(markdownEntityReferences([text])), new Set([
+    chatEntityReferenceKey('note', 'visible'),
+    chatEntityReferenceKey('finance_document', 'factura'),
+    chatEntityReferenceKey('event', 'visible'),
+  ]));
+  assert.notEqual(chatEntityReferenceKey('finance_document', 'first'), chatEntityReferenceKey('finance_document', 'second'));
 });
 
 test('the retained owner retries a transient startup read once without reopening a retired pane', async () => {
