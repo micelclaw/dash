@@ -68,8 +68,9 @@ function MessageMarkdown({ text, openFileLink }: { text: string; openFileLink?: 
 
 type RecoveryScope = Parameters<typeof readNativeChatMessage>[0];
 
-function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileLink }: {
-  scope: RecoveryScope; messageId: string; preview: string; onExpanded: (text?: string) => void; openFileLink?: OpenWorkspaceFileLink;
+function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileLink, plainText }: {
+  scope: RecoveryScope; messageId: string; preview: string; onExpanded: (text?: string) => void;
+  openFileLink?: OpenWorkspaceFileLink; plainText?: boolean;
 }) {
   const request = useRef<AbortController | undefined>(undefined);
   const [expanded, setExpanded] = useState<{ text: string; truncated: boolean }>();
@@ -96,10 +97,11 @@ function FullAssistantMessage({ scope, messageId, preview, onExpanded, openFileL
     }
   }
   return <>
-    <MessageMarkdown text={expanded?.text ?? preview} openFileLink={openFileLink} />
+    {plainText ? <pre>{expanded?.text ?? preview}</pre>
+      : <MessageMarkdown text={expanded?.text ?? preview} openFileLink={openFileLink} />}
     {expanded?.truncated && <p role="status">Gateway limitó el tamaño de este mensaje.</p>}
     {phase === 'unavailable' ? <p role="status">El mensaje completo ya no está disponible para esta sesión.</p>
-      : <button type="button" className="btn btn--ghost" aria-expanded={Boolean(expanded)} disabled={phase === 'reading'} onClick={() => void toggle()}>
+      : <button type="button" className="btn btn--ghost" aria-expanded={Boolean(expanded)} aria-disabled={phase === 'reading'} onClick={() => void toggle()}>
         {phase === 'reading' ? 'Cargando mensaje…' : phase === 'failed' ? 'Volver a intentar' : expanded ? 'Mostrar resumen' : 'Leer mensaje completo'}
       </button>}
   </>;
@@ -149,6 +151,11 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
         if (work) return <div key={item.key} className="chat-bubble" data-chat-message-key={item.key}>
           <ChatActivityGroup tools={toolsFor(work)} visibility={visibility} showTools={showTools} openOutput={openToolOutput} completedWork />
         </div>;
+        const readFull = !user && recoveryScope && item.truncated && item.sourceMessageId
+          ? <FullAssistantMessage scope={recoveryScope} key={`${recoveryScope.sessionId}:${item.sourceMessageId}`} messageId={item.sourceMessageId}
+              preview={item.text} openFileLink={openFileLink} plainText={item.command === 'status'} onExpanded={text => {
+                if (item === finalMessage) setRecovered(text === undefined ? undefined : { sessionId: recoveryScope.sessionId, key: item.key, text });
+              }} /> : undefined;
         return <div key={item.key} className="chat-bubble" data-chat-message-key={item.key}>
           {!user && item.thinking && <details className="chat-reasoning">
             <summary>Razonamiento</summary><div className="chat-text" dir="auto">{item.thinking}</div>
@@ -166,13 +173,9 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
           {item.attachments && <MessageAttachments attachments={item.attachments} scope={attachmentScope} open={openAttachment} />}
           {item.command === 'status' ? <section className="chat-command-result" aria-label="Estado de la sesión">
             <header><Gauge size={15} aria-hidden="true" /> <strong>/status</strong></header>
-            <pre>{item.text}</pre>
+            {readFull ?? <pre>{item.text}</pre>}
           </section> : (item.text || item.truncated) && <div className="chat-text">
-            {user ? item.text : recoveryScope && item.truncated && item.sourceMessageId ?
-              <FullAssistantMessage scope={recoveryScope} key={`${recoveryScope.sessionId}:${item.sourceMessageId}`} messageId={item.sourceMessageId}
-                preview={item.text} openFileLink={openFileLink} onExpanded={text => {
-                  if (item === finalMessage) setRecovered(text === undefined ? undefined : { sessionId: recoveryScope.sessionId, key: item.key, text });
-                }} /> : <MessageMarkdown text={item.text} openFileLink={openFileLink} />}
+            {user ? item.text : readFull ?? <MessageMarkdown text={item.text} openFileLink={openFileLink} />}
           </div>}
           {item.error && <p className="chat-message-error">{item.error}</p>}
         </div>;
