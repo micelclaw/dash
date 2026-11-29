@@ -54,9 +54,10 @@ export function ChatToolOutputView({ content, scope, presented = true }: {
       }, error => {
         if (request.signal.aborted) return;
         const status = error instanceof ApiError ? error.status : undefined;
-        const mismatch = error instanceof ApiError && error.code === 'NATIVE_CHAT_TARGET_MISMATCH';
-        setRead({ key: requestKey, issue: status === 401 || status === 403 || status === 409 || mismatch ? 'denied'
-          : status === 404 || status === 410 ? 'unavailable' : 'failed' });
+        const code = error instanceof ApiError ? error.code : undefined;
+        const denied = status === 401 || status === 403 || status === 404 || status === 409 || status === 410 ||
+          code === 'NATIVE_CHAT_TARGET_MISMATCH';
+        setRead({ key: requestKey, issue: code === 'NATIVE_TOOL_OUTPUT_UNAVAILABLE' ? 'unavailable' : denied ? 'denied' : 'failed' });
       });
     });
     return () => request.abort();
