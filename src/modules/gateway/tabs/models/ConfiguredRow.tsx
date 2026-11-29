@@ -151,14 +151,14 @@ export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRe
           {model.status && model.status !== 'available' && <StatusPill status={model.status} label={statusLabels[model.status]} />}
           {testable && <TestResultPill result={testResult} testing={isTesting} />}
           {model.orphan && (
-            <span title="Provider no existe en openclaw.json. Esta entrada es basura residual: b\u00f3rrala o configura el provider." style={{
+            <span title="El proveedor no figura en la configuración ni en el inventario actual de OpenClaw." style={{
               display: 'inline-flex', alignItems: 'center', gap: 3,
               background: '#ef444420', color: '#ef4444',
               borderRadius: 'var(--radius-sm)',
               padding: '1px 6px', fontSize: '0.625rem', fontWeight: 600,
               fontFamily: 'var(--font-sans)',
             }}>
-              \u26a0 ORPHAN
+              Proveedor no encontrado
             </span>
           )}
           {/* Avatares de los agentes que usan ESTE modelo (nuevas sesiones). */}
@@ -190,7 +190,6 @@ export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRe
         }}>
           {model.provider}
           {model.is_fallback && ' · fallback'}
-          {model.orphan && ' · provider eliminado'}
         </div>
       </div>
 
@@ -234,7 +233,7 @@ export function ConfiguredRow({ model, isMobile, agents, onAssignAgent, onUndoRe
             model={modelKey}
             disabled={!assignable}
             disabledReason={model.orphan
-              ? 'Provider eliminado — no se puede asignar'
+              ? 'Proveedor no encontrado'
               : 'Provider sin credencial — añade su API key primero'}
             onAssign={(agent) => onAssignAgent(agent, model)}
           />}
