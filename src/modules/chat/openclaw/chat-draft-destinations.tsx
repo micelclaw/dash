@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Check, ChevronsUpDown, Folder, House } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ApiError } from '@/services/api';
 import { readNewChatDestinations, type DraftDestination, type DraftDestinationView } from '@/services/openclaw-react-chat.service';
 
 const controls = {
@@ -22,19 +23,27 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{ options?: DraftDestination[]; failed?: true }>({});
+  const [confirmedLabel, setConfirmedLabel] = useState<string>();
+  const defaultKind = view === 'machines' ? 'gateway' : 'workspace';
   useEffect(() => {
     if (!open || disabled) return;
     const request = new AbortController();
     void readNewChatDestinations(agent, view, request.signal).then(options => {
-      if (!request.signal.aborted) setState({ options });
-    }).catch(() => {
-      if (!request.signal.aborted) setState({ failed: true });
+      if (request.signal.aborted) return;
+      setConfirmedLabel(options.find(row => row.kind === defaultKind)?.label);
+      setState({ options });
+    }).catch(error => {
+      if (request.signal.aborted) return;
+      if (error instanceof ApiError && (
+        error.code === 'NATIVE_CHAT_TARGET_MISMATCH' || [401, 403, 404, 410].includes(error.status ?? 0)
+      )) setConfirmedLabel(undefined);
+      setState({ failed: true });
     });
     return () => request.abort();
-  }, [agent, disabled, open, revision, view]);
+  }, [agent, defaultKind, disabled, open, revision, view]);
   const { name, initial, icon: Icon } = controls[view];
-  const defaultOption = state.options?.find(row => row.kind === (view === 'machines' ? 'gateway' : 'workspace'));
-  const current = defaultOption?.label ?? initial;
+  const defaultOption = state.options?.find(row => row.kind === defaultKind);
+  const current = confirmedLabel ?? initial;
   const other = state.options?.filter(row => row.kind !== 'gateway' && row.kind !== 'workspace') ?? [];
   return <Popover open={open && !disabled} onOpenChange={value => {
     setOpen(value);
@@ -48,7 +57,7 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
       className="chat-session-picker chat-new-session__destination-popover">
       {defaultOption && <button type="button" className="btn btn--ghost chat-new-session__destination-current"
         aria-pressed="true" disabled={defaultOption.available === false} onClick={() => setOpen(false)}>
-        <Check size={14} aria-hidden="true" />{current}{defaultOption.available === false && <small>No disponible</small>}
+        <Check size={14} aria-hidden="true" />{defaultOption.label}{defaultOption.available === false && <small>No disponible</small>}
       </button>}
       {!state.options && !state.failed && <p role="status">Consultando destinos…</p>}
       {state.failed && <p role="alert">No se pudieron consultar los destinos.
