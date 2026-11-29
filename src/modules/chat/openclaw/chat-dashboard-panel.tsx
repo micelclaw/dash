@@ -17,7 +17,7 @@ import { mcpAppsService, type McpAppView } from '@/services/mcp-apps.service';
 import { openWorkspaceAppFile, WorkspaceResourceView } from '../WorkspaceResourceView';
 import { MCPAppPanel } from '../mcp-apps/MCPAppPanel';
 import { ChatBoardView } from './chat-board-view';
-import { commitChatSessionSettings, readNativeChatConfiguration } from '@/services/openclaw-react-chat.service';
+import { commitChatSessionSettings, readNativeChatConfiguration, type NativeChatConfiguration } from '@/services/openclaw-react-chat.service';
 import type { ChatSendScope } from './chat-send-contract';
 
 // Multiple visible panes can point to one conversation. MCP frames own a lease
@@ -32,6 +32,9 @@ const notifyOwners = () => { for (const listener of listeners) listener(); };
 const dashboardOwner = (key: string) => dashboardOwners.get(key)?.values().next().value;
 
 type DashboardMode = 'board' | 'resources' | 'apps';
+type BoardPresentation = 'split' | 'expanded';
+const observedBoardDefault = (config: NativeChatConfiguration) =>
+  config.boardFace === 'dashboard' ? config.boardPresentation ?? 'split' : null;
 type Props = {
   scope: ChatSendScope; readOnly?: boolean; presented?: boolean; sendWidgetPrompt: (prompt: string) => boolean;
   request?: { resourceId: string; sequence: number };
@@ -71,8 +74,9 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
   const navigate = useNavigate();
   const workspace = useChatWorkspaceStore(state => state.byConversation[conversationId]);
   const connected = useWebSocketStore(state => state.status === 'connected');
-  const [savedDefault, setSavedDefault] = useState<'split' | 'expanded'>();
+  const [savedDefault, setSavedDefault] = useState<BoardPresentation | null>();
   const [saveStatus, setSaveStatus] = useState<{ pending?: boolean; message: string }>();
+  const [unconfirmedDefault, setUnconfirmedDefault] = useState<BoardPresentation>();
   const saveInFlight = useRef(false);
   const [initialMode] = useState<DashboardMode>(() => {
     const current = useChatWorkspaceStore.getState().byConversation[conversationId];
@@ -128,40 +132,63 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
     };
     const connectionReady = () => useWebSocketStore.getState().status === 'connected';
     if (!canSaveBoardDefault || readOnly || saveInFlight.current || !stillAuthorized() || !connectionReady()) return;
+    const intended = unconfirmedDefault ?? presentation;
+    const checking = unconfirmedDefault !== undefined;
     saveInFlight.current = true;
-    setSaveStatus({ pending: true, message: 'Guardando la vista predeterminada…' });
+    setSaveStatus({ pending: true, message: checking ? 'Comprobando la vista predeterminada…' : 'Guardando la vista predeterminada…' });
     const read = () => readNativeChatConfiguration(conversationId, {
       session_id: scope.sessionId, session_key: scope.sessionKey,
     }, AbortSignal.timeout(12000));
+    const confirmObservedDefault = (value: BoardPresentation | null) => {
+      setSavedDefault(value);
+      setUnconfirmedDefault(undefined);
+      const message = value === intended ? 'El Gateway muestra esta vista como predeterminada.'
+        : 'El Gateway muestra una vista predeterminada distinta de la solicitada.';
+      setSaveStatus({ message });
+      toast.info(message);
+    };
+    let writing = false;
     try {
       const current = await read();
       if (!stillAuthorized()) return;
+      const currentDefault = observedBoardDefault(current);
+      if (checking) {
+        confirmObservedDefault(currentDefault);
+        return;
+      }
       if (!connectionReady()) {
         setSaveStatus({ message: 'Se perdió la conexión antes de guardar.' });
         return;
       }
-      if (current.sharingRole !== 'owner' || current.archived) {
+      if (!['owner', 'admin'].includes(current.sharingRole ?? '') || current.archived) {
         setSaveStatus({ message: 'Esta sesión no permite editar la vista predeterminada.' });
         toast.error('Esta sesión no permite editar la vista predeterminada.');
         return;
       }
-      await commitChatSessionSettings(current, { boardFace: 'dashboard', boardPresentation: presentation }, AbortSignal.timeout(27000));
+      if (currentDefault === intended) {
+        confirmObservedDefault(currentDefault);
+        return;
+      }
+      writing = true;
+      await commitChatSessionSettings(current, { boardFace: 'dashboard', boardPresentation: intended }, AbortSignal.timeout(27000));
       if (stillAuthorized()) {
-        setSavedDefault(presentation);
+        setSavedDefault(intended);
         setSaveStatus({ message: 'Vista predeterminada guardada.' });
         toast.success('Vista predeterminada guardada.');
       }
     } catch {
       if (!stillAuthorized()) return;
-      const observed = await read().catch(() => undefined);
+      const observed = writing ? await read().catch(() => undefined) : undefined;
       if (!stillAuthorized()) return;
-      if (observed?.boardFace === 'dashboard' && (observed.boardPresentation ?? 'split') === presentation) {
-        setSavedDefault(presentation);
-        setSaveStatus({ message: 'El Gateway muestra esta vista como predeterminada.' });
-        toast.info('El Gateway muestra esta vista como predeterminada.');
+      if (observed && observedBoardDefault(observed) === intended) {
+        confirmObservedDefault(intended);
       } else {
-        setSaveStatus({ message: 'No se pudo confirmar el resultado. Vuelve a consultar la sesión.' });
-        toast.error('No se pudo confirmar el resultado. Vuelve a consultar la sesión.');
+        const uncertain = writing || checking;
+        if (uncertain) setUnconfirmedDefault(intended);
+        const message = uncertain ? 'No se pudo confirmar el resultado. Comprueba la vista predeterminada.'
+          : 'No se pudo leer la configuración de la sesión antes de guardar.';
+        setSaveStatus({ message });
+        toast.error(message);
       }
     } finally {
       saveInFlight.current = false;
@@ -169,11 +196,13 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
   }
 
   function options() {
-    const isDefault = (savedDefault ?? boardDefault) === presentation;
+    const checking = unconfirmedDefault !== undefined;
+    const isDefault = !checking && (savedDefault === undefined ? boardDefault : savedDefault) === presentation;
     // e31bbf0 · dashboardDefaultMenuAction requires a connected session.
     const showsDefault = connected && mode === 'board' && (isDefault || (canSaveBoardDefault && !readOnly));
     const defaultLabel = isDefault ? 'Esta vista es la predeterminada'
-      : saveStatus?.pending ? 'Guardando vista predeterminada…' : 'Usar la vista actual como predeterminada';
+      : checking ? saveStatus?.pending ? 'Comprobando vista predeterminada…' : 'Comprobar vista predeterminada'
+        : saveStatus?.pending ? 'Guardando vista predeterminada…' : 'Usar la vista actual como predeterminada';
     if (!onSwap && !onExpand && !showsDefault) return null;
     return <div role="group" aria-label="Vistas del panel" className="chat-dashboard-panel__controls">
       {saveStatus && <span role="status" className="sr-only">{saveStatus.message}</span>}
