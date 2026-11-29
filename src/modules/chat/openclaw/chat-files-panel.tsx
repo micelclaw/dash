@@ -112,7 +112,9 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       setClosingSave(false);
     });
   }, [presented]);
-  useEffect(() => { onDirtyChanged?.(dirty.size > 0); }, [dirty, onDirtyChanged]);
+  const hasDirtyFiles = workspace.tabs.some(tab => dirty.has(tab.id) ||
+    readChatFileDraft(chatFileDraftKey(scope, principal, instance, tab.id)) !== undefined);
+  useEffect(() => { onDirtyChanged?.(hasDirtyFiles); }, [hasDirtyFiles, onDirtyChanged]);
   const [selectionEpoch, setSelectionEpoch] = useState(0);
   const [handledRequest, setHandledRequest] = useState<ChatFileEntry | ChatArtifactReference | number>();
   const incomingFile = requestedFile?.kind === 'file' && relativePath(requestedFile.path) ? requestedFile : undefined;
@@ -201,7 +203,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     browse('');
     setRevealed(previous => ({ artifactId, version: previous.version + 1 }));
   }
-  function removeFile(id: string) {
+  function removeFile(id: string, keepDraft = false) {
     const current = liveWorkspace.current;
     const index = current.tabs.findIndex(tab => tab.id === id);
     if (index < 0) return false;
@@ -209,26 +211,26 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     const activeId = current.activeId === id ? (tabs[index] ?? tabs[index - 1])?.id ?? null : current.activeId;
     if (activeId === null) focusCatalog.current = true;
     update({ ...current, tabs, activeId, treeVisible: activeId === null || current.treeVisible });
-    retainChatFileDraft(chatFileDraftKey(scope, principal, instance, id));
+    if (!keepDraft) retainChatFileDraft(chatFileDraftKey(scope, principal, instance, id));
     setDirty(previous => new Set([...previous].filter(path => path !== id)));
     return true;
   }
   function closeFile(id: string) {
     const tab = workspace.tabs.find(tab => tab.id === id);
     if (!tab || !presented || pendingClose.current || editors.current.get(id)?.busy()) return false;
-    if (!dirty.has(id)) return removeFile(id);
+    if (!dirty.has(id) && !readChatFileDraft(chatFileDraftKey(scope, principal, instance, id))) return removeFile(id);
     if (workspace.activeId !== id || narrow && tree) update({ ...workspace, activeId: id, treeVisible: !narrow && tree });
     return new Promise<boolean>(resolve => {
       pendingClose.current = { tab, resolve, saving: false };
       setCloseTarget(tab);
     });
   }
-  async function decideClose(choice: 'save' | 'discard' | 'cancel') {
+  async function decideClose(choice: 'save' | 'keep' | 'discard' | 'cancel') {
     const request = pendingClose.current;
     if (!request || request.saving) return;
     const editor = editors.current.get(request.tab.id);
     if (choice !== 'cancel' && editor?.busy()) return;
-    let close = choice === 'discard';
+    let close = choice === 'discard' || choice === 'keep';
     if (choice === 'save') {
       request.saving = true;
       setClosingSave(true);
@@ -237,7 +239,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       if (!close) toast.info('El archivo sigue abierto. Comprueba el estado de la edición.');
     }
     pendingClose.current = undefined;
-    const removed = close && removeFile(request.tab.id);
+    const removed = close && removeFile(request.tab.id, choice === 'keep');
     setClosingSave(false);
     setCloseTarget(undefined);
     request.resolve(removed);
@@ -312,6 +314,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
         <DialogDescription>«{closeTarget ? fileTabName(closeTarget) : ''}» tiene cambios sin guardar.</DialogDescription>
         <div className="flex flex-wrap justify-end gap-2">
           <Button ref={cancelClose} type="button" variant="outline" disabled={closingSave} onClick={() => void decideClose('cancel')}>Cancelar</Button>
+          <Button type="button" variant="outline" disabled={closingSave} onClick={() => void decideClose('keep')}>Conservar borrador</Button>
           <Button type="button" variant="ghost" disabled={closingSave} onClick={() => void decideClose('discard')}>Descartar</Button>
           <Button type="button" disabled={closingSave} onClick={() => void decideClose('save')}>{closingSave ? 'Guardando…' : 'Guardar'}</Button>
         </div>
