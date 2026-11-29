@@ -50,22 +50,24 @@ test('only the matching receipt admits input in the same incarnation and actor',
 test('two consumers cannot send the same unresolved input; a late receipt settles without a retry', async () => {
   const item = captureOrdinaryChatSend({}, scope, input)!;
   const receipt = { conversation_id: conversationId, client_temp_id: item.id, gateway_run_id: item.id,
-    native_session_id: scope.sessionId, method: 'chat.send', status: 'started' };
+    run_id: 'core-run', native_session_id: scope.sessionId, method: 'chat.send', status: 'started' };
   let writes = 0;
   let reads = 0;
   let receiptAvailable = false;
   const owner = createChatOutboxAdmissions({ deadlineMs: 1, send: () => { writes++; return true; },
-    readReceipt: async () => { reads++; return receiptAvailable ? receipt : undefined; } });
+    readReceipt: async () => { reads++; return receiptAvailable ? { ...receipt, run_id: undefined } : undefined; } });
   assert.equal(owner.begin(item, scope), true);
   assert.equal(owner.begin(item, scope), false);
-  assert.equal(owner.observeTerminal(scope, item.id), true);
+  assert.equal(owner.observeTerminal(scope, item.id, 'core-run'), false);
   await new Promise<void>(resolve => setTimeout(resolve, 10));
   assert.equal(owner.snapshot(scope)?.state, 'unconfirmed');
-  assert.equal(owner.snapshot(scope)?.terminal, true);
+  assert.equal(owner.snapshot(scope)?.terminal, undefined);
   assert.equal(reads, 1);
   receiptAvailable = true;
   assert.equal(await owner.reconcile(scope), true);
   assert.equal(owner.snapshot(scope)?.state, 'admitted');
+  assert.equal(owner.snapshot(scope)?.terminal, false);
+  assert.equal(owner.observeReceipt(scope, receipt), true);
   assert.equal(owner.snapshot(scope)?.terminal, true);
   assert.equal(writes, 1);
   owner.clear();
@@ -83,7 +85,9 @@ test('a lost terminal frame is settled only by a matching durable Gateway result
   let sends = 0;
   const owner = createChatOutboxAdmissions({ deadlineMs: 5000, send: () => { sends++; return true; }, readReceipt: async () => receipt });
   assert.equal(owner.begin(item, scope), true);
-  assert.equal(owner.observeReceipt(scope, admitted), true);
+  assert.equal(owner.observeTerminal(scope, item.id, 'other-core-run'), false);
+  assert.equal(owner.observeReceipt(scope, { ...admitted, run_id: 'core-run' }), true);
+  assert.equal(owner.observeTerminal(scope, item.id, 'other-core-run'), false);
   assert.equal(await owner.reconcile(scope), false);
   assert.equal(owner.snapshot(scope)?.terminal, false);
   assert.equal(projectChatReceipt(item, { id: item.id, admission: { ...admission, session_id: 'other' }, terminal }, false), undefined);

@@ -256,8 +256,9 @@ export function observeNativeChatSubmission(event: string, data: Record<string, 
       if (scope.principal !== currentPrincipal() || scope.conversationId !== conversation || scope.sessionId !== stream.nativeSessionId) continue;
       const current = nativeChatOutbox.snapshot(scope);
       if (current?.state === 'admitted' && current.admission.runId === stream.gatewayRunId) {
-        nativeChatOutbox.observeTerminal(scope, submission);
-        dispatchNextNativeTurn(scope);
+        if (nativeChatOutbox.observeTerminal(scope, submission, stream.runId, stream.gatewayRunId)) {
+          dispatchNextNativeTurn(scope);
+        }
       }
     }
     return;
@@ -275,7 +276,8 @@ export function observeNativeChatSubmission(event: string, data: Record<string, 
         : data.error_type === 'native_goal_start_rejected' && typeof data.error === 'string' && data.error.length <= 220 ? data.error : undefined;
     nativeChatOutbox.observeRejection(scope, id, detail);
   }
-  if (event === 'chat.stream.done' && nativeChatOutbox.observeTerminal(scope, id) && !data.error_type && !data.cancellation_reason) {
+  if (event === 'chat.stream.done' && typeof data.run_id === 'string' &&
+      nativeChatOutbox.observeTerminal(scope, id, data.run_id) && !data.error_type && !data.cancellation_reason) {
     dispatchNextNativeTurn(scope);
   }
 }

@@ -4,10 +4,10 @@
 import { matchChatAdmission, sameChatSendScope, type ChatAdmission, type ChatQueueItem, type ChatSendScope } from './chat-send-contract.ts';
 import { readChatAdmissionEvidence } from '../../../lib/chat-composer-draft.ts';
 
-type Delivery = Readonly<{ item: ChatQueueItem; terminal?: boolean } & (
+type Delivery = Readonly<{ item: ChatQueueItem; terminal?: boolean; terminalHint?: string } & (
   { state: 'waiting-ack' | 'unconfirmed' } |
   { state: 'rejected'; detail?: string } |
-  { state: 'admitted'; admission: ChatAdmission }
+  { state: 'admitted'; admission: ChatAdmission; streamRunId?: string }
 )>;
 type AdmissionDeps = {
   reserve?: (item: ChatQueueItem) => boolean;
@@ -62,12 +62,18 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
   function observeReceipt(scope: ChatSendScope, event: unknown): boolean {
     const key = scopeKey(scope);
     const current = deliveries.get(key);
-    if (!current || current.state !== 'waiting-ack' && current.state !== 'unconfirmed') return false;
+    if (!current || current.state === 'rejected' || current.terminal) return false;
     const admission = matchChatAdmission(current.item, scope, event);
     if (!admission) return false;
-    const terminal = current.terminal || (typeof event === 'object' && event !== null && 'committed_result' in event && event.committed_result === true);
-    set(key, { item: current.item, state: 'admitted', admission, terminal });
-    deps.onAdmitted?.(current.item);
+    const receipt = event as Record<string, unknown>;
+    const observedRunId = typeof receipt.run_id === 'string' && receipt.run_id ? receipt.run_id : undefined;
+    if (current.state === 'admitted' && (current.admission.runId !== admission.runId ||
+        (current.streamRunId && observedRunId && current.streamRunId !== observedRunId))) return false;
+    const streamRunId = (current.state === 'admitted' ? current.streamRunId : undefined) ?? observedRunId;
+    const terminal = receipt.committed_result === true || Boolean(streamRunId && streamRunId === current.terminalHint);
+    if (current.state === 'admitted' && !terminal && streamRunId === current.streamRunId) return false;
+    set(key, { item: current.item, state: 'admitted', admission, streamRunId, terminal, terminalHint: current.terminalHint });
+    if (current.state !== 'admitted') deps.onAdmitted?.(current.item);
     return true;
   }
 
@@ -147,7 +153,7 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
         timers.set(key, setTimeout(() => {
           const current = deliveries.get(key);
           if (current?.item !== item || current.state !== 'waiting-ack') return;
-          set(key, { item, state: 'unconfirmed', terminal: current.terminal });
+          set(key, { ...current, state: 'unconfirmed' });
           void reconcile(scope);
         }, deps.deadlineMs));
       }
@@ -163,14 +169,21 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
     },
     reconcile,
     observeReceipt,
-    observeTerminal(scope: ChatSendScope, submissionId: string) {
+    observeTerminal(scope: ChatSendScope, submissionId: string, streamRunId: string, confirmedGatewayRunId?: string) {
       const key = scopeKey(scope);
       const current = deliveries.get(key);
-      if (current?.item.id !== submissionId || current.terminal || current.state === 'rejected') return false;
+      if (current?.item.id !== submissionId || current.terminal || current.state === 'rejected' || !streamRunId) return false;
+      if (current.state !== 'admitted' || !current.streamRunId && !confirmedGatewayRunId) {
+        // A close can arrive before admission. Only a matching receipt can settle it.
+        deliveries.set(key, { ...current, terminalHint: streamRunId });
+        if (current.state !== 'waiting-ack') void reconcile(scope, true);
+        return false;
+      }
+      if (current.streamRunId && current.streamRunId !== streamRunId ||
+          confirmedGatewayRunId && current.admission.runId !== confirmedGatewayRunId) return false;
       deliveries.set(key, { ...current, terminal: true });
-      if (current.state === 'admitted') deps.onSettled?.(current.item);
+      deps.onSettled?.(current.item);
       notify();
-      if (current.state === 'unconfirmed') void reconcile(scope, true);
       return true;
     },
     observeRejection,
