@@ -25,10 +25,11 @@ export function ChatToolCardRow({ tool, openOutput }: { tool: ToolCallRecord; op
   const title = presentation.dispatched_tool?.label ?? presentation.dispatched_tool?.canonical_name ??
     (presentation.origin === 'micelclaw_app' ? presentation.action_label : undefined) ?? canonical ?? presentation.title;
   const display = presentation.dispatched_tool?.display ?? presentation.display;
-  const output = { title, technical, state };
+  const output: ChatToolOutput = { title, technical, state,
+    nativeResult: tool.native_output_message_id ? { message_id: tool.native_output_message_id, call_id: tool.id, tool: tool.tool } : undefined };
   const text = expanded ? toolOutputText(output) : undefined;
   const preview = text && text.length > 1000 ? text.slice(0, 1000).replace(/[\uD800-\uDBFF]$/u, '') + '…' : text;
-  const clickableOutput = openOutput && (text !== undefined || technical.truncated || technical.output_present || state === 'error');
+  const clickableOutput = openOutput && (text !== undefined || technical.truncated || technical.output_present || output.nativeResult || state === 'error');
   const moduleLink = presentation.module_link?.startsWith('/') && !presentation.module_link.startsWith('//')
     ? presentation.module_link : undefined;
   const label = state === 'error' ? 'Operación con error' : state === 'approval' ? 'Pendiente de aprobación'

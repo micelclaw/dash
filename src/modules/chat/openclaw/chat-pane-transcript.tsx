@@ -93,7 +93,11 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
     for (const [id, richer] of ledger) {
       if (ambiguous.has(id)) continue;
       const combined = new Map((tools.get(id) ?? []).map(record => [record.id, record]));
-      for (const record of richer) combined.set(record.id, record);
+      for (const record of richer) {
+        const native = combined.get(record.id);
+        const matching = native?.tool === record.tool ? native.native_output_message_id : undefined;
+        combined.set(record.id, { ...record, native_output_message_id: matching });
+      }
       tools.set(id, [...combined.values()]);
     }
     return tools;

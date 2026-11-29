@@ -296,6 +296,16 @@ test('native history groups tool activity without exposing raw arguments or borr
     group.messages.flatMap(message => message.activitySourceId ?? [])), ['original', 'second']);
 });
 
+test('native tool output references require one result for the same tool and run', () => {
+  const start = { role: 'assistant', __openclaw: { id: 'assistant', runId: 'run-a' },
+    content: [{ type: 'toolCall', id: 'call-a', name: 'read' }] };
+  const result = { role: 'toolResult', toolName: 'read', toolCallId: 'call-a', __openclaw: { id: 'result', runId: 'run-a' } };
+  const reference = (...rows: unknown[]) => projectNativeHistoryActivity(rows).get('assistant')?.[0]?.native_output_message_id;
+  assert.equal(reference(start, result), 'result');
+  assert.equal(reference(start, { ...result, __openclaw: { ...result.__openclaw, runId: 'run-b' } }), undefined);
+  assert.equal(reference(start, result, result), undefined);
+});
+
 test('the retained owner retries a transient startup read once without reopening a retired pane', async () => {
   const committed = snapshot('retained', [row('1', 'Historial')]);
   let attempts = 0;

@@ -41,8 +41,14 @@ export function projectNativeHistoryActivity(history: readonly unknown[]): Map<s
         if (block.type !== 'toolCall' && block.type !== 'tool_use') continue;
         const callId = text(block.id);
         if (!callId || callId.length > 256 || !toolName(block.name)) continue;
-        const record = { id: callId, tool: block.name as string, text_offset: offset, sequence_index: tools.length, status: 'pending' } as const;
-        if (calls.has(callId)) ambiguous.add(callId);
+        const runId = text(asRecord(row.__openclaw)?.runId);
+        const record: ToolCallRecord = { id: callId, tool: block.name as string, text_offset: offset, sequence_index: tools.length,
+          status: 'pending', ...(runId && { run_id: runId }) };
+        const previous = calls.get(callId);
+        if (previous) {
+          ambiguous.add(callId);
+          delete previous.native_output_message_id;
+        }
         calls.set(callId, record);
         tools.push(record);
       }
@@ -53,8 +59,17 @@ export function projectNativeHistoryActivity(history: readonly unknown[]): Map<s
     const callId = text(row.toolCallId) ?? text(row.tool_use_id);
     if (!callId || ambiguous.has(callId)) continue;
     const record = calls.get(callId);
-    if (!record || row.toolName !== undefined && row.toolName !== record.tool || record.status !== 'pending') continue;
+    if (!record || row.toolName !== undefined && row.toolName !== record.tool) continue;
+    if (record.status !== 'pending') {
+      delete record.native_output_message_id;
+      continue;
+    }
     record.status = row.isError === true ? 'error' : 'success';
+    const metadata = asRecord(row.__openclaw);
+    const messageId = text(metadata?.id);
+    if (row.toolName === record.tool && metadata?.catalogSource !== true &&
+        (!record.run_id || !metadata?.runId || record.run_id === metadata.runId) &&
+        messageId && /^[A-Za-z0-9_.:-]{1,128}$/u.test(messageId)) record.native_output_message_id = messageId;
   }
   return byMessage;
 }

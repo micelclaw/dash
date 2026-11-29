@@ -11,6 +11,19 @@ export type NativeChatPendingInput = { id: string; run_id?: string; state: 'queu
   accepted_at: number; text: string; sender_label?: string };
 export type NativeChatPendingPage = { items: NativeChatPendingInput[]; total: number; queued_count?: number; next_before?: number };
 type PendingScope = { conversationId: string; sessionKey: string; sessionId: string };
+export type NativeToolOutputRef = { message_id: string; call_id: string; tool: string };
+
+export async function readNativeToolOutput(scope: Pick<PendingScope, 'conversationId' | 'sessionId'>, ref: NativeToolOutputRef, signal: AbortSignal) {
+  const { data } = await api.get<{ data: NativeToolOutputRef & { session_id: string; output: unknown; truncated: boolean } }>(
+    `/conversations/threads/${encodeURIComponent(scope.conversationId)}/native-chat/tool-output`,
+    { ...ref, session_id: scope.sessionId }, { signal });
+  signal.throwIfAborted();
+  if (data?.session_id !== scope.sessionId || data.message_id !== ref.message_id || data.call_id !== ref.call_id ||
+    data.tool !== ref.tool || typeof data.truncated !== 'boolean') {
+    throw new ApiError('NATIVE_CHAT_TARGET_MISMATCH', 'La salida pertenece a otra operación.');
+  }
+  return data;
+}
 
 export type ChatProgressCard = { session_key: string; revision: number; updated_at: number; markdown?: string;
   steps?: { step: string; status: 'pending' | 'in_progress' | 'completed' }[] };

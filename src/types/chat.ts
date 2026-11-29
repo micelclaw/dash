@@ -100,6 +100,8 @@ export interface ToolPresentationPayload {
  */
 export interface ToolCallRecord {
   id: string;
+  /** Populated from the native transcript, never from persisted tool arguments. */
+  native_output_message_id?: string;
   /** Tool name (e.g. "sessions_spawn", "bash", "read"). */
   tool: string;
   /** Live status if known: pending → running → success/error. Optional. */
