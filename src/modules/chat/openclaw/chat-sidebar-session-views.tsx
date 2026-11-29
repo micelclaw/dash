@@ -1016,13 +1016,16 @@ export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileE
   const renderFile = (file: SessionDiffFile) => {
     const canRead = Boolean(file.patch && !file.truncated && !file.binary && file.status !== 'deleted' && selection.scope !== 'commit');
     const readContext = canRead ? async (signal: AbortSignal) => {
+      const result = await readChatFile({ conversationId, sessionId }, file.path, signal);
+      if (result.content_encoding !== 'utf8' || result.content === undefined) return;
+      // Confirm the displayed patch against the workspace after reading the
+      // omitted lines. A preflight comparison alone can miss a concurrent edit.
       const { data } = await api.get<{ data: { session_id: string; result: SessionDiff } }>(panelRoute(conversationId, 'native-files'),
         { view: 'changes', scope: selection.scope, session_id: sessionId }, { signal });
       signal.throwIfAborted();
       if (data.session_id !== sessionId || data.result.computing || data.result.unavailableReason ||
           data.result.files.find(candidate => candidate.path === file.path)?.patch !== file.patch) return;
-      const result = await readChatFile({ conversationId, sessionId }, file.path, signal);
-      return result.content_encoding === 'utf8' ? result.content : undefined;
+      return result.content;
     } : undefined;
     return <div key={JSON.stringify([sessionId, scopeValue, file.path])} className="chat-review__file-card" ref={element => {
       if (element) cards.current.set(file.path, element);
