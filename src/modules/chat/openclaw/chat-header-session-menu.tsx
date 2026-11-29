@@ -13,8 +13,7 @@ import { ToolVisibilityOptions } from '@/components/chat/ToolVisibilityMenu';
 import { useToolVisibility } from '@/hooks/use-tool-visibility';
 import { COMMAND_PALETTE_OPEN_EVENT } from '@/hooks/use-command-palette';
 import { useAuthStore } from '@/stores/auth.store';
-import { readSessionMarkdown } from '@/modules/gateway/tabs/personal-session-api';
-import { useSessionMutations } from '@/modules/gateway/tabs/use-session-mutations';
+import { failedSessionMutation, forkSession, readSessionMarkdown } from '@/modules/gateway/tabs/personal-session-api';
 import { readNativeChatConfiguration } from '@/services/openclaw-react-chat.service';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { NativeChatApprovals } from '@/components/openclaw/NativeChatApprovals';
@@ -35,6 +34,19 @@ const transcriptOptions = [
   ['tools', 'Actividad de herramientas'],
   ['commentary', 'Comentarios del agente'],
 ] as const;
+
+type PendingFork = { operationId: string; lifecycleRevision: string };
+const unknownFork = 'La bifurcación quedó sin confirmar. Puedes reintentar esta misma operación.';
+
+function readPendingFork(key: string): PendingFork | undefined {
+  try {
+    const saved: Partial<PendingFork> | null = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+    if (typeof saved?.operationId === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/u.test(saved.operationId) &&
+        typeof saved.lifecycleRevision === 'string' && saved.lifecycleRevision) {
+      return { operationId: saved.operationId, lifecycleRevision: saved.lifecycleRevision };
+    }
+  } catch { /* The open conversation can keep the attempt in memory. */ }
+}
 
 export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, archiveItem, unreadItem, onSplit, placement, renameRequest,
   onRenameHandled, onPinObserved, pinnedInRail, onPlacement, onCollections, onAppearance, onInvolvement, canClearCompanion, openDetails, openSharing, compact }: { scope: ChatSendScope; readOnly?: boolean; archived?: boolean;
@@ -64,6 +76,9 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
   const [approvalHistoryOpen, setApprovalHistoryOpen] = useState(false);
   const [forkOpen, setForkOpen] = useState(false);
   const [forkMessage, setForkMessage] = useState<string>();
+  const forkStorageKey = `micelclaw.chat.fork:${JSON.stringify([scope.principal, scope.sessionKey, scope.sessionId])}`;
+  const pendingForkRef = useRef<{ key: string; value?: PendingFork }>(undefined);
+  const [retryFork, setRetryFork] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const reading = useRef<AbortController | undefined>(undefined);
   const mobileDestination = useRef<'details' | 'sharing' | 'palette' | undefined>(undefined);
@@ -73,9 +88,22 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
   const appearance = useChatSessionAppearanceMenu({ scope, onObserved: onAppearance });
   const advanced = useChatSessionAdvanced({ scope, editable: !readOnly && !archived, onPlacement, onInvolvement });
   const navigate = useNavigate();
-  const mutations = useSessionMutations(scope.principal, () => {});
   const principal = () => { const {user, sessionGeneration}=useAuthStore.getState(); return `${user?.id}:${sessionGeneration}`; };
   const target = { key: scope.sessionKey, sessionId: scope.sessionId, agentId: scope.sessionKey.split(':')[1] };
+  function pendingFork() {
+    return readPendingFork(forkStorageKey)
+      ?? (pendingForkRef.current?.key === forkStorageKey ? pendingForkRef.current.value : undefined);
+  }
+  function rememberFork(value?: PendingFork) {
+    setRetryFork(Boolean(value));
+    try {
+      if (value) sessionStorage.setItem(forkStorageKey, JSON.stringify(value));
+      else sessionStorage.removeItem(forkStorageKey);
+      pendingForkRef.current = undefined;
+    } catch {
+      pendingForkRef.current = { key: forkStorageKey, value };
+    }
+  }
   useEffect(() => () => reading.current?.abort(), []);
   useEffect(() => {
     if (renameRequest === undefined) return;
@@ -103,7 +131,7 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
     } catch { if (!signal.aborted) toast.error('No se pudo copiar toda la transcripción.'); }
   });
   const fork = () => void read(async signal => {
-    if (readOnly || mutations.busy) return;
+    if (readOnly) return;
     setForkMessage('Comprobando la sesión…');
     try {
       const config = await readNativeChatConfiguration(scope.conversationId, { session_key: target.key, session_id: target.sessionId }, signal);
@@ -112,14 +140,24 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
         setForkMessage('La sesión actual no admite bifurcaciones.');
         return;
       }
-      const receipt = await mutations.fork({ target: { ...target, lifecycleRevision: config.lifecycleRevision, archived: false }, label: 'Conversación' });
+      const previous = pendingFork();
+      if (previous && previous.lifecycleRevision !== config.lifecycleRevision) {
+        setForkMessage('La sesión cambió después del intento. Consulta Sesiones para comprobar si se creó la rama.');
+        return;
+      }
+      const attempt = previous ?? { operationId: crypto.randomUUID(), lifecycleRevision: config.lifecycleRevision };
+      rememberFork(attempt);
+      const receipt = await forkSession({ ...target, lifecycleRevision: attempt.lifecycleRevision, archived: false }, attempt.operationId)
+        .catch(failedSessionMutation);
       if (signal.aborted || principal() !== scope.principal) return;
-      if (receipt?.status !== 'confirmed' || !receipt.branch) {
-        setForkMessage(receipt?.status === 'unknown' ? 'La bifurcación quedó sin confirmar. Consulta Sesiones antes de volver a comprobarla.'
-          : receipt?.status === 'conflict' ? 'La sesión cambió. Comprueba su estado antes de volver a bifurcar.'
+      if (receipt.status !== 'confirmed' || !receipt.branch) {
+        if (!previous && (receipt.status === 'conflict' || receipt.status === 'rejected')) rememberFork();
+        setForkMessage(receipt.status === 'unknown' || receipt.status === 'confirmed' ? unknownFork
+          : receipt.status === 'conflict' ? 'La sesión cambió. Comprueba su estado antes de volver a bifurcar.'
           : 'Gateway rechazó la bifurcación. Los historiales que superan su límite de tamaño no se pueden bifurcar.');
         return;
       }
+      rememberFork();
       setForkOpen(false);
       await navigate(nativeGatewaySessionHref({ session_key: receipt.branch.key, session_id: receipt.branch.sessionId }, true),
         { state: { fromChat: scope.conversationId } });
@@ -211,7 +249,12 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
             <DropdownMenuItem onSelect={copyTranscript}>Copiar transcripción</DropdownMenuItem>
           </>}
           <DropdownMenuItem onSelect={() => setApprovalHistoryOpen(true)}>Historial de aprobaciones</DropdownMenuItem>
-          {!readOnly && <DropdownMenuItem onSelect={() => { setForkOpen(true); setForkMessage(undefined); }}>
+          {!readOnly && <DropdownMenuItem onSelect={() => {
+            const pending = Boolean(pendingFork());
+            setRetryFork(pending);
+            setForkMessage(pending ? unknownFork : undefined);
+            setForkOpen(true);
+          }}>
             <GitBranch size={15} aria-hidden="true" /> Bifurcar conversación
           </DropdownMenuItem>}
           {advanced.menu}
@@ -245,7 +288,9 @@ export function ChatHeaderSessionMenu({ scope, readOnly, archived, trigger, arch
         <DialogDescription>Abre otra rama del historial de esta sesión con el agente actual.</DialogDescription>
         {forkMessage && <p role="status">{forkMessage}</p>}
         <div className="flex flex-wrap gap-2">
-          <button className="btn" type="button" disabled={mutations.busy || forkMessage === 'Comprobando la sesión…'} onClick={fork}>Bifurcar</button>
+          <button className="btn" type="button" disabled={forkMessage === 'Comprobando la sesión…'} onClick={fork}>
+            {retryFork ? 'Reintentar esta bifurcación' : 'Bifurcar'}
+          </button>
           <button className="btn btn--ghost" type="button" onClick={() => { reading.current?.abort(); setForkOpen(false); }}>Cerrar</button>
         </div>
       </DialogContent>
