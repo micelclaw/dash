@@ -103,11 +103,14 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
     }
     for (const [id, richer] of ledger) {
       if (ambiguous.has(id)) continue;
-      const combined = new Map((tools.get(id) ?? []).map(record => [record.id, record]));
+      const nativeCalls = new Map((tools.get(id) ?? []).map(record => [record.id, record]));
+      const combined = new Map(nativeCalls);
       for (const record of richer) {
-        const native = combined.get(record.id);
-        const matching = native?.tool === record.tool ? native.native_output_message_id : undefined;
-        combined.set(record.id, { ...record, native_output_message_id: matching });
+        const native = nativeCalls.get(record.id);
+        if (native && native.tool !== record.tool) continue;
+        combined.set(record.id, { ...record,
+          status: native?.status === 'error' ? 'error' : record.status,
+          native_output_message_id: native?.native_output_message_id });
       }
       tools.set(id, [...combined.values()]);
     }
