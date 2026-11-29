@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · components/chat-files-panel.tsx and chat-session-workspace-desktop.tsx.
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { FileText, PanelLeft, Paperclip } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import { loadChatFileWrap, saveChatFileWrap } from './chat-file-reader';
 import { isWorkspaceFileLine, isWorkspaceRelativePath as relativePath, type WorkspaceFileLocation, type WorkspaceFileTarget } from './chat-workspace-file-link';
 
 export type ReviewFileAction = 'open' | ChatFileReaderMode | 'reveal';
+export type WorkspaceCloseRequest = { signal: AbortSignal; complete: (stillEmpty: (() => boolean) | null) => void };
 
 type Props = {
   principal: string;
@@ -31,6 +32,7 @@ type Props = {
   requestedCatalog?: number;
   onAttach?: (file: ChatFilePreview, signal: AbortSignal) => Promise<void>;
   onDirtyChanged?: (dirty: boolean) => void;
+  closeRequest?: WorkspaceCloseRequest;
 };
 
 type FileTab = { id: string } & ({ entry: ChatFileEntry; location?: WorkspaceFileLocation;
@@ -87,7 +89,7 @@ export function ChatFilesPanel(props: Props) {
 }
 
 function FilesForScope({ layoutKey, scope, principal, instance, presented, presentationEpoch = 0, narrow, onAttach, onDirtyChanged,
-  requestedFile, requestedAction, requestedLine, requestedArtifact, requestedCatalog }: Props & { layoutKey: string }) {
+  requestedFile, requestedAction, requestedLine, requestedArtifact, requestedCatalog, closeRequest }: Props & { layoutKey: string }) {
   const dom = useId();
   const [workspace, setWorkspace] = useState(() => readWorkspace(layoutKey));
   const [mobileWrap, setMobileWrap] = useState(() => loadChatFileWrap(principal));
@@ -164,7 +166,8 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   }, [applyingRequest, incomingArtifact, incomingFile, incomingRequest, layoutKey, narrow, presented, requestedAction, requestedLine]);
   const domId = (tab: FileTab) => `${dom}-${encodeURIComponent(tab.id)}`;
   const update = (next: WorkspaceView) => {
-    if (next.activeId !== workspace.activeId) setSelectionEpoch(value => value + 1);
+    if (next.activeId !== liveWorkspace.current.activeId) setSelectionEpoch(value => value + 1);
+    liveWorkspace.current = next;
     setWorkspace(next);
     storeWorkspace(layoutKey, next);
   };
@@ -216,10 +219,13 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     return true;
   }
   function closeFile(id: string) {
-    const tab = workspace.tabs.find(tab => tab.id === id);
+    const current = liveWorkspace.current;
+    const tab = current.tabs.find(tab => tab.id === id);
     if (!tab || !presented || pendingClose.current || editors.current.get(id)?.busy()) return false;
     if (!dirty.has(id) && !readChatFileDraft(chatFileDraftKey(scope, principal, instance, id))) return removeFile(id);
-    if (workspace.activeId !== id || narrow && tree) update({ ...workspace, activeId: id, treeVisible: !narrow && tree });
+    if (current.activeId !== id || narrow && current.treeVisible) {
+      update({ ...current, activeId: id, treeVisible: !narrow && current.treeVisible });
+    }
     return new Promise<boolean>(resolve => {
       pendingClose.current = { tab, resolve, saving: false };
       setCloseTarget(tab);
@@ -244,6 +250,27 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     setCloseTarget(undefined);
     request.resolve(removed);
   }
+
+  const closeHostedTabs = useEffectEvent(async (request: WorkspaceCloseRequest, interrupted: AbortSignal) => {
+    const original = [...liveWorkspace.current.tabs];
+    for (const tab of original) {
+      if (request.signal.aborted || interrupted.aborted) return request.complete(null);
+      const current = liveWorkspace.current.tabs.find(row => row.id === tab.id);
+      if (current && (current !== tab || !await closeFile(tab.id))) return request.complete(null);
+    }
+    const stillEmpty = () => !request.signal.aborted && !interrupted.aborted && !liveWorkspace.current.tabs.length;
+    request.complete(stillEmpty() ? stillEmpty : null);
+  });
+  useEffect(() => {
+    if (!presented || !closeRequest || closeRequest.signal.aborted) return;
+    const run = new AbortController();
+    queueMicrotask(() => {
+      if (!run.signal.aborted && !closeRequest.signal.aborted) {
+        void closeHostedTabs(closeRequest, run.signal).catch(() => closeRequest.complete(null));
+      }
+    });
+    return () => run.abort();
+  }, [closeRequest, presented]);
 
   return <div className="chat-session-workspace">
     <div className="chat-session-workspace__tabs" hidden={tree && !workspace.tabs.length}>

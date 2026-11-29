@@ -1,13 +1,13 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · chat-pane-embedded-panels.ts and chat-sidebar-region-header.tsx.
  */
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, Bot, FileText, GitCompare, Globe, LayoutDashboard, Layers, Link2, Maximize2, MessageCircle, Minimize2, MonitorCog, MoreHorizontal, PanelRight, Plus, Terminal, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAuthStore } from '@/stores/auth.store';
 import type { ChatArtifactReference, ChatFileEntry, ChatFilePreview } from '@/services/openclaw-chat-files.service';
-import { ChatFilesPanel, type ReviewFileAction } from './chat-files-panel';
+import { ChatFilesPanel, type ReviewFileAction, type WorkspaceCloseRequest } from './chat-files-panel';
 import { ChatCompanionView, ChatProcessesView, ChatReviewView, ChatSubagentsView, ChatTerminalView } from './chat-sidebar-session-views';
 import { PanelTabStrip } from './panel-tab-strip';
 import { submitNativeTurn } from './chat-outbox-owner';
@@ -120,11 +120,6 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     slots: [...legacySelection.slots, 'workspace'], active: legacySelection.active ?? 'workspace',
   } : startAtBoard ? { slots: ['dashboard'], active: 'dashboard' } : initial), [legacySelection, saved, startAtBoard]);
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
-  const currentWorkspaceDirty = useRef(false);
-  const updateWorkspaceDirty = useCallback((dirty: boolean) => {
-    currentWorkspaceDirty.current = dirty;
-    setWorkspaceDirty(dirty);
-  }, []);
   const [output, setOutput] = useState<{ sequence: number; content: ChatToolOutput }>();
   const [reviewFile, setReviewFile] = useState<{ file: ChatFileEntry; action: ReviewFileAction; before: Props['request'] }>();
   const focusedReviewFile = useRef<typeof reviewFile>(undefined);
@@ -137,10 +132,15 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
   const [readerTabHost, setReaderTabHost] = useState<HTMLDivElement | null>(null);
   const companion = useCompanionReset(scope);
   const presentation = useRef<symbol | undefined>(undefined);
+  const closingTabs = useRef<AbortController>(undefined);
+  const [workspaceClose, setWorkspaceClose] = useState<WorkspaceCloseRequest>();
   useLayoutEffect(() => {
     presentation.current = presented ? Symbol('side-panel') : undefined;
-    return () => { presentation.current = undefined; };
+    return () => { presentation.current = undefined; closingTabs.current?.abort(); };
   }, [epoch, narrow, presented, readOnly]);
+  useLayoutEffect(() => {
+    if (workspaceClose && state.active !== 'workspace') closingTabs.current?.abort();
+  }, [state.active, workspaceClose]);
   const { conversationId, sessionId } = scope;
   const addTrigger = useRef<HTMLButtonElement>(null);
   const launcherHeading = useRef<HTMLDivElement>(null);
@@ -244,31 +244,45 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
   }, [id, presented, request, reviewFile, state.active]);
 
   const closeAllTabs = async () => {
-    if (workspaceDirty) {
-      openPanel('workspace', true);
-      toast.info('Guarda o descarta los cambios de cada archivo antes de cerrar Archivos.');
-      return;
-    }
     const view = presentation.current;
+    if (!view || closingTabs.current) return;
+    const action = new AbortController();
+    closingTabs.current = action;
     let closing = state.slots;
-    if (closing.includes('companion') && !narrow &&
-        (readOnly || !await resetCompanion(scope) || !view || presentation.current !== view)) return;
-    const current = readLayout(storageKey) ?? state;
-    if (closing.includes('workspace') && currentWorkspaceDirty.current) {
-      closing = closing.filter(slot => slot !== 'workspace');
-      toast.info('Guarda o descarta los cambios de cada archivo antes de cerrar Archivos.');
+    try {
+      let filesStillEmpty: (() => boolean) | null = null;
+      if (closing.includes('workspace')) {
+        openPanel('workspace');
+        filesStillEmpty = await new Promise<(() => boolean) | null>(resolve => {
+          action.signal.addEventListener('abort', () => resolve(null), { once: true });
+          setWorkspaceClose({ signal: action.signal, complete: resolve });
+        });
+        if (!filesStillEmpty) return;
+      }
+      if (action.signal.aborted || presentation.current !== view) return;
+      if (closing.includes('companion') && !narrow && (readOnly || !await resetCompanion(scope))) return;
+      if (action.signal.aborted || presentation.current !== view) return;
+      const current = readLayout(storageKey) ?? state;
+      if (closing.includes('workspace') && !filesStillEmpty?.()) {
+        closing = closing.filter(slot => slot !== 'workspace');
+      }
+      const remaining = current.slots.filter(slot => !closing.includes(slot));
+      let restored = false;
+      for (const slot of closing) {
+        const restoredBySlot = onTabClose?.(slot, current.active === slot);
+        restored ||= Boolean(restoredBySlot);
+      }
+      if (closing.includes('detail')) setOutput(undefined);
+      if (closing.includes('workspace')) setReviewFile(undefined);
+      setNewTab(false);
+      select({ slots: remaining, active: current.active && remaining.includes(current.active) ? current.active : remaining[0] ?? null });
+      if (!remaining.length && !restored) requestAnimationFrame(() => launcherHeading.current?.focus({ preventScroll: true }));
+    } finally {
+      if (closingTabs.current === action) {
+        closingTabs.current = undefined;
+        setWorkspaceClose(undefined);
+      }
     }
-    const remaining = current.slots.filter(slot => !closing.includes(slot));
-    let restored = false;
-    for (const slot of closing) {
-      const restoredBySlot = onTabClose?.(slot, current.active === slot);
-      restored ||= Boolean(restoredBySlot);
-    }
-    if (closing.includes('detail')) setOutput(undefined);
-    if (closing.includes('workspace')) setReviewFile(undefined);
-    setNewTab(false);
-    select({ slots: remaining, active: current.active && remaining.includes(current.active) ? current.active : remaining[0] ?? null });
-    if (!remaining.length && !restored) requestAnimationFrame(() => launcherHeading.current?.focus({ preventScroll: true }));
   };
   const launcherId = `${id}-new`;
   const launcherPanel = `${launcherId}-panel`;
@@ -280,6 +294,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       icon: <Icon size={14} aria-hidden="true" /> };
   });
   const closePanelTab = async (slot: string, restoreFocus = true) => {
+    if (closingTabs.current) return false;
     if (slot === launcherId) { exitLauncher(); return true; }
     if (!valid(slot)) return false;
     if (slot === 'workspace' && workspaceDirty) {
@@ -291,7 +306,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     if (slot === 'companion' && !narrow &&
         (readOnly || !await resetCompanion(scope) || !view || presentation.current !== view)) return false;
     if (slot === 'detail') setOutput(undefined);
-    if (slot === 'workspace') { updateWorkspaceDirty(false); setReviewFile(undefined); }
+    if (slot === 'workspace') { setWorkspaceDirty(false); setReviewFile(undefined); }
     const current = readLayout(storageKey) ?? state;
     const index = current.slots.indexOf(slot);
     if (index < 0) return false;
@@ -346,7 +361,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
           </DropdownMenuItem>}
           {state.slots.length > 0 && <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={state.slots.includes('companion') && Boolean(readOnly || companion.disabled)}
+            <DropdownMenuItem disabled={Boolean(workspaceClose) || state.slots.includes('companion') && Boolean(readOnly || companion.disabled)}
               onSelect={() => void closeAllTabs()}>
               <X size={14} aria-hidden="true" />
               {conversationInSide ? 'Cerrar las demás pestañas' : 'Cerrar todas las pestañas'}
@@ -370,7 +385,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
         return <div key={slot} className="chat-side-panel-host__page" id={`${id}-pane-${slot}`} role="tabpanel"
           aria-labelledby={`${id}-tab-${slot}`} hidden={!active} inert={!active}>
           {slot === 'workspace' && <ChatFilesPanel principal={scope.principal} scope={scope} instance={instance} presented={active}
-            presentationEpoch={epoch + epochView} narrow={narrow} onAttach={onAttach} onDirtyChanged={updateWorkspaceDirty}
+            presentationEpoch={epoch + epochView} narrow={narrow} onAttach={onAttach} onDirtyChanged={setWorkspaceDirty} closeRequest={workspaceClose}
             requestedFile={reviewFile && reviewFile.before === request ? reviewFile.file : request?.slot === 'workspace' ? request.file : undefined}
             requestedAction={reviewFile?.before === request ? reviewFile?.action : undefined}
             requestedLine={reviewFile && reviewFile.before === request ? undefined : request?.slot === 'workspace' ? request.fileLine : undefined}
