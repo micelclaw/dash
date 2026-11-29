@@ -31,6 +31,10 @@ export const emptyCompanionDraft: CompanionDraft = { text: '' };
 export const useCompanionDrafts = create<{ drafts: Record<string, CompanionDraft> }>(() => ({ drafts: {} }));
 const pendingImages = new Map<string, Map<AbortController, string[]>>();
 
+export function companionResetPending(state: CompanionDraft['resetState']): boolean {
+  return state === 'requesting' || state === 'unconfirmed';
+}
+
 export function trackCompanionImages(key: string, controller: AbortController, ids: string[]) {
   const pending = pendingImages.get(key) ?? new Map<AbortController, string[]>();
   pendingImages.set(key, pending);
@@ -49,7 +53,7 @@ export function useCompanionReset(scope: ChatSendScope) {
   const key = companionDraftKey(scope);
   const draft = useCompanionDrafts(state => state.drafts[key]) ?? readCompanionDraft(key);
   const connected = useWebSocketStore(state => state.status === 'connected');
-  return { state: draft.resetState, disabled: !connected || Boolean(draft.attempt) || draft.resetState === 'requesting' };
+  return { state: draft.resetState, disabled: !connected || Boolean(draft.attempt) || companionResetPending(draft.resetState) };
 }
 
 export function readCompanionDraft(key: string): CompanionDraft {
@@ -106,7 +110,7 @@ export function stageCompanionLaunch(scope: ChatSendScope, question: string) {
   if (question.length > 400) return { warning: 'La pregunta lateral admite hasta 400 caracteres.' };
   const key = companionDraftKey(scope);
   const current = useCompanionDrafts.getState().drafts[key] ?? readCompanionDraft(key);
-  if (question && (current.attempt || current.resetState === 'requesting')) {
+  if (question && (current.attempt || companionResetPending(current.resetState))) {
     return { warning: 'Espera a que se confirme la operación del Chat lateral. La pregunta sigue en tu borrador.' };
   }
   if (question && current.text.trim() && current.text.trim() !== question) {
@@ -130,7 +134,7 @@ export async function resetCompanion(scope: ChatSendScope): Promise<boolean> {
       !useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked);
   };
   const before = useCompanionDrafts.getState().drafts[key] ?? readCompanionDraft(key);
-  if (!authorized() || useWebSocketStore.getState().status !== 'connected' || before.attempt || before.resetState === 'requesting') return false;
+  if (!authorized() || useWebSocketStore.getState().status !== 'connected' || before.attempt || companionResetPending(before.resetState)) return false;
   const reads = Array.from(pendingImages.get(key) ?? []);
   const images = new Set([...(before.images ?? []).map(image => image.id), ...reads.flatMap(([, ids]) => ids)]);
   updateCompanionDraft(key, state => ({ ...state, resetState: 'requesting' }));

@@ -39,7 +39,7 @@ import { useToolVisibility } from '@/hooks/use-tool-visibility';
 import { shouldRenderPresentedTool } from '@/config/tool-rendering';
 import type { ToolCallRecord } from '@/types/chat';
 import { ChatToolOutputView, type ChatToolOutput } from './chat-tool-output-view';
-import { companionDraftKey, readCompanionDraft, retireCompanionLaunch, trackCompanionImages, updateCompanionDraft, useCompanionDrafts,
+import { companionDraftKey, companionResetPending, readCompanionDraft, retireCompanionLaunch, trackCompanionImages, updateCompanionDraft, useCompanionDrafts,
   type CompanionAttempt, type CompanionExchange } from './chat-companion-drafts';
 
 type PanelProps = { scope: ChatSendScope; presented: boolean; accessEpoch?: string; readOnly?: boolean };
@@ -126,7 +126,7 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
   const observed: false | Observed<T> | undefined = presented &&
     (connectionRequired && !connected ? { key, failure: 'unavailable' } : value?.key === key ? value : retained);
   const reading = connected && presented && (!observed || observed.revision !== revision);
-  return { observed: observed || undefined, reading, connected, connectionGeneration, refresh: () => setRevision(value => value + 1) };
+  return { observed: observed || undefined, reading, connected, connectionGeneration, revision, refresh: () => setRevision(value => value + 1) };
 }
 
 export function ChatTerminalView(props: PanelProps) {
@@ -192,7 +192,7 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
   const key = companionDraftKey(scope);
   const hydrated = useMemo(() => readCompanionDraft(key), [key]);
   const draft = useCompanionDrafts(state => state.drafts[key]) ?? hydrated;
-  const { observed, refresh } = usePersonalPanelRead<{
+  const { observed, reading, revision, refresh } = usePersonalPanelRead<{
     session_id: string; exchanges: CompanionExchange[]; default_model?: string;
     attachment_limits?: CompanionImageLimits;
   }>(props, 'companion', undefined, draft.resetRevision);
@@ -210,6 +210,9 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
   const catalogHere = catalog?.key === catalogKey ? catalog : undefined;
   const thread = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const resetCheckButton = useRef<HTMLButtonElement>(null);
+  const [resetCheckRevision, setResetCheckRevision] = useState<number>();
+  const resolvedResetCheck = useRef<number | undefined>(undefined);
   const microphone = useRef<DirectDictationHandle>(null);
   const voicePresentation = useRef<symbol | undefined>(undefined);
   const dictationTarget = useRef<{ presentation: symbol; value: string; start: number; end: number }>(undefined);
@@ -222,6 +225,18 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
   const refreshingReset = observed?.resetRevision !== draft.resetRevision;
   const exchanges = refreshingReset ? undefined : observed?.data?.exchanges;
   const { receipt, attempt, delivery, resetState } = draft;
+  const checkingReset = resetCheckRevision === revision && reading;
+  const checkedReset = resetCheckRevision !== undefined && observed?.revision === resetCheckRevision && Array.isArray(exchanges);
+  useEffect(() => {
+    if (!checkedReset || resolvedResetCheck.current === resetCheckRevision || !connected) return;
+    const actor = useAuthStore.getState();
+    if (readOnly || resetState !== 'unconfirmed' ||
+        actor.logoutState !== 'idle' || `${actor.user?.id}:${actor.sessionGeneration}` !== scope.principal ||
+        useChatWorkspaceStore.getState().byConversation[scope.conversationId]?.revoked) return;
+    resolvedResetCheck.current = resetCheckRevision;
+    if (document.activeElement === resetCheckButton.current) editor.current?.focus({ preventScroll: true });
+    updateCompanionDraft(key, state => state.resetState === 'unconfirmed' ? { ...state, resetState: undefined, receipt: undefined } : state);
+  }, [checkedReset, connected, key, readOnly, resetCheckRevision, resetState, scope.conversationId, scope.principal]);
   const images = draft.images ?? [];
   const imageLimits = observed?.data?.attachment_limits;
   const imageLimit = imageLimits?.max_image_bytes;
@@ -316,7 +331,7 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
     const sentImages = launch?.images ?? current.images ?? [];
     const selection = launch ? launch.selection : current.selection;
     const question = launch ? launch.question : current.text.trim() || (sentImages.length ? '¿Qué muestra esta imagen?' : '');
-    if (!presented || readOnly || !connected || !exchanges || !question || current.attempt || current.resetState === 'requesting' ||
+    if (!presented || readOnly || !connected || !exchanges || !question || current.attempt || companionResetPending(current.resetState) ||
         imagePreparation.current.pending.size || sentImages.length && !imageLimits) return;
     if (!authorized()) return;
     const sent: CompanionAttempt = { question, known: exchanges.filter(row => row.question === question).map(row => row.ts),
@@ -413,7 +428,7 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
   const companionControls = { config, choices: catalogHere?.models, utilityModel, usesUtility: selectedModel == null,
     unavailable: Boolean(catalogHere && !catalogHere.models), refreshing: !catalogHere,
     refresh: () => refreshCatalog(value => value + 1), select };
-  const resetting = resetState === 'requesting';
+  const resetting = companionResetPending(resetState);
   const controlsLocked = !presented || !connected || Boolean(attempt) || resetting || dictating;
   const transcriptVisible = Boolean(exchanges && !observed?.failure);
   const askFromCommand = useEffectEvent((id: string) => { void ask(id); });
@@ -474,7 +489,8 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
       {(!observed || refreshingReset) && <div className="chat-session-rail__loading" role="status">Cargando chat lateral…</div>}
       {!refreshingReset && observed?.failure && <div className="chat-session-rail__loading" role="alert">
         {observed.failure === 'denied' ? 'La sesión ya no permite consultar estas preguntas.' : 'No se pudo consultar el chat lateral.'}
-        {observed.failure === 'unavailable' && <button type="button" className="btn" onClick={refresh}>Volver a consultar</button>}
+        {observed.failure === 'unavailable' && resetState !== 'unconfirmed' &&
+          <button type="button" className="btn" onClick={refresh}>Volver a consultar</button>}
       </div>}
       {transcriptVisible && !visible.length && !attempt && <PanelEmpty icon={<Bot aria-hidden="true" />} title="Chat lateral"
         description="Haz una pregunta sobre esta conversación. La respuesta se queda aquí." />}
@@ -499,8 +515,17 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
       {delivery === 'rejected' && !imageNotice &&
         <p className="chat-session-rail__loading" role="alert">La sesión rechazó la pregunta. Comprueba el acceso y el modelo.</p>}
       {resetState === 'unconfirmed' && <div className="chat-session-rail__loading">
-        <button type="button" className="btn" onClick={refresh}>Volver a consultar el chat lateral</button>
+        <span role="status">No se confirmó el vaciado. Consulta el historial antes de enviar o volver a vaciarlo.</span>{' '}
+        <button ref={resetCheckButton} type="button" className="btn" aria-busy={checkingReset}
+          aria-disabled={checkingReset || !connected} onClick={() => {
+            if (checkingReset || !connected) return;
+            setResetCheckRevision(revision + 1);
+            refresh();
+          }}>{checkingReset ? 'Consultando el chat lateral…' : 'Volver a consultar el chat lateral'}</button>
       </div>}
+      {!resetState && checkedReset && <p className="chat-session-rail__loading" role="status">
+        {exchanges?.length ? 'El historial consultado contiene mensajes.' : 'El historial consultado está vacío.'} El borrador se conserva.
+      </p>}
     </div>
     {!readOnly && !denied && <div className="chat-session-rail__composer">
       <ChatComposerView companion mobile={narrow} scopeKey={key} placeholder="Haz una pregunta" editorRef={editor}
