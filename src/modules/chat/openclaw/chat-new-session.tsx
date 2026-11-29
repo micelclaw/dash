@@ -320,7 +320,6 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
 
   const prepare = async (control: StartControl, intent?: 'observe', reviewThinking = false, plusSection?: ChatPlusSection) => {
     if (dictating || attachmentUpload.current || control === 'send' && unsupportedDraftCommand) return;
-    if (modelRejected || accountChoiceUnverified) return;
     if (saved?.sessionId && !scope && !preparation.current) {
       focusEditor.current = control === 'editor';
       setInitialControl(composerControl(control));
@@ -328,6 +327,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       setReadRevision(value => value + 1);
       return;
     }
+    if (modelRejected || accountChoiceUnverified) return;
     const existing = attemptRef.current;
     const target: PreparationRecord = existing ? { ...existing, control, thinking: reviewThinking ? undefined : existing.thinking }
       : { principal, conversationId: crypto.randomUUID(), initialAgent: choice, control,
