@@ -24,7 +24,7 @@ export function SessionMcpField(props: SessionMcpFieldProps) {
 function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0, onChange }: SessionMcpFieldProps) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState({ id: 0, discover: false });
-  const [result, setResult] = useState<{ attempt: number; revision: number; catalog?: SessionMcpCatalog }>();
+  const [result, setResult] = useState<{ attempt: number; revision: number; catalog?: SessionMcpCatalog; discoveryFailed?: true }>();
   const [selected, setSelected] = useState({ server: '', tool: '' });
   const lastDiscovery = useRef<number | undefined>(undefined);
   const { key, agentId, sessionId } = target;
@@ -35,9 +35,11 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
       if (controller.signal.aborted) return;
       const discover = attempt.discover && lastDiscovery.current !== attempt.id;
       if (discover) lastDiscovery.current = attempt.id;
-      const read = discover ? rediscoverSessionMcpCatalog : readSessionMcpCatalog;
-      void read({ key, agentId, sessionId }, controller.signal).then(catalog => {
-        if (!controller.signal.aborted) setResult({ attempt: attempt.id, revision, catalog });
+      const scope = { key, agentId, sessionId };
+      const read = discover ? rediscoverSessionMcpCatalog(scope, controller.signal)
+        : readSessionMcpCatalog(scope, controller.signal).then(catalog => ({ catalog }));
+      void read.then(observation => {
+        if (!controller.signal.aborted) setResult({ attempt: attempt.id, revision, ...observation });
       }, () => {
         if (!controller.signal.aborted) {
           if (discover) lastDiscovery.current = undefined;
@@ -54,6 +56,7 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
   const serverUnapplied = server?.override === false && server.tools.some(entry => entry.offered);
   const toolUnapplied = tool?.blocked && tool.offered;
   return <section className="mt-3 space-y-2" aria-label={t('gateway.sessionEdit.mcp')}>
+    {current?.discoveryFailed && <p role="alert" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpDiscoveryFailed')}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <span>{t('gateway.sessionEdit.mcp')}</span>
       {catalog ? catalog.servers.length > 0
@@ -66,7 +69,7 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
         : attempt.id > 0 && !current ? <span role="status">{t('gateway.sessions.loading')}</span> : <>
           {current && <span role="alert">{t('gateway.sessionEdit.mcpReadFailed')}</span>}
           <Button type="button" size="sm" variant="outline" disabled={disabled}
-            onClick={() => setAttempt(previous => ({ id: previous.id + 1, discover: previous.discover }))}>{t('gateway.sessionEdit.mcpRead')}</Button>
+            onClick={() => setAttempt(previous => ({ id: previous.id + 1, discover: false }))}>{t('gateway.sessionEdit.mcpRead')}</Button>
         </>}
       {catalog && server && <>
         <span role={serverUnapplied ? 'alert' : undefined} className="text-xs text-muted-foreground">{t(serverUnapplied

@@ -88,14 +88,24 @@ export type SessionMcpChange =
    { kind: 'tool'; server: string; tool: string; expected: boolean }) & { blocked: boolean };
 export const readSessionMcpCatalog = (target: SessionTarget, signal: AbortSignal) =>
   post<SessionMcpCatalog>('/tool-policy/mcp', target, { signal, timeout: 40000 });
-export async function rediscoverSessionMcpCatalog(target: SessionTarget, signal: AbortSignal) {
+export type SessionMcpDiscovery = { catalog: SessionMcpCatalog; discoveryFailed?: true };
+export async function rediscoverSessionMcpCatalog(target: SessionTarget, signal: AbortSignal): Promise<SessionMcpDiscovery> {
   const destination = await readSession(target.key, target.sessionId, signal);
   if (target.agentId && destination.agent_id !== target.agentId) throw new Error('SESSION_TARGET_CHANGED');
+  let discoveryFailed = !destination.conversation_id;
   if (destination.conversation_id) {
-    await mcpAppsService.list(destination.conversation_id, signal);
+    try {
+      const discovered = await mcpAppsService.list(destination.conversation_id, signal);
+      discoveryFailed = !discovered.enabled || discovered.owner_only;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof ApiError) || ![502, 503, 504].includes(error.status ?? 0)) throw error;
+      discoveryFailed = true;
+    }
   }
   signal.throwIfAborted();
-  return readSessionMcpCatalog(target, signal);
+  const catalog = await readSessionMcpCatalog(target, signal);
+  return { catalog, ...(discoveryFailed && { discoveryFailed: true }) };
 }
 export const setSessionMcpPolicy = (target: ObservedSession, change: SessionMcpChange) =>
   post<MutationReceipt>('/tool-policy/mcp/set', { target, ...change }, { timeout: 55000 });
