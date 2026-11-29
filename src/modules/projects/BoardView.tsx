@@ -99,14 +99,22 @@ export function Component() {
     const generation = useAuthStore.getState().sessionGeneration;
     const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === generation
       && useProjectsStore.getState().activeBoardId === boardId;
+    const clearCardLink = () => setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('card');
+      return next;
+    }, { replace: true });
     void loadProjectCard(boardId, linkedCardId, request.signal).then((card) => {
       if (!current()) return;
       useProjectsStore.setState((state) => ({ cards: { ...state.cards, [card.id]: card } }));
+      // The mobile overlay adds a history entry. Its parent must be the board
+      // without the consumed deep link, so going back cannot reopen the card.
+      clearCardLink();
       selectCard(card.id);
     }).catch(() => {
-      if (current()) toast.error('La tarjeta ya no está disponible.');
-    }).finally(() => {
-      if (current()) setSearchParams({}, { replace: true });
+      if (!current()) return;
+      toast.error('La tarjeta ya no está disponible.');
+      clearCardLink();
     });
     return () => request.abort();
   }, [boardId, linkedCardId, setSearchParams, selectCard, boardLoading]);

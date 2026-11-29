@@ -17,6 +17,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { Plus, Archive, ArrowLeft, FolderOpen, Trash2, Unplug } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
+import { useAuthStore } from '@/stores/auth.store';
 import { useProjectsStore } from '@/stores/projects.store';
 import { TagChip } from '@/components/shared/TagChip';
 import { NewBoardModal } from './components/NewBoardModal';
@@ -219,32 +220,35 @@ export function Component() {
     }
   }, [searchParams, setSearchParams]);
 
-  // Deep-link degradado de una chip de `kanban_card` SIN board (chips antiguas, o
-  // resultados de búsqueda sin `board_id`): /projects?card=<cardId>. Aquí no se sabe
-  // en qué tablero vive, así que se resuelve probando los tableros del usuario con el
-  // GET por tarjeta que ya existe, y se redirige a /projects/:boardId?card=… que es
-  // donde BoardView abre el CardDetailPanel. Si no aparece en ninguno, se dice.
+  // Las referencias históricas pueden traer sólo el ID. Core resuelve su
+  // tablero con la misma lectura autorizada que usan las tareas sueltas.
+  const linkedCardId = searchParams.get('card');
+  const generation = useAuthStore(state => state.sessionGeneration);
   useEffect(() => {
-    const cardId = searchParams.get('card');
-    if (!cardId || loading) return;
-    let cancelled = false;
-    (async () => {
-      for (const board of boards) {
-        try {
-          await api.get(`/projects/boards/${board.id}/cards/${cardId}`);
-        } catch {
-          continue;
-        }
-        if (cancelled) return;
-        navigate(`/projects/${board.id}?card=${encodeURIComponent(cardId)}`, { replace: true });
-        return;
+    if (!linkedCardId) return;
+    const request = new AbortController();
+    const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === generation;
+    void Promise.resolve().then(async () => {
+      if (!current()) return;
+      const { data } = await api.get<{ data: { id: string; board_id: string } }>(
+        `/projects/cards/${encodeURIComponent(linkedCardId)}`, undefined, { signal: request.signal },
+      );
+      if (!current()) return;
+      if (data.id !== linkedCardId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(data.board_id)) {
+        throw new Error('La lectura devolvió otra tarjeta o un tablero no válido.');
       }
-      if (cancelled) return;
+      navigate(`/projects/${data.board_id}?card=${encodeURIComponent(linkedCardId)}`, { replace: true });
+    }).catch(() => {
+      if (!current()) return;
       toast.error('No se encontró la tarjeta');
-      setSearchParams({}, { replace: true });
-    })();
-    return () => { cancelled = true; };
-  }, [searchParams, setSearchParams, boards, loading, navigate]);
+      setSearchParams(previous => {
+        const next = new URLSearchParams(previous);
+        next.delete('card');
+        return next;
+      }, { replace: true });
+    });
+    return () => request.abort();
+  }, [generation, linkedCardId, navigate, setSearchParams]);
 
   // Las tareas sueltas viven en el tablero por defecto, que se FILTRA de la
   // rejilla: si saliera como baldosa, las mismas tareas se verían dos veces.
