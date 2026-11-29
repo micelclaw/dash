@@ -5,6 +5,7 @@ import { ArrowLeft, BookOpen, Camera, ChevronRight, Globe, Image, Paperclip, Plu
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useI18n } from '@/i18n';
 import { SessionMcpField } from '@/modules/gateway/tabs/SessionMcpField';
 import { SessionSkillsField } from '@/modules/gateway/tabs/SessionSkillsField';
 import { SessionWebSearchField } from '@/modules/gateway/tabs/SessionWebSearchField';
@@ -33,6 +34,7 @@ export function ChatComposerPlusMenu(props: Props) {
 
 function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = false, imagesOnly = false,
   initialSection, draftCapability }: Props) {
+  const { t } = useI18n();
   const role = useAuthStore(state => state.user?.role);
   const writeDisabled = role !== 'admin' && role !== 'owner';
   const [open, setOpen] = useState(initiallyOpen);
@@ -156,20 +158,27 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
               onKeyDown={event => { if (event.key === 'ArrowRight') { event.preventDefault(); openCapability(key); } }}>
               <Icon size={15} aria-hidden="true" /><span>{label}</span><ChevronRight size={14} aria-hidden="true" /></button>;
           })}
-          {target ? <SessionWebSearchField key={version} target={target} disabled={actions.busy} writeDisabled={writeDisabled}
+          {target ? <SessionWebSearchField target={target} revision={version} disabled={actions.busy} writeDisabled={writeDisabled}
             onChange={(policy, blocked) => void actions.setWebSearchPolicy(policy, blocked, 'Búsqueda web')}
             renderMenuItem={({ policy, loading, retry }) => {
               const enabled = Boolean(policy?.webSearchAvailable && policy.webSearchOverride !== false);
-              const canChange = Boolean(policy && !actions.busy && !writeDisabled &&
+              const checking = loading || actions.busy;
+              const canChange = Boolean(policy && !checking && !writeDisabled &&
                 (policy.webSearchAvailable || policy.webSearchOverride !== null));
-              return <button type="button" className="chat-composer-plus__row" role={policy ? 'switch' : undefined}
-                aria-checked={policy ? enabled : undefined} disabled={loading} aria-disabled={policy && !canChange || undefined}
+              const unapplied = !checking && policy?.webSearchOverride === false && policy.webSearchAvailable;
+              return <><button type="button" className="chat-composer-plus__row" role={policy ? 'switch' : undefined}
+                aria-label={policy ? 'Búsqueda web' : undefined} aria-busy={checking || undefined}
+                aria-checked={policy ? enabled : undefined} aria-disabled={(policy ? !canChange : checking) || undefined}
                 title={writeDisabled ? 'Gateway requiere permisos de administración para cambiar esta política.' : undefined}
-                onClick={() => { if (!policy) retry(); else if (canChange) void actions.setWebSearchPolicy(policy, enabled, 'Búsqueda web'); }}>
+                onClick={() => {
+                  if (!policy && !checking) retry();
+                  else if (policy && canChange) void actions.setWebSearchPolicy(policy, enabled, 'Búsqueda web');
+                }}>
                 <Globe size={15} aria-hidden="true" /><span>Búsqueda web
-                  {!policy && <small>{loading ? 'Consultando…' : 'Volver a consultar'}</small>}
+                  {checking ? <small>{t('gateway.sessions.loading')}</small> : !policy && <small>Volver a consultar</small>}
                 </span>{policy && <i className="chat-composer-plus__switch" data-enabled={enabled} aria-hidden="true" />}
-              </button>;
+              </button>
+              {unapplied && <p role="alert" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.webSearchUnapplied')}</p>}</>;
             }} /> : <button type="button" className="chat-composer-plus__row" disabled={uploading} onClick={() => openCapability('web')}>
               <Globe size={15} aria-hidden="true" /><span>Búsqueda web</span><ChevronRight size={14} aria-hidden="true" />
             </button>}
