@@ -384,6 +384,28 @@ test('a transient read failure never treats a saved queue as an empty writable l
   assert.deepEqual(restored.read(scope).map(row => row.item.id), [old.id, next.id]);
 });
 
+test('an unreadable head or duplicate preserves the stored queue and prevents later dispatch', () => {
+  const next = captureOrdinaryChatSend({}, scope, { ...input, id: '5377aac0-62a4-4c6c-b4cb-809391492330' })!;
+  const valid = { state: 'queued', item: next };
+  const other = { ...next, scope: { ...scope, principal: 'different-actor' } };
+  for (const bad of [
+    { state: 'pending', item: { ...next, id: 'malformed' } },
+    { state: 'pending', item: other },
+    { state: 'unknown', item: next },
+    valid,
+  ]) {
+    const stored = JSON.stringify([bad, valid]);
+    const queue = createChatTurnQueue({
+      getItem: () => stored,
+      setItem: () => assert.fail('partial queue must remain intact'),
+      removeItem: () => assert.fail('partial queue must remain intact'),
+    });
+    assert.equal(queue.isReadable(scope), false);
+    assert.equal(queue.drain(scope, () => assert.fail('a later message cannot pass the unreadable row'), true), false);
+    assert.equal(queue.remove(scope, next.id), false);
+  }
+});
+
 test('hidden DOM commit is parked, completed at reveal and cancelled when a pane is disposed', async () => {
   const fence = createChatPaneCommitFence();
   let result: boolean | undefined;

@@ -43,16 +43,21 @@ export function createChatTurnQueue(
     const key = storageKey(scope);
     const cached = lanes.get(key);
     if (cached) return cached;
-    let restored: readonly QueuedChatTurn[];
+    const restored: QueuedChatTurn[] = [];
     try {
       const raw = store?.getItem(key);
       const value: unknown = raw == null ? [] : JSON.parse(raw);
       if (!Array.isArray(value)) return;
-      restored = value.flatMap(record => {
+      const ids = new Set<string>();
+      for (const record of value) {
         const item = record?.item as ChatQueueItem | undefined;
+        // Skipping an unreadable row would expose later messages for dispatch
+        // and overwrite the skipped data on the next successful local edit.
         if (!item?.scope || !sameChatSendScope(item.scope, scope) || typeof item.id !== 'string' ||
           !/^[\da-f-]{36}$/iu.test(item.id) || typeof item.text !== 'string' || !Number.isFinite(item.createdAt) ||
-          item.action !== 'queue' || /^\s*\//u.test(item.text)) return [];
+          item.action !== 'queue' || /^\s*\//u.test(item.text) || ids.has(item.id) ||
+          (record.state !== 'queued' && record.state !== 'pending' && record.state !== 'held')) return;
+        ids.add(item.id);
         const storedAttachments = Array.isArray(item.attachments) ? item.attachments : [];
         const attachments = storedAttachments.filter(isStoredAttachment);
         const attachmentCount = Number.isSafeInteger(record.requiredAttachmentCount) && record.requiredAttachmentCount > 0
@@ -65,12 +70,12 @@ export function createChatTurnQueue(
         const unavailable = record.workContextUnavailable === true || required && !workContext;
         const restoredItem = { ...item, scope, workContext, attachments: attachments.length ? attachments : undefined };
         // A reload is not permission to resend an uncertain delivery.
-        return [{ item: restoredItem, state: record.state === 'pending' ? 'pending' as const : 'held' as const,
+        restored.push({ item: restoredItem, state: record.state === 'pending' ? 'pending' : 'held',
           ...(required && { requiresWorkContext: true as const }),
           ...(unavailable && { workContextUnavailable: true as const }),
           ...(attachmentCount > 0 && { requiredAttachmentCount: attachmentCount }),
-          ...(attachmentsUnavailable && { attachmentsUnavailable: true as const }) }];
-      });
+          ...(attachmentsUnavailable && { attachmentsUnavailable: true as const }) });
+      }
     } catch { return undefined; }
     lanes.set(key, restored);
     return restored;
