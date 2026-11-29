@@ -118,7 +118,6 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   const mobileClose = useRef<HTMLButtonElement>(null);
   const [mobileInspector, setMobileInspector] = useState<string>();
   const [desktopInspector, setDesktopInspector] = useState<string>();
-  const [visitedMobileInspector, setVisitedMobileInspector] = useState<string>();
   const [mobileDetails, setMobileDetails] = useState<{ key: string; pages: { page: ChatDetailsMobilePage; source?: HTMLButtonElement; title?: string }[] }>();
   const [mobileMode, setMobileMode] = useState<'dock' | 'expanded'>('dock');
   const [mobileHeight, setMobileHeight] = useState<number>();
@@ -415,7 +414,6 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   };
   const showMobileDetails = () => {
     setMobileInspector(key);
-    setVisitedMobileInspector(key);
     setMobileDetails(undefined);
   };
   const openMobileDetailsAt = (trigger: HTMLButtonElement, page?: ChatDetailsMobilePage) => {
@@ -479,8 +477,8 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
           <X size={16} aria-hidden="true" />
         </button>}
       </div></>,
-      details: (inspectorVisible || key === visitedMobileInspector) && detailProps && <section className="chat-details chat-details--mobile" aria-label="Detalles">
-        <ChatDetailsContents key={key} {...detailProps} presented={inspectorVisible && presented}
+      details: inspectorVisible && presented && detailProps && <section className="chat-details chat-details--mobile" aria-label="Detalles">
+        <ChatDetailsContents key={key} {...detailProps}
           mobile={{ pages: detailsHistory?.map(entry => entry.page) ?? [], open: openDetailsPage, back: backToDetails }} />
       </section>,
       detailsFooter: detailsRoute?.page === 'progress' && <ChatProgressControls model={progress} running={progressRun} />,
