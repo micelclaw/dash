@@ -80,10 +80,10 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
     setClosing(new Set(pendingClose.current));
     if (restoreFocus) pendingFocus.current = tab.id;
     try {
-      if (!await onClose(tab.id)) pendingFocus.current = null;
+      if (!await onClose(tab.id) && pendingFocus.current === tab.id) pendingFocus.current = null;
     } catch {
       // The panel owner retains the resource and communicates its own failure.
-      pendingFocus.current = null;
+      if (pendingFocus.current === tab.id) pendingFocus.current = null;
     } finally {
       pendingClose.current.delete(tab.id);
       setClosing(new Set(pendingClose.current));
@@ -167,7 +167,12 @@ export function PanelTabStrip({ tabs, activeId, label, onSelect, onClose, onReor
         {tab.closable !== false && <button type="button" aria-label={tab.closeLabel} title={tab.closeLabel}
           className="tabstrip-tab__close" tabIndex={active?.id === tab.id ? 0 : -1}
           disabled={tab.closeDisabled || closing.has(tab.id)}
-          onClick={event => void close(tab, event.detail === 0 || document.activeElement === event.currentTarget)}>
+          onClick={event => {
+            const focused = document.activeElement === event.currentTarget;
+            // Disabling the focused close control during an async close would otherwise drop keyboard focus.
+            if (focused) controls.current.get(tab.id)?.focus({ preventScroll: true });
+            void close(tab, event.detail === 0 || focused);
+          }}>
           <X size={14} aria-hidden="true" />
         </button>}
       </div>)}
