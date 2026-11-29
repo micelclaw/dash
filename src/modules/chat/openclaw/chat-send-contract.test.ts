@@ -328,6 +328,37 @@ test('queue writes must succeed before admitting a draft or dispatching the head
   assert.equal(failures, 2);
 });
 
+test('a transient read failure never treats a saved queue as an empty writable lane', () => {
+  const entries = new Map<string, string>();
+  let readable = true;
+  const storage = {
+    getItem: (key: string) => {
+      if (!readable) throw Error('storage unavailable');
+      return entries.get(key) ?? null;
+    },
+    setItem: (key: string, value: string) => { entries.set(key, value); },
+    removeItem: (key: string) => { entries.delete(key); },
+  };
+  const queue = createChatTurnQueue(storage);
+  const old = captureOrdinaryChatSend({}, scope, { ...input, id: '5377aac0-62a4-4c6c-b4cb-809391492329' })!;
+  const next = captureOrdinaryChatSend({}, scope, { ...input, id: '5377aac0-62a4-4c6c-b4cb-809391492330' })!;
+  assert(queue.enqueue(scope, old));
+  const before = Array.from(entries.entries());
+  readable = false;
+  const failures: string[] = [];
+  const restored = createChatTurnQueue(storage, operation => { failures.push(operation); });
+  assert.deepEqual(restored.read(scope), []);
+  assert.equal(restored.isReadable(scope), false);
+  assert.equal(restored.enqueue(scope, next), false);
+  assert.equal(restored.drain(scope, () => assert.fail('the queue has not been read'), true), false);
+  assert.deepEqual(failures, ['read', 'read']);
+  assert.deepEqual(Array.from(entries.entries()), before);
+  readable = true;
+  assert(restored.isReadable(scope));
+  assert(restored.enqueue(scope, next));
+  assert.deepEqual(restored.read(scope).map(row => row.item.id), [old.id, next.id]);
+});
+
 test('hidden DOM commit is parked, completed at reveal and cancelled when a pane is disposed', async () => {
   const fence = createChatPaneCommitFence();
   let result: boolean | undefined;

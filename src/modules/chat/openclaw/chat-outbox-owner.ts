@@ -65,7 +65,8 @@ export const nativeChatQueue = createChatTurnQueue(typeof window === 'undefined'
   getItem: key => sessionStorage.getItem(key),
   setItem: (key, value) => sessionStorage.setItem(key, value),
   removeItem: key => sessionStorage.removeItem(key),
-}, () => toast.error('No se pudo guardar la cola de mensajes.'));
+}, operation => toast.error(operation === 'read'
+  ? 'No se pudo consultar la cola de mensajes.' : 'No se pudo guardar la cola de mensajes.'));
 export const nativeChatOutbox = createChatOutboxAdmissions({
   deadlineMs: 10000,
   reserve: reservePending,
@@ -129,6 +130,10 @@ function authorizedScope(scope: ChatSendScope) {
 }
 
 function submitItem(item: ChatQueueItem, scope: ChatSendScope) {
+  if (!nativeChatQueue.isReadable(scope)) {
+    toast.error('No se pudo consultar la cola de mensajes. El borrador se conserva.');
+    return false;
+  }
   const previous = nativeChatOutbox.snapshot(scope);
   scopes.set(item.id, scope);
   if (nativeChatOutbox.begin(item, scope)) {

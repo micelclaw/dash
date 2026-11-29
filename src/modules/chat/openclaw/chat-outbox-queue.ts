@@ -31,19 +31,24 @@ function isStoredAttachment(value: unknown): value is StoredAttachment {
     typeof file.size_bytes === 'number' && Number.isFinite(file.size_bytes) && file.size_bytes >= 0;
 }
 
-export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, onStorageFailure?: () => void) {
+export function createChatTurnQueue(
+  store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+  onStorageFailure?: (operation: 'read' | 'write') => void,
+) {
   const lanes = new Map<string, readonly QueuedChatTurn[]>();
   const edits = new Map<string, string>();
   const listeners = new Set<() => void>();
 
-  function read(scope: ChatSendScope): readonly QueuedChatTurn[] {
+  function readLane(scope: ChatSendScope): readonly QueuedChatTurn[] | undefined {
     const key = storageKey(scope);
     const cached = lanes.get(key);
     if (cached) return cached;
-    let restored = empty;
+    let restored: readonly QueuedChatTurn[];
     try {
-      const value: unknown = JSON.parse(store?.getItem(key) ?? 'null');
-      if (Array.isArray(value)) restored = value.flatMap(record => {
+      const raw = store?.getItem(key);
+      const value: unknown = raw == null ? [] : JSON.parse(raw);
+      if (!Array.isArray(value)) return;
+      restored = value.flatMap(record => {
         const item = record?.item as ChatQueueItem | undefined;
         if (!item?.scope || !sameChatSendScope(item.scope, scope) || typeof item.id !== 'string' ||
           !/^[\da-f-]{36}$/iu.test(item.id) || typeof item.text !== 'string' || !Number.isFinite(item.createdAt) ||
@@ -66,9 +71,15 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
           ...(attachmentCount > 0 && { requiredAttachmentCount: attachmentCount }),
           ...(attachmentsUnavailable && { attachmentsUnavailable: true as const }) }];
       });
-    } catch { /* local data cannot grant delivery */ }
+    } catch { return undefined; }
     lanes.set(key, restored);
     return restored;
+  }
+
+  function readForUpdate(scope: ChatSendScope) {
+    const rows = readLane(scope);
+    if (!rows) onStorageFailure?.('read');
+    return rows;
   }
 
   function publish(scope: ChatSendScope, rows: readonly QueuedChatTurn[], forget = false) {
@@ -78,7 +89,7 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
       else store?.setItem(key, JSON.stringify(rows));
     } catch {
       if (!forget) {
-        onStorageFailure?.();
+        onStorageFailure?.('write');
         return false;
       }
     }
@@ -88,30 +99,37 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
   }
 
   return {
-    read,
+    read: (scope: ChatSendScope) => readLane(scope) ?? empty,
+    isReadable: (scope: ChatSendScope) => readLane(scope) !== undefined,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     enqueue(scope: ChatSendScope, item: ChatQueueItem) {
-      if (!sameChatSendScope(scope, item.scope) || item.action !== 'queue' || read(scope).some(row => row.item.id === item.id)) return false;
-      return publish(scope, [...read(scope), { item, state: 'queued',
+      if (!sameChatSendScope(scope, item.scope) || item.action !== 'queue') return false;
+      const rows = readForUpdate(scope);
+      if (!rows || rows.some(row => row.item.id === item.id)) return false;
+      return publish(scope, [...rows, { item, state: 'queued',
         ...(item.workContext && { requiresWorkContext: true as const }),
         ...(item.attachments?.length && { requiredAttachmentCount: item.attachments.length }) }]);
     },
     replace(scope: ChatSendScope, item: ChatQueueItem) {
-      const existing = read(scope).find(row => row.item.id === item.id && row.state !== 'pending');
-      if (!existing || !sameChatSendScope(scope, item.scope)) return false;
+      if (!sameChatSendScope(scope, item.scope)) return false;
+      const rows = readForUpdate(scope);
+      const existing = rows?.find(row => row.item.id === item.id && row.state !== 'pending');
+      if (!rows || !existing) return false;
       const updated = { ...existing.item, text: item.text, attachments: item.attachments };
-      return publish(scope, read(scope).map(row => row === existing ? { ...row, item: updated,
+      return publish(scope, rows.map(row => row === existing ? { ...row, item: updated,
         requiredAttachmentCount: row.attachmentsUnavailable ? row.requiredAttachmentCount : item.attachments?.length || undefined,
       } : row));
     },
     remove(scope: ChatSendScope, id: string, confirmed = false) {
-      const rows = read(scope);
+      const rows = readForUpdate(scope);
+      if (!rows) return false;
       if (!confirmed && edits.get(storageKey(scope)) === id) return false;
       if (!rows.some(row => row.item.id === id && (confirmed || row.state !== 'pending'))) return false;
       return publish(scope, rows.filter(row => row.item.id !== id));
     },
     move(scope: ChatSendScope, id: string, step: -1 | 1) {
-      const rows = read(scope);
+      const rows = readForUpdate(scope);
+      if (!rows) return false;
       const index = rows.findIndex(row => row.item.id === id);
       const source = rows[index];
       const other = rows[index + step];
@@ -124,7 +142,7 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
     },
     beginEdit(scope: ChatSendScope, id: string) {
       const key = storageKey(scope);
-      if (edits.has(key) || !read(scope).some(row => row.item.id === id && row.state !== 'pending')) return false;
+      if (edits.has(key) || !readForUpdate(scope)?.some(row => row.item.id === id && row.state !== 'pending')) return false;
       edits.set(key, id);
       return true;
     },
@@ -140,7 +158,8 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
       return false;
     },
     drain(scope: ChatSendScope, dispatch: (item: ChatQueueItem) => boolean, manually = false) {
-      const rows = read(scope);
+      const rows = readForUpdate(scope);
+      if (!rows) return false;
       const item = rows[0];
       if (!item || item.workContextUnavailable || item.attachmentsUnavailable || edits.get(storageKey(scope)) === item.item.id ||
           item.state !== 'queued' && !(manually && item.state === 'held')) return false;
@@ -152,8 +171,8 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
       return false;
     },
     hold(scope: ChatSendScope, id: string, retryId = id) {
-      const rows = read(scope);
-      if (rows.some(row => row.item.id === id && row.state !== 'held')) {
+      const rows = readForUpdate(scope);
+      if (rows?.some(row => row.item.id === id && row.state !== 'held')) {
         publish(scope, rows.map(row => row.item.id === id ? { ...row, item: { ...row.item, id: retryId }, state: 'held' } : row));
       }
     },
