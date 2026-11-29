@@ -584,7 +584,7 @@ export function ChatSubagentsView(props: PanelProps & { narrow: boolean }) {
 function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
-  const { observed, refresh } = usePersonalPanelRead<ChatSubagentObservation>(props, 'subagents');
+  const { observed, connected, reading, refresh } = usePersonalPanelRead<ChatSubagentObservation>(props, 'subagents');
   const { pending, stop, inFlight } = usePanelStop(props, 'subagents', refresh);
   const rows = observed?.data?.sessions ?? [];
   const local = observed?.data?.native;
@@ -593,7 +593,15 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
   const [selection, setSelection] = useState<{ key: string; id: string }>();
   const returnTarget = useRef<{ button: HTMLButtonElement; top: number } | undefined>(undefined);
   const firstMore = useRef<HTMLButtonElement>(null);
+  const previewFallbackAction = useRef<HTMLButtonElement>(null);
   const selected = rows.find(row => row.key === selection?.key && row.session_id === selection?.id);
+  const previewUnavailable = Boolean(props.presented && selection && !selected);
+  const retryInventory = connected && observed?.failure === 'unavailable';
+  useLayoutEffect(() => {
+    if (previewUnavailable && document.activeElement === document.body) {
+      previewFallbackAction.current?.focus({ preventScroll: true });
+    }
+  }, [previewUnavailable, retryInventory]);
   const running = rows.filter(row => ['running', 'waiting'].includes(subagentGroup(row)));
   const previous = rows.filter(row => !['running', 'waiting'].includes(subagentGroup(row)));
   const renderRow = (row: ChatSubagent, more = false) => {
@@ -685,8 +693,14 @@ function SubagentsForSession(props: PanelProps & { narrow: boolean }) {
     {selection && selected && props.presented && <SubagentPreview key={`${props.scope.principal}:${props.scope.sessionId}:${selection.id}`}
       target={selection} name={subagentLabel(selected)} back={back}
       duration={subagentState(selected.status, selected.has_active_run) === 'Terminado' ? subagentDuration(selected.runtime_ms, true) : undefined} />}
-    {selection && !selected && <div className="chat-processes__message" role="status">
-      La sesión del subagente ya no está disponible. <button type="button" onClick={back}>Volver a subagentes</button>
+    {previewUnavailable && <div className="chat-processes__message">
+      <p role="status">{!connected ? 'Esperando conexión para consultar el subagente…'
+        : retryInventory ? 'No se pudieron consultar los subagentes de esta sesión.'
+          : observed?.failure === 'denied' ? 'La sesión ya no permite consultar estos subagentes.'
+            : observed?.data ? 'La sesión del subagente ya no está disponible.'
+              : 'Consultando subagentes…'}</p>
+      {retryInventory && <button ref={previewFallbackAction} className="btn" type="button" disabled={reading} onClick={refresh}>Reintentar</button>}
+      <button ref={retryInventory ? undefined : previewFallbackAction} className="btn" type="button" onClick={back}>Volver a subagentes</button>
     </div>}
   </section>;
 }
@@ -714,7 +728,10 @@ function SubagentPreview({ target, name, duration, back }: {
     const invalidate = () => { request.abort(); setObservation(undefined); setRevision(value => value + 1); };
     const stop = ['chat.access.revoked', 'chat.collaboration.changed', 'gateway.sessions.invalidate']
       .map(event => client?.on(event, invalidate));
-    void readSessionHistory({ key, sessionId: id, includeActivity: true }, request.signal).then(data => {
+    void Promise.resolve().then(() => {
+      request.signal.throwIfAborted();
+      return readSessionHistory({ key, sessionId: id, includeActivity: true }, request.signal);
+    }).then(data => {
       if (!request.signal.aborted) setObservation({ principal, revision, data });
     }, error => {
       if (!request.signal.aborted) setObservation({ principal, revision,
