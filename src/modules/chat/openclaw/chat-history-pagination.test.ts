@@ -271,6 +271,16 @@ test('only an attributed native /status result receives the complete command car
   assert.deepEqual(notices.filter(message => message.command === 'status').map(message => message.text), ['primera línea\núltima línea']);
 });
 
+test('an attributed status answer keeps its card when the input is on another page', () => {
+  const result = { role: 'assistant', content: 'estado completo',
+    __openclaw: { id: 'result', idempotencyKey: 'issued', contextFreeCommand: true } };
+  const messages = groupChatHistory([
+    { ...result, native_command: 'status' },
+    { ...result, __openclaw: { ...result.__openclaw, id: 'different', idempotencyKey: 'unverified' } },
+  ]).flatMap(group => group.messages);
+  assert.deepEqual(messages.map(message => message.command), ['status', undefined]);
+});
+
 test('native history groups tool activity without exposing raw arguments or borrowing a later result', () => {
   const invocation = (id: string, name: string) => ({ type: 'toolCall', id, name, arguments: { private: 'argument' } });
   const result = (id: string, toolName: string, isError: boolean) => ({

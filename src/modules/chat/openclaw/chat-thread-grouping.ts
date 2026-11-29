@@ -166,7 +166,8 @@ export function groupChatHistory(history: readonly unknown[], activitySources?: 
     const submission = projected?.contextFreeCommand === true
       ? textValue(projected.idempotencyKey)?.replace(/:user$/u, '') : undefined;
     if (submission && role === 'user' && text.trim() === '/status') statusSubmissions.add(submission);
-    const status = role === 'assistant' && submission !== undefined && statusSubmissions.has(submission);
+    const status = role === 'assistant' && submission !== undefined &&
+      (row.native_command === 'status' || statusSubmissions.has(submission));
     const inlineApps = role === 'assistant' && sourceMessageId ? chatInlineAppReferences(row.content) : [];
     const attachments = readMessageAttachments(row.content);
     const error = role === 'assistant' && (row.stopReason === 'error' || row.stopReason === 'aborted')
