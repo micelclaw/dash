@@ -33,9 +33,11 @@ function LiveViewport({ chat, presented, readOnly, unavailable, onObservation }:
   const { host, visible, status, notice, image, url, controls, capabilities, busy, connect, disconnect, perform } =
     useWorkspaceBrowserLive({ chat, resourceId: `browser:${chat}`, paneVisible: presented, onObservation });
   const [address, setAddress] = useState<string>();
-  const ready = status === 'connected' && Boolean(image);
+  const ready = visible && status === 'connected' && Boolean(image);
   const canNavigate = ready && !readOnly && capabilities.includes('navigate');
   const canPress = ready && !readOnly && capabilities.includes('press');
+  // A typed address belongs to the authorized viewer that could submit it.
+  if (!canNavigate && address !== undefined) setAddress(undefined);
   const connectLabel = status === 'connected' ? 'Desconectar' : status === 'connecting' ? 'Cancelar conexión'
     : unavailable ? 'Volver a comprobar' : 'Conectar';
   const ConnectIcon = status === 'connected' ? Unplug : status === 'connecting' ? LoaderCircle : Plug;
@@ -57,7 +59,8 @@ function LiveViewport({ chat, presented, readOnly, unavailable, onObservation }:
       }}>
         <Globe size={14} aria-hidden="true" />
         <input type="url" aria-label="Dirección web" spellCheck={false} autoComplete="off"
-          placeholder="Dirección de la página" title={url || undefined} readOnly={!canNavigate} value={address ?? url}
+          placeholder="Dirección de la página" title={ready ? url : undefined} readOnly={!canNavigate}
+          value={canNavigate ? address ?? url : ready ? url : ''}
           onChange={event => setAddress(event.currentTarget.value)}
           onBlur={event => { if (!event.currentTarget.form?.contains(event.relatedTarget)) setAddress(undefined); }}
           onKeyDown={event => {
