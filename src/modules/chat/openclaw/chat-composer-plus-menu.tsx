@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · chat-composer-plus-menu.tsx and chat-composer-plus-menu-body.tsx.
  */
-import { ArrowLeft, BookOpen, Camera, ChevronRight, Globe, Image, Paperclip, Plug, Plus, Puzzle, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Camera, ChevronRight, Globe, Image, Paperclip, Plug, Plus, Puzzle, RotateCcw, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -46,6 +46,7 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
   const photo = useRef<HTMLInputElement>(null);
   const cameraCapture = useRef<ChatCameraHandle>(null);
   const add = useRef<HTMLButtonElement>(null);
+  const webSearch = useRef<HTMLButtonElement>(null);
   const openingCamera = useRef(false);
   const back = useRef<HTMLButtonElement>(null);
   const rootButtons = useRef<Partial<Record<Exclude<View, 'root'>, HTMLButtonElement>>>({});
@@ -170,7 +171,10 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
               const canChange = Boolean(policy && !checking && !writeDisabled &&
                 (policy.webSearchAvailable || policy.webSearchOverride !== null));
               const unapplied = !checking && policy?.webSearchOverride === false && policy.webSearchAvailable;
-              return <><button type="button" className="chat-composer-plus__row" role={policy ? 'switch' : undefined}
+              const resetRevision = policy?.overrideRevision;
+              const count = policy?.overrideCount ?? 0;
+              const canReset = Boolean(policy && !policy.target.archived && !writeDisabled && !checking);
+              return <><button ref={webSearch} type="button" className="chat-composer-plus__row" role={policy ? 'switch' : undefined}
                 aria-label={policy ? 'Búsqueda web' : undefined} aria-busy={checking || undefined}
                 aria-checked={policy ? enabled : undefined} aria-disabled={(policy ? !canChange : checking) || undefined}
                 title={writeDisabled ? 'Gateway requiere permisos de administración para cambiar esta política.' : undefined}
@@ -182,7 +186,23 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
                   {checking ? <small>{t('gateway.sessions.loading')}</small> : !policy && <small>Volver a consultar</small>}
                 </span>{policy && <i className="chat-composer-plus__switch" data-enabled={enabled} aria-hidden="true" />}
               </button>
-              {unapplied && <p role="alert" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.webSearchUnapplied')}</p>}</>;
+              {unapplied && <p role="alert" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.webSearchUnapplied')}</p>}
+              {policy && Number.isSafeInteger(count) && count > 0 && resetRevision && /^[a-f0-9]{64}$/u.test(resetRevision) && <>
+                <hr />
+                <button type="button" className="chat-composer-plus__row" aria-disabled={!canReset || undefined}
+                  aria-label="Restablecer cambios de herramientas de esta sesión"
+                  onClick={event => {
+                    if (!canReset) return;
+                    const trigger = event.currentTarget;
+                    void actions.resetToolPolicy(policy.target, resetRevision, 'Cambios de herramientas').then(() => {
+                      if (document.activeElement === trigger) webSearch.current?.focus({ preventScroll: true });
+                    });
+                  }}>
+                  <RotateCcw size={15} aria-hidden="true" />
+                  <span>{count === 1 ? '1 cambio de esta sesión' : `${count} cambios de esta sesión`}</span>
+                  <small>Restablecer</small>
+                </button>
+              </>}</>;
             }} /> : <button type="button" className="chat-composer-plus__row" disabled={uploading} onClick={() => openCapability('web')}>
               <Globe size={15} aria-hidden="true" /><span>Búsqueda web</span><ChevronRight size={14} aria-hidden="true" />
             </button>}

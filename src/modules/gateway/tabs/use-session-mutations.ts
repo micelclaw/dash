@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
 import { sessionIdentity, type MutationReceipt, type ObservedSession, type SessionPatch } from '../lib/personal-sessions';
 import { addSessionSection, archiveSessions, assignSessionOwner, deleteArchivedSession, editSession,
-  failedSessionMutation, forkSession, inheritSessionSandbox, setSessionInvolvement, setSessionMcpPolicy, setSessionPin,
+  failedSessionMutation, forkSession, inheritSessionSandbox, resetSessionToolPolicy, setSessionInvolvement, setSessionMcpPolicy, setSessionPin,
   setSessionSkillPolicy, setSessionWebSearchPolicy, type SectionSelection, type SessionMcpChange,
   type SessionOwnerAssignment, type SessionSkillPolicy, type SessionWebSearchPolicy } from './personal-session-api';
 
@@ -80,6 +80,8 @@ export function useSessionMutations(identity: string, refresh: () => void) {
     },
     setWebSearchPolicy: (policy: SessionWebSearchPolicy, blocked: boolean, label: string) =>
       run([{ target: policy.target, label }], async () => [await setSessionWebSearchPolicy(policy, blocked)]),
+    resetToolPolicy: (target: ObservedSession, revision: string, label: string) =>
+      run([{ target, label }], async () => [await resetSessionToolPolicy(target, revision)]),
     setSkillPolicy: (target: ObservedSession, skill: SessionSkillPolicy, blocked: boolean, label: string) =>
       run([{ target, label }], async () => [await setSessionSkillPolicy(target, skill, blocked)]),
     setMcpPolicy: (target: ObservedSession, change: SessionMcpChange, label: string) =>

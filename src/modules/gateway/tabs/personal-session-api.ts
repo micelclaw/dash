@@ -74,6 +74,8 @@ export type SessionWebSearchPolicy = {
   target: ObservedSession;
   webSearchOverride: boolean | null;
   webSearchAvailable: boolean;
+  overrideCount?: number;
+  overrideRevision?: string | null;
 };
 export const readSessionWebSearchPolicy = (target: SessionTarget, signal: AbortSignal) =>
   readObservedToolPolicy<SessionWebSearchPolicy>('/tool-policy', target, signal);
@@ -81,6 +83,8 @@ export const setSessionWebSearchPolicy = (policy: SessionWebSearchPolicy, blocke
   post<MutationReceipt>('/tool-policy/web-search', {
     target: policy.target, expected: policy.webSearchOverride, blocked,
   }, { timeout: 40000 });
+export const resetSessionToolPolicy = (target: ObservedSession, expectedRevision: string) =>
+  post<MutationReceipt>('/tool-policy/reset', { target, expectedRevision }, { timeout: 40000 });
 export type SessionSkillPolicy = { key: string; name: string; available: boolean; override: boolean | null };
 export type SessionSkillCatalog = { target: ObservedSession; skills: SessionSkillPolicy[] };
 export async function readSessionSkillCatalog(target: SessionTarget, signal: AbortSignal) {
