@@ -20,8 +20,11 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { resolveEntityReference } from '@/config/entity-refs';
 import { MODULES } from '@/config/modules';
+import { DEFAULT_APP_KEYS } from '@/config/app-catalog';
 import { useVisibleModules } from '@/hooks/use-visible-modules';
 import { useEntityTypesStore } from '@/stores/entity-types.store';
+import { useAppAccessStore } from '@/stores/app-access.store';
+import { useAuthStore } from '@/stores/auth.store';
 import { handleSpaAnchorClick } from '@/lib/nav';
 
 export type EntityRef = { type: string; id: string; title: string | null };
@@ -31,6 +34,8 @@ const MAX_VISIBLE = 8;
 export function EntityChip({ refItem }: { refItem: EntityRef }) {
   const navigate = useNavigate();
   const { all } = useVisibleModules();
+  const principal = useAuthStore(state => state.user ? `${state.user.id}:${state.sessionGeneration}` : undefined);
+  const accessConfirmed = useAppAccessStore(state => Boolean(principal && principal === state.confirmedFor));
   const [hover, setHover] = useState(false);
   const def = resolveEntityReference(refItem.type, refItem.id);
   const title = refItem.title?.trim() || '(sin título)';
@@ -50,11 +55,13 @@ export function EntityChip({ refItem }: { refItem: EntityRef }) {
   const module = MODULES.reduce<typeof MODULES[number] | undefined>((matched, candidate) =>
     candidate.path && (path === candidate.path || path.startsWith(candidate.path + '/')) &&
     candidate.path.length > (matched?.path?.length ?? 0) ? candidate : matched, undefined);
-  if (module && !all.some(visible => visible.id === module.id)) {
-    return <span title="Este módulo no está disponible con tu acceso"
+  const pending = module && !module.adminOnly && !DEFAULT_APP_KEYS.includes(module.id) && !accessConfirmed;
+  if (pending || module && !all.some(visible => visible.id === module.id)) {
+    const status = pending ? 'Acceso al módulo pendiente de confirmar' : 'Este módulo no está disponible con tu acceso';
+    return <span title={status}
       className="inline-flex items-center gap-1.5 text-xs text-[var(--text-dim)]">
       <Icon size={12} aria-hidden="true" /> <span>{title}</span>
-      <span className="sr-only"> (módulo no disponible con tu acceso)</span>
+      <span className="sr-only"> ({status})</span>
     </span>;
   }
   return (
