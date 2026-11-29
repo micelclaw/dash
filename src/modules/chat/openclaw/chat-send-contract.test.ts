@@ -168,6 +168,38 @@ test('queue ordering never passes an uncertain head and preserves the captured s
     [[second,second,'pending'], [first,first,'held']]);
 });
 
+test('reload keeps drafts and exact receipt checks when required context cannot be restored', () => {
+  const entries = new Map<string, string>();
+  const persistence = { getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); }, removeItem: (key: string) => { entries.delete(key); } };
+  const queue = createChatTurnQueue(persistence);
+  const first = '5377aac0-62a4-4c6c-b4cb-809391492329';
+  const second = '5377aac0-62a4-4c6c-b4cb-809391492330';
+  const third = '5377aac0-62a4-4c6c-b4cb-809391492331';
+  const contextual = { getWorkContext: () => ({ page: 'notes', file: 'original' }) };
+  queue.enqueue(scope, captureOrdinaryChatSend(contextual, scope, { ...input, id: first })!);
+  queue.enqueue(scope, captureOrdinaryChatSend(contextual, scope, { ...input, id: second })!);
+  queue.enqueue(scope, captureOrdinaryChatSend({}, scope, { ...input, id: third })!);
+  assert(queue.drain(scope, () => true));
+  const [key, json] = Array.from(entries.entries())[0]!;
+  const rows = JSON.parse(json);
+  delete rows[0].item.workContext;
+  rows[1].item.workContext.detail = { itemType: ['invalid'] };
+  entries.set(key, JSON.stringify(rows));
+
+  const restored = createChatTurnQueue(persistence);
+  assert.deepEqual(restored.read(scope).map(row => [row.item.id, row.item.text, row.state, row.workContextUnavailable]), [
+    [first, input.text, 'pending', true], [second, input.text, 'held', true], [third, input.text, 'held', undefined],
+  ]);
+  assert.equal(restored.remove(scope, first), false, 'an uncertain receipt still has to be reconciled');
+  restored.hold(scope, first);
+  assert.equal(restored.drain(scope, () => assert.fail('never resend without the original context'), true), false);
+  assert(restored.remove(scope, first));
+  assert.equal(restored.drain(scope, () => assert.fail('malformed context blocks just this draft'), true), false);
+  assert(restored.remove(scope, second));
+  assert(restored.drain(scope, item => item.id === third && item.workContext === undefined, true));
+});
+
 test('hidden DOM commit is parked, completed at reveal and cancelled when a pane is disposed', async () => {
   const fence = createChatPaneCommitFence();
   let result: boolean | undefined;
