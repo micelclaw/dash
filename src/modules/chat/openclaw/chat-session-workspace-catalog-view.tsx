@@ -14,6 +14,18 @@ import './chat-session-workspace.css';
 type ReadState = { key: string; list?: ChatFileList; error?: 'denied' | 'failed' };
 const matchesActivity = (activity: ChatFileActivity, filter: 'modified' | 'read' | 'all' | 'artifact') =>
   (filter === 'modified' || filter === 'read') && (activity === filter || activity === 'mixed');
+
+async function readCatalog(scope: ChatFileScope, path: string, search: string, reveal: string | undefined, signal: AbortSignal) {
+  const list = await listChatFiles(scope, path, search, signal);
+  if (!reveal || search || !list.truncated || list.entries.some(entry => entry.path === reveal)) return list;
+  // The reveal action already chose a specific path. Recover that entry only
+  // when the bounded folder list omitted it; similar names aren't substitutes.
+  const name = reveal.split('/').at(-1)?.trim().slice(0, 120).replace(/[\uD800-\uDBFF]$/u, '');
+  if (!name) return list;
+  const matches = await listChatFiles(scope, path, name, signal);
+  const exact = matches.entries.find(entry => entry.kind === 'file' && entry.path === reveal);
+  return exact ? { ...list, entries: [exact, ...list.entries] } : list;
+}
 type Props = {
   scope: ChatFileScope;
   presented: boolean;
@@ -31,6 +43,7 @@ type Props = {
 
 export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowsePath, openFile, openArtifact, selected, reveal, revealArtifact, narrow, searchRequest }: Props) {
   const { conversationId, sessionId } = scope;
+  const fileToReveal = reveal?.split('/').slice(0, -1).join('/') === path ? reveal : undefined;
   const [text, setText] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const searchVisible = searchOpen || narrow;
@@ -41,6 +54,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
   const [data, setData] = useState<ReadState>();
   const [attachments, setAttachments] = useState<{ key: string; list?: ChatSessionArtifacts; failed?: boolean }>();
   const target = useRef<HTMLButtonElement>(null);
+  const missingTarget = useRef<HTMLParagraphElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const previousSearchRequest = useRef(searchRequest);
@@ -77,7 +91,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
     const abort = new AbortController();
     queueMicrotask(() => {
       if (abort.signal.aborted) return;
-      void listChatFiles({ conversationId, sessionId }, path, search, abort.signal).then(list => {
+      void readCatalog({ conversationId, sessionId }, path, search, fileToReveal, abort.signal).then(list => {
         if (!abort.signal.aborted) setData({ key, list });
       }).catch((error: unknown) => {
         if (abort.signal.aborted) return;
@@ -86,7 +100,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
       });
     });
     return () => abort.abort();
-  }, [conversationId, key, path, presented, search, sessionId]);
+  }, [conversationId, fileToReveal, key, path, presented, search, sessionId]);
 
   useEffect(() => {
     if (!showArtifactCatalog) return;
@@ -122,12 +136,15 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
   const effectiveFilter = availableFilters.some(choice => choice.value === filter) ? filter : 'all';
   const visibleEntries = effectiveFilter === 'all' ? current?.list?.entries ?? [] : activity.filter(file =>
     matchesActivity(file.activity, effectiveFilter) && (!search || `${file.name} ${file.path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())));
+  const revealMissing = Boolean(fileToReveal && !search && current?.list && effectiveFilter === 'all' &&
+    !current.list.entries.some(entry => entry.kind === 'file' && entry.path === fileToReveal));
   useEffect(() => {
-    if ((current?.list && reveal || attachmentCatalog?.list && revealArtifact) && target.current && !revealed.current) {
+    const destination = target.current ?? missingTarget.current;
+    if ((current?.list && fileToReveal || attachmentCatalog?.list && revealArtifact) && destination && !revealed.current) {
       revealed.current = true;
-      target.current.focus();
+      destination.focus();
     }
-  }, [attachmentCatalog, current, reveal, revealArtifact]);
+  }, [attachmentCatalog, current, fileToReveal, revealArtifact, revealMissing]);
   const browse = (folder: string) => {
     setText('');
     setSearch('');
@@ -191,6 +208,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
       <button type="button" className="btn" onClick={() => setRevision(value => value + 1)}>Volver a intentar</button>
     </div>}
     {current?.list && effectiveFilter !== 'artifact' && <>
+      {revealMissing && <p ref={missingTarget} role="status" tabIndex={-1}>No se encontró el archivo en esta carpeta.</p>}
       {!search && !path && <h3 className="chat-workspace-browser__heading">{effectiveFilter !== 'all'
         ? filters.find(choice => choice.value === effectiveFilter)?.label : narrow ? 'Espacio de trabajo' : 'Archivos del proyecto'}
         {narrow && <span>{visibleEntries.length}{current.list.truncated ? '+' : ''}</span>}</h3>}
@@ -207,7 +225,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
       }}>
         {visibleEntries.map(entry => {
           const EntryIcon = entry.kind === 'directory' ? Folder : FileText;
-          return <li key={entry.path}><button type="button" ref={reveal === entry.path ? target : undefined}
+          return <li key={entry.path}><button type="button" ref={entry.kind === 'file' && fileToReveal === entry.path ? target : undefined}
             title={entry.path} aria-current={selected === entry.path || undefined}
             onClick={() => entry.kind === 'directory' ? browse(entry.path) : openFile(entry)}>
             <EntryIcon size={15} className={entry.kind === 'file' ? 'chat-workspace-browser__file-icon' : undefined}
