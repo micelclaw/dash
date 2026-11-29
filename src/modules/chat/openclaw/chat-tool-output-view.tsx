@@ -35,7 +35,7 @@ export function ChatToolOutputView({ content }: { content: ChatToolOutput }) {
     : content.state === 'running' || content.state === 'pending' ? 'Todavía no hay salida.'
     : content.technical.output_present ? 'La operación devolvió una salida vacía.' : 'No hay una salida disponible para esta operación.';
   const copy = async () => {
-    if (!text) return;
+    if (text === undefined) return;
     try {
       await navigator.clipboard.writeText(text);
       setFeedback({ text: 'Salida copiada.' });
@@ -44,7 +44,8 @@ export function ChatToolOutputView({ content }: { content: ChatToolOutput }) {
     }
   };
   const download = () => {
-    if (!text) return;
+    if (text === undefined) return;
+    setFeedback(undefined);
     let url: string | undefined;
     try {
       url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
@@ -62,7 +63,7 @@ export function ChatToolOutputView({ content }: { content: ChatToolOutput }) {
   return <section className="chat-tool-output" aria-label="Salida de la herramienta">
     <header className="sidebar-header"><h3 className="sidebar-title">{content.title}</h3></header>
     <ChatToolInput technical={content.technical} />
-    {text && <div className="chat-tool-output__actions">
+    {text !== undefined && <div className="chat-tool-output__actions">
       <button type="button" className="btn btn--sm" onClick={() => void copy()}><Clipboard size={14} aria-hidden /> Copiar salida</button>
       <button type="button" className="btn btn--sm" onClick={download}><Download size={14} aria-hidden /> Descargar salida</button>
     </div>}
