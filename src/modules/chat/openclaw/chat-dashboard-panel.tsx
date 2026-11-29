@@ -110,6 +110,14 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
   }, [conversationId, principal, readOnly]);
   useMcpAppComposer(!readOnly && !workspace?.revoked ? conversationId : null, append);
   const resourceMap = workspace?.resources ?? {};
+  const hasOpenApp = Object.values(resourceMap).some(resource =>
+    (resource.kind === 'app' || resource.kind === 'productivity') && resource.view !== null);
+  useEffect(() => {
+    const { user, sessionGeneration } = useAuthStore.getState();
+    if (readOnly && hasOpenApp && `${user?.id ?? ''}:${sessionGeneration}` === principal) {
+      useChatWorkspaceStore.getState().suspendApps(conversationId);
+    }
+  }, [conversationId, hasOpenApp, principal, readOnly]);
   const resourceIds = new Set([...(workspace?.openIds ?? []), ...Object.keys(resourceMap)]);
   const resources = [...resourceIds].flatMap(id => {
     const resource = resourceMap[id];
@@ -123,6 +131,8 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
   const sequence = request?.sequence;
   const mode = manualMode && manualMode.sequence === sequence ? manualMode.mode
     : requestedMode ?? initialMode;
+  const appInReadOnly = readOnly && (mode === 'apps' ||
+    mode === 'resources' && (selected?.kind === 'app' || selected?.kind === 'productivity'));
   const setMode = (mode: DashboardMode) => setManualMode({ sequence, mode });
   function openApp(view: McpAppView) {
     const stored = useChatWorkspaceStore.getState().upsert(conversationId, {
@@ -277,6 +287,7 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
     {mode !== 'board' && options()}
     <div className="chat-dashboard-panel__body">
     {error && <p role="alert" className="chat-board-view__error">{error}</p>}
+    {appInReadOnly && <p role="status" className="chat-dashboard-panel__resource">Sólo el propietario de la conversación puede abrir esta App.</p>}
     <div hidden={mode !== 'board'} inert={mode !== 'board'}>
       <ChatBoardView scope={scope} readOnly={readOnly} presented={mode === 'board'} sendWidgetPrompt={sendWidgetPrompt}
         controls={mode === 'board' ? options : () => null} />
@@ -293,7 +304,7 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
         </select></label>
         {selected && <button type="button" className="btn" onClick={() => useChatWorkspaceStore.getState().close(conversationId, selected.id)}>Cerrar recurso</button>}
       </div>}
-      {selected && <WorkspaceResourceView key={`${workspace?.epoch}:${selected.id}`} chat={conversationId} resource={selected}
+      {!appInReadOnly && selected && <WorkspaceResourceView key={`${workspace?.epoch}:${selected.id}`} chat={conversationId} resource={selected}
         onApps={() => { if (!readOnly) setMode('apps'); }} />}
     </div>}
     {mode === 'apps' && !readOnly && <div className="chat-dashboard-panel__resource">
