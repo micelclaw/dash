@@ -17,6 +17,7 @@ type AdmissionDeps = {
   onRejected?: (item: ChatQueueItem) => void;
   onSettled?: (item: ChatQueueItem) => void;
 };
+type ReceiptRead = { controller: AbortController; readAgain?: true };
 
 const scopeKey = (scope: ChatSendScope) => JSON.stringify([scope.principal, scope.conversationId, scope.sessionKey, scope.sessionId]);
 export const runtimeChangedNotice = 'Core se recargó antes de enviar el mensaje. El borrador se conserva.';
@@ -45,7 +46,7 @@ export function projectChatReceipt(item: ChatQueueItem,
 export function createChatOutboxAdmissions(deps: AdmissionDeps) {
   const deliveries = new Map<string, Delivery>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const receiptReads = new Map<string, AbortController>();
+  const receiptReads = new Map<string, ReceiptRead>();
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
 
@@ -78,16 +79,23 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
     return true;
   }
 
-  async function reconcile(scope: ChatSendScope): Promise<boolean> {
+  async function reconcile(scope: ChatSendScope, readAgainIfBusy = false): Promise<boolean> {
     const key = scopeKey(scope);
     const delivery = deliveries.get(key);
-    if (!delivery || delivery.state !== 'unconfirmed' && !(delivery.state === 'admitted' && !delivery.terminal) || receiptReads.has(key)) return false;
-    const request = new AbortController();
-    receiptReads.set(key, request);
+    if (!delivery || delivery.state !== 'unconfirmed' && !(delivery.state === 'admitted' && !delivery.terminal)) return false;
+    const active = receiptReads.get(key);
+    if (active) {
+      // A reconnect or terminal event can arrive while the previous read is still in flight.
+      if (readAgainIfBusy) active.readAgain = true;
+      return false;
+    }
+    const read: ReceiptRead = { controller: new AbortController() };
+    const { signal } = read.controller;
+    receiptReads.set(key, read);
     try {
-      const evidence = await deps.readReceipt(delivery.item, request.signal);
+      const evidence = await deps.readReceipt(delivery.item, signal);
       const newest = deliveries.get(key);
-      if (request.signal.aborted || newest?.item !== delivery.item) return false;
+      if (signal.aborted || newest?.item !== delivery.item) return false;
       if (newest.state === 'unconfirmed') {
         const rejection = evidence as Record<string, unknown> | null | undefined;
         if (rejection?.rejection_code === 'CORE_CHAT_RUNTIME_CHANGED' && rejection.client_temp_id === newest.item.id &&
@@ -104,7 +112,10 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
     } catch {
       return false;
     } finally {
-      if (receiptReads.get(key) === request) receiptReads.delete(key);
+      if (receiptReads.get(key) === read) {
+        receiptReads.delete(key);
+        if (read.readAgain && deliveries.get(key)?.item === delivery.item) void reconcile(scope);
+      }
     }
   }
 
@@ -152,7 +163,7 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
       deliveries.set(key, { ...current, terminal: true });
       if (current.state === 'admitted') deps.onSettled?.(current.item);
       notify();
-      if (current.state === 'unconfirmed' && !receiptReads.has(key)) void reconcile(scope);
+      if (current.state === 'unconfirmed') void reconcile(scope, true);
       return true;
     },
     observeRejection,
@@ -160,13 +171,13 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
       const key = scopeKey(scope);
       clearTimeout(timers.get(key));
       timers.delete(key);
-      receiptReads.get(key)?.abort();
+      receiptReads.get(key)?.controller.abort();
       receiptReads.delete(key);
       if (deliveries.delete(key)) notify();
     },
     clear() {
       for (const timer of timers.values()) clearTimeout(timer);
-      for (const request of receiptReads.values()) request.abort();
+      for (const { controller } of receiptReads.values()) controller.abort();
       timers.clear();
       receiptReads.clear();
       deliveries.clear();

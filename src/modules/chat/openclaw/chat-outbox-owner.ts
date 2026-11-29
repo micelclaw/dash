@@ -199,7 +199,7 @@ export async function recoverNativeChatSubmission(scope: ChatSendScope, draft: C
 export function observePendingNativeTurn(scope: ChatSendScope) {
   if (!authorizedScope(scope)) return;
   if (nativeChatOutbox.snapshot(scope)) {
-    void nativeChatOutbox.reconcile(scope);
+    void nativeChatOutbox.reconcile(scope, true);
     return;
   }
   const pending = readPending(scope);

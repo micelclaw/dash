@@ -94,6 +94,34 @@ test('a lost terminal frame is settled only by a matching durable Gateway result
   owner.clear();
 });
 
+test('reconnection during a receipt read schedules one follow-up for the same attempt', async () => {
+  const item = captureOrdinaryChatSend({}, scope, input)!;
+  const reads: { signal: AbortSignal; finish: (value: unknown) => void }[] = [];
+  const owner = createChatOutboxAdmissions({ deadlineMs: 200,
+    send: () => assert.fail('receipt recovery is read-only'),
+    readReceipt: (requested, signal) => {
+      assert.equal(requested, item);
+      return new Promise(finish => { reads.push({ signal, finish }); });
+    },
+  });
+  assert(owner.restore(item, scope));
+  const first = owner.reconcile(scope);
+  assert.equal(await owner.reconcile(scope, true), false);
+  assert.equal(await owner.reconcile(scope, true), false);
+  assert.equal(reads.length, 1);
+  reads[0]!.finish(undefined);
+  assert.equal(await first, false);
+  assert.equal(reads.length, 2);
+
+  await owner.reconcile(scope, true);
+  owner.retire(scope);
+  assert.equal(reads[1]?.signal.aborted, true);
+  reads[1]!.finish(undefined);
+  await Promise.resolve();
+  assert.equal(reads.length, 2, 'retiring the scope cancels its queued read');
+  assert.equal(owner.snapshot(scope), undefined);
+});
+
 test('a durable pre-dispatch rejection releases only the original scope without replaying a queued message', async () => {
   const item = captureOrdinaryChatSend({ getWorkContext: () => ({ page: 'notes', file: 'original' }) }, scope, input)!;
   const queued = createChatTurnQueue();
