@@ -40,6 +40,7 @@ const composerControl = (control: StartControl): ComposerControl | undefined =>
   control === 'add' || control === 'permissions' || control === 'model' ? control : undefined;
 const isDraftCommand = (command: NativeChatCommand) => command.name === 'status' && command.source === 'native';
 const archivedPreparation = 'La sesión preparada está archivada. El borrador se conserva.';
+const disconnectedDraft = 'Sin conexión. Puedes seguir escribiendo.';
 const rejectedDraftNotice = 'No se pudo devolver el borrador a Nuevo chat. Tu texto y adjuntos siguen en el intento anterior.';
 const attachmentReadNotice = 'No se pudieron confirmar los adjuntos del borrador. Vuelve a intentarlo.';
 const sameDraftAttachments = (left: ChatDraft['files'], right: ChatDraft['files']) =>
@@ -378,6 +379,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
 
   const prepare = async (control: StartControl, intent?: 'observe', reviewThinking = false, plusSection?: ChatPlusSection) => {
     if (rejectedDraftRecovery || dictating || attachmentUpload.current || control === 'send' && unsupportedDraftCommand) return;
+    if (control === 'send' && useWebSocketStore.getState().status !== 'connected') return;
     if (saved?.sessionId && !scope && !preparation.current) {
       focusEditor.current = control === 'editor';
       setInitialControl(composerControl(control));
@@ -453,7 +455,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         const sameText = !locallyChanged && preparedDraft.text === confirmedText;
         const sameAttachments = sameDraftAttachments(latest.files, sourceDraft.files);
         const sameProfile = useProfileStore.getState().activeProfileId === confirmedProfile;
-        const id = prompt !== undefined && sameText && sameAttachments && sameProfile
+        const canSend = useWebSocketStore.getState().status === 'connected';
+        const id = prompt !== undefined && sameText && sameAttachments && sameProfile && canSend
           ? submitNativeTurn(prepared, prompt, () => workContext, latest) : undefined;
         if (id === undefined) writeChatDraft(draftKey, latest);
       }
@@ -522,10 +525,10 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         <ChatComposerView scopeKey="new-chat-welcome" editorRef={editor} mobile={narrow} keepMobileToolbar draft={preview} setDraft={slash.onDraftChange}
           menu={slash.menu} onEditorKeyDown={slash.onKeyDown} onEditorSelect={slash.onEditorSelect}
           send={() => void prepare('send')} canCompose={Boolean(choice)}
-          dictating={dictating} canSend={Boolean(choice && (preview.trim() || files.length) && !dictating && !waiting && !notice &&
+          disconnected={!connected} dictating={dictating} canSend={Boolean(connected && choice && (preview.trim() || files.length) && !dictating && !waiting && !notice &&
             !modelRejected && !accountChoiceUnverified && !unsupportedDraftCommand)}
           hasAttachments={files.length > 0} preparingAttachments={uploading}
-          disabledReason={notice ? 'Comprueba la preparación antes de enviar.' : unsupportedDraftCommand ? (files.length ? 'Quita los adjuntos para ejecutar un comando.'
+          disabledReason={notice ? 'Comprueba la preparación antes de enviar.' : !connected ? disconnectedDraft : unsupportedDraftCommand ? (files.length ? 'Quita los adjuntos para ejecutar un comando.'
             : readingCommands ? 'Consultando comandos…' : 'Elige un comando disponible.') : undefined}
           placeholder="Escribe un mensaje…" sending={waiting}
           add={<ChatComposerPlusMenu available={!preparationControlsLocked && !dictating} uploading={uploading}
@@ -586,6 +589,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
               updatePreview(insertion.value);
             }} />}
           notices={<>{waiting && <p role="status">Preparando conversación…</p>}
+            {!connected && !notice && <p role="status">{disconnectedDraft}</p>}
             {storageFailed && <p role="alert">No se pudo guardar el borrador para preparar la sesión. Vuelve a intentarlo.</p>}
             {attachmentNotice && <p role="alert">{attachmentNotice}</p>}{notice ? <p role="alert">{notice} <button type="button" className="btn"
             aria-disabled={waiting} onClick={() => {
