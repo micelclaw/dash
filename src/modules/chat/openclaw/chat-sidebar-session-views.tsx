@@ -140,7 +140,7 @@ export function ChatTerminalView(props: PanelProps) {
 }
 
 function ChatTerminalInventory({ selected, onSelect, ...props }: PanelProps & {
-  selected?: string; onSelect: (id: string) => void;
+  selected?: string; onSelect: (id: string | undefined) => void;
 }) {
   const { observed, refresh } = usePersonalPanelRead<{
     session_id: string; terminals: { id: string; attached: boolean }[];
@@ -148,6 +148,11 @@ function ChatTerminalInventory({ selected, onSelect, ...props }: PanelProps & {
   const domId = useId();
   const terminals = observed?.data?.terminals ?? [];
   const active = terminals.find(row => row.id === selected) ?? terminals[0];
+  const activeId = active?.id;
+  const inventoryConfirmed = Boolean(observed?.data);
+  useEffect(() => {
+    if (inventoryConfirmed && selected !== activeId) onSelect(activeId);
+  }, [activeId, inventoryConfirmed, onSelect, selected]);
   const tabs = terminals.map((row, index) => ({
     id: row.id, domId: `${domId}-tty-${index}`, contentId: `${domId}-tty-view`,
     label: `Terminal ${index + 1}`, statusLabel: row.attached ? 'Con visor' : 'Sin visor',
