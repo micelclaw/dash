@@ -71,17 +71,20 @@ function initialSelection({policy,catalog}: Readback): BaseToolSelection {
 const get = async <T,>(path: string, signal: AbortSignal) =>
   (await api.get<{data:T}>(path, undefined, { signal, timeout: TIMEOUT })).data;
 
+const getAgentCatalog = (agentId: string, signal: AbortSignal, preview = false) =>
+  get<Catalog>(`/managed-agents/tool-catalog?agent_id=${encodeURIComponent(agentId)}${preview ? '&catalog_mode=preview' : ''}`, signal);
+
 async function readAgentTools(agentId: string, signal: AbortSignal): Promise<Readback> {
   const [policy,catalog] = await Promise.all([
     get<AgentPolicy>(`/managed-agents/${agentId}/tool-access`, signal),
-    get<Catalog>(`/managed-agents/tool-catalog?agent_id=${encodeURIComponent(agentId)}`, signal),
+    getAgentCatalog(agentId, signal, true),
   ]);
   return {policy,catalog};
 }
 
-function Count({on,total}: {on: number | null;total:number}) {
-  const shade = on === null || !on ? 'text-[var(--text-muted)]' : on === total ? 'text-emerald-400' : 'text-amber-300';
-  return <span className={`ml-auto tabular-nums ${shade}`}>{on === null ? 'Desconocido' : `${on}/${total}`}</span>;
+function Count({on,total,highlightPartial = false}: {on: number | null;total:number;highlightPartial?:boolean}) {
+  const shade = on === null || !on ? 'text-[var(--text-muted)]' : highlightPartial || on === total ? 'text-emerald-400' : 'text-amber-300';
+  return <span className={`ml-auto shrink-0 tabular-nums ${shade}`}>{on === null ? 'Desconocido' : `${on}/${total}`}</span>;
 }
 
 export function AgentToolAccess({ agentId }: { agentId: string; agentName: string }) {
@@ -91,6 +94,7 @@ export function AgentToolAccess({ agentId }: { agentId: string; agentName: strin
 function AgentToolAccessView({agentId}: {agentId:string}) {
   const [saved, setSaved] = useState<Readback | null>(null);
   const [catalogStale, setCatalogStale] = useState(false);
+  const [catalogChecking, setCatalogChecking] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [templateError, setTemplateError] = useState(false);
@@ -103,10 +107,33 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
   const [runtime, setRuntime] = useState<RuntimeDiagnosis | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
+  const catalogRequest = useRef<AbortController | null>(null);
   const pending = useRef<{value:BaseToolSelection; revision:string} | null>(null);
   const runtimeRequest = useRef<AbortController | null>(null);
 
+  const refreshCatalog = useCallback(async (policy: AgentPolicy) => {
+    catalogRequest.current?.abort();
+    const controller = new AbortController();
+    catalogRequest.current = controller;
+    setCatalogChecking(true);
+    try {
+      const catalog = await getAgentCatalog(agentId, controller.signal);
+      if (!controller.signal.aborted && catalog.native_catalog_source === 'gateway') {
+        setSaved(current => current?.policy === policy ? {policy,catalog} : current);
+      }
+    } catch {
+      // The compatibility inventory is already rendered and remains usable.
+    } finally {
+      if (catalogRequest.current === controller) {
+        catalogRequest.current = null;
+        if (!controller.signal.aborted) setCatalogChecking(false);
+      }
+    }
+  }, [agentId]);
+
   const load = useCallback(async (controller: AbortController) => {
+    catalogRequest.current?.abort();
+    setCatalogChecking(false);
     try {
       const values = await readAgentTools(agentId, controller.signal);
       if (!controller.signal.aborted) {
@@ -120,6 +147,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
           setDraft(null);
           setNotice('Selección guardada');
         }
+        if (values.catalog.native_catalog_source === 'fallback') void refreshCatalog(values.policy);
       }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'No se pudo leer la política.');
@@ -127,17 +155,17 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
       if (!controller.signal.aborted) setLoading(false);
       if (request.current === controller) request.current = null;
     }
-  }, [agentId]);
+  }, [agentId,refreshCatalog]);
 
   useEffect(() => {
     const initial = new AbortController();
     const templateRead = new AbortController();
     request.current = initial;
     void load(initial);
-    void get<{profiles:Template[]}>('/security/tool-policy', templateRead.signal)
+    void get<{profiles:Template[]}>('/security/tool-policy/profiles', templateRead.signal)
       .then(value => { if (!templateRead.signal.aborted) setTemplates(value.profiles); })
       .catch(() => { if (!templateRead.signal.aborted) setTemplateError(true); });
-    return () => { request.current?.abort(); templateRead.abort(); runtimeRequest.current?.abort(); };
+    return () => { request.current?.abort(); templateRead.abort(); catalogRequest.current?.abort(); runtimeRequest.current?.abort(); };
   }, [load]);
 
   const reload = () => {
@@ -149,6 +177,9 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
     void load(controller);
   };
   const savedSelection = saved && initialSelection(saved);
+  const needsLegacyCatalog = !!saved && saved.catalog.native_catalog_source === 'fallback' && !saved.policy.selection &&
+    [...(saved.policy.agent.also_allow ?? []), ...(saved.policy.agent.deny ?? [])].some(name => name !== 'show_widget' &&
+      !saved.catalog.groups.some(group => group.tools.some(tool => isBaseTool(tool) && tool.name === name)));
   const choice = draft?.value ?? savedSelection;
   const groupStates = new Map(saved?.catalog.effective.tools.map(tool => [idKey(tool), tool]));
   const desired = choice && (choice.profile === null && saved
@@ -158,7 +189,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
     : draft?.kind === 'custom' || choice?.also_allow.length || choice?.deny.length ? 'custom' : choice?.profile ?? 'inherit';
 
   function choose(value: string) {
-    if (!choice || !saved || busy) return;
+    if (!choice || !saved || busy || loading || needsLegacyCatalog) return;
     const pinned = draft?.pinned ?? saved.policy;
     setNotice(null);
     if (value === 'custom') {
@@ -175,15 +206,17 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
     setDraft({ kind: 'preset', pinned, value: emptySelection(value === 'inherit' ? null : value as ToolPreset) });
   }
   const edit = (tool: Tool) => {
-    if (!desired || !saved || busy) return;
+    if (!desired || !saved || busy || loading || needsLegacyCatalog) return;
     setNotice(null);
     setDraft({ kind: 'custom', pinned: draft?.pinned ?? saved.policy, value: toggleToolSelection(tool, desired) });
   };
 
   const save = async () => {
-    if (!draft || !saved?.policy.revision || request.current) return;
+    if (!draft || !saved?.policy.revision || request.current || needsLegacyCatalog) return;
     const controller = new AbortController();
     request.current = controller;
+    catalogRequest.current?.abort();
+    setCatalogChecking(false);
     const pinned = draft.pinned;
     const submitted = draft;
     setBusy(true);
@@ -229,10 +262,11 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
       setRuntime(null);
       setNotice('Selección guardada');
       try {
-        const catalog = await get<Catalog>(`/managed-agents/tool-catalog?agent_id=${encodeURIComponent(agentId)}`,controller.signal);
+        const catalog = await getAgentCatalog(agentId, controller.signal, true);
         if (!controller.signal.aborted) {
           setSaved({policy:freshPolicy,catalog});
           setCatalogStale(false);
+          if (catalog.native_catalog_source === 'fallback') void refreshCatalog(freshPolicy);
         }
       } catch {
         if (!controller.signal.aborted) setError('Selección guardada. El catálogo está pendiente de comprobar.');
@@ -297,18 +331,19 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
   return <section className="space-y-3 px-3 pb-3" aria-label="Tools del agente" aria-busy={busy || loading}>
     <div className="flex flex-wrap items-center gap-2">
       <label htmlFor="agent-base-tool-profile" className="text-xs font-medium">Tool Access Profile</label>
-      <select id="agent-base-tool-profile" className={control} value={currentSelect} disabled={busy || loading} onChange={event => choose(event.target.value)}>
+      <select id="agent-base-tool-profile" className={control} value={currentSelect} disabled={busy || loading || needsLegacyCatalog} onChange={event => choose(event.target.value)}>
         <option value="inherit">Inherit · {caption(policy.global.profile ?? catalog.effective.profile)} global</option>
         {TOOL_PRESETS.map(value => <option key={value} value={value}>{caption(value)}</option>)}
         <option value="custom">Custom</option>
         {templates?.map(row => <option key={row.id} value={`template:${row.id}`}>{row.name}</option>)}
       </select>
       <button type="button" className={`${control} inline-flex items-center gap-1`} onClick={() => void save()}
-        disabled={!draft || busy || loading || !policy.revision}><Save size={13} />Guardar</button>
+        disabled={!draft || busy || loading || needsLegacyCatalog || !policy.revision}><Save size={13} />Guardar</button>
       {draft && <button type="button" className={control} disabled={busy} onClick={() => { pending.current = null; setDraft(null); }}>Descartar</button>}
     </div>
     {notice && <p role="status" className="text-xs text-emerald-400">{notice}</p>}
     {error && <p role="alert" className="text-xs text-[var(--danger)]">{error} <button type="button" className={control} onClick={reload} disabled={busy || loading}>Volver a leer</button></p>}
+    {needsLegacyCatalog && <p className="text-xs text-[var(--text-muted)]">Hace falta el catálogo de OpenClaw para conservar todas las excepciones de este perfil.</p>}
     {templateError && <p role="status" className="text-xs text-[var(--text-muted)]">Perfiles guardados sin comprobar</p>}
     <div className="flex items-center gap-2">
       <input aria-label="Buscar tools del agente" placeholder="Buscar herramienta…" value={query}
@@ -321,7 +356,11 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
         {origin === 'micelclaw_system' && <button type="button" className={`${control} inline-flex items-center gap-1`} onClick={() => void inspectRuntime()}><Stethoscope size={13} />Diagnóstico</button>}
       </div>
       {origin === 'openclaw_native' && catalog.native_catalog_source === 'fallback' &&
-        <p className="text-xs text-[var(--text-muted)]">Inventario de compatibilidad. Recuento completo sin comprobar.</p>}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+          <p role="status">{catalogChecking ? 'Consultando el catálogo de OpenClaw…' : 'Catálogo de compatibilidad.'} Los recuentos corresponden a las herramientas mostradas.</p>
+          {!catalogChecking && <button type="button" className={control} disabled={busy || loading || catalogStale}
+            onClick={() => void refreshCatalog(policy)}>Actualizar catálogo</button>}
+        </div>}
       {origin === 'micelclaw_system' && catalog.effective.access_mode === 'restricted' &&
         <p className="text-xs text-[var(--text-muted)]">Alcance Restricted bloquea Intelligence System, incluida la búsqueda.</p>}
       {origin === 'micelclaw_system' && (runtime || runtimeError) && <div role="status" className="text-xs text-[var(--text-muted)]">
@@ -334,8 +373,9 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
         const states = group.tools.map(selected);
         return <div key={group.id} className={`rounded border border-[var(--border)] ${open ? 'col-span-full' : ''}`}>
           <button type="button" aria-expanded={open} onClick={() => toggle(group.id)} className="flex w-full items-center gap-2 px-2 py-1.5 text-xs">
-            <ChevronDown aria-hidden size={13} className={open ? '' : '-rotate-90'} /><span>{group.label}</span>
-            <Count on={states.includes(null) || origin === 'openclaw_native' && catalog.native_catalog_source === 'fallback' ? null : states.filter(Boolean).length} total={states.length} />
+            <ChevronDown aria-hidden size={13} className={`shrink-0 ${open ? '' : '-rotate-90'}`} />
+            <span className="min-w-0 truncate" title={group.label}>{group.label}</span>
+            <Count on={states.includes(null) ? null : states.filter(Boolean).length} total={states.length} highlightPartial />
           </button>
           {open && <ul className="m-0 list-none border-t border-[var(--border)] p-1 text-xs">
             {group.tools.filter(tool => match(group.label,tool.name,tool.description,tool.desc)).map(tool => {
@@ -346,7 +386,7 @@ function AgentToolAccessView({agentId}: {agentId:string}) {
                 <span className="truncate font-mono" title={tool.description ?? tool.desc}>{tool.name}</span>
                 <button type="button" aria-label={`Acceso a ${tool.name}`} aria-pressed={enabled ?? false}
                   className={`${control} ml-auto shrink-0 ${enabled ? 'text-emerald-300' : ''}`} onClick={() => edit(tool)}
-                  title={status && !status.effective ? status.reason : undefined} disabled={busy || loading || enabled === null}>
+                  title={status && !status.effective ? status.reason : undefined} disabled={busy || loading || needsLegacyCatalog || enabled === null}>
                   {enabled === null ? 'Desconocido' : enabled ? 'Concedida' : 'Retirada'}
                 </button>
               </li>;
