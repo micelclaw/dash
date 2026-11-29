@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
 import { useAuthStore } from '@/stores/auth.store';
 import type { ObservedSession, SessionTarget } from '../lib/personal-sessions';
-import { readSessionMcpCatalog, rediscoverSessionMcpCatalog, type SessionMcpCatalog, type SessionMcpChange } from './personal-session-api';
+import { readSessionMcpCatalog, rediscoverSessionMcpCatalog, type SessionMcpChange, type SessionMcpDiscovery } from './personal-session-api';
 
 export type EditMcpPolicy = (target: ObservedSession, change: SessionMcpChange, label: string) => void;
 
@@ -26,7 +26,7 @@ export function SessionMcpField(props: SessionMcpFieldProps) {
 function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0, onChange }: SessionMcpFieldProps) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState<{ id: number; discoverAt?: number }>({ id: 0 });
-  const [result, setResult] = useState<{ attempt: number; revision: number; catalog?: SessionMcpCatalog; discoveryFailed?: true }>();
+  const [result, setResult] = useState<{ attempt: number; revision: number } & Partial<SessionMcpDiscovery>>();
   const [selected, setSelected] = useState({ server: '', tool: '' });
   const lastDiscovery = useRef<number | undefined>(undefined);
   const { key, agentId, sessionId } = target;
@@ -61,7 +61,8 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
   const toolUnapplied = tool?.blocked && tool.offered;
   return <section className="mt-3 space-y-2" aria-label={t('gateway.sessionEdit.mcp')}>
     {discovering && <p role="status" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpDiscovering')}</p>}
-    {current?.discoveryFailed && <p role="alert" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpDiscoveryFailed')}</p>}
+    {current?.discoveryIssue && <p role="alert" className="text-xs text-muted-foreground">{t(current.discoveryIssue === 'runtime-unavailable'
+      ? 'gateway.sessionEdit.mcpDiscoveryRuntimeUnavailable' : 'gateway.sessionEdit.mcpDiscoveryFailed')}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <span>{t('gateway.sessionEdit.mcp')}</span>
       {catalog ? catalog.servers.length > 0
