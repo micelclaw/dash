@@ -294,13 +294,14 @@ function ReaderPage({ scope, readers, policy, intent, focusAddress, onAddressFoc
     setInvalid(false);
     setEntry(destination);
     setNavigation({ ...navigation, index });
+    // Like the native history owner, re-open through Core even for a fragment
+    // on the same document. A cached view is not a fresh authorization.
+    setResult(undefined);
+    setReload(previous => ({ id: previous.id + 1 }));
     const next = readers && resolveReaderTarget(destination, readers);
-    if (next?.url !== targetUrl) {
-      setReload(previous => ({ id: previous.id + 1 }));
-      if (next) {
-        onLocation(next.url);
-        onLabel(new URL(next.url).hostname);
-      }
+    if (next && next.url !== targetUrl) {
+      onLocation(next.url);
+      onLabel(new URL(next.url).hostname);
     }
   };
   const loadSection = async (section: ReaderSection) => {
