@@ -1,15 +1,15 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · session-diff-file-view.tsx, session-diff-render.tsx and chat-diff-render.solid.tsx.
  */
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, CodeXml, Copy, Eye, FileText, Folder, ListTree, MoreHorizontal } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ChevronDown, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, CodeXml, Copy, Eye, FileText, Folder, ListTree, MoreHorizontal } from 'lucide-react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { reviewFileStatus, type SessionDiffFile } from '../chat-review-tree';
 import type { ReviewFileAction } from '../chat-files-panel';
 import type { DiffHighlightToken } from './chat-diff-highlight.runtime';
 import { projectDiffCodeFolds, type DiffCodeFold } from './session-diff-folds';
-import { expandSessionDiffGap, splitSessionDiffFileText, type SessionDiffGapDirection } from './session-diff-gaps';
+import { expandSessionDiffGap, sessionDiffGapRevealCount, splitSessionDiffFileText, type SessionDiffGapDirection } from './session-diff-gaps';
 import { parseSessionDiffPatch } from './session-diff';
 import { diffLineChangeRanges, pairSessionDiffLines, type DiffChangeRange, type SessionSplitDiffRow } from './session-diff-split';
 import type { DiffLine } from './tool-call-diff';
@@ -92,6 +92,13 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
   const [contextRead, setContextRead] = useState<{ patch: string; gap: DiffLine; phase: 'loading' | 'failed' }>();
   const gapState = contextRead?.patch === patch ? contextRead : undefined;
   const inFlight = useRef<AbortController | undefined>(undefined);
+  const fileToggle = useRef<HTMLButtonElement>(null);
+  const restoreGapFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreGapFocus.current) return;
+    restoreGapFocus.current = false;
+    fileToggle.current?.focus({ preventScroll: true });
+  }, [lines]);
   useEffect(() => {
     if (!disclosed || !lines.length) return;
     let current = true;
@@ -114,8 +121,9 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
-  async function revealGap(line: DiffLine, direction: SessionDiffGapDirection) {
-    if (!line.gap || !readContext || inFlight.current || (direction === 'all' ? line.gap.count : Math.min(line.gap.count, 25)) > maxVisibleLines - lines.length) return;
+  async function revealGap(line: DiffLine, direction: SessionDiffGapDirection, trigger?: HTMLButtonElement) {
+    if (!line.gap || !readContext || inFlight.current ||
+        sessionDiffGapRevealCount(line.gap.count, direction) > maxVisibleLines - lines.length) return;
     const request = new AbortController();
     inFlight.current = request;
     setContextRead({ patch, gap: line, phase: 'loading' });
@@ -125,11 +133,12 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
       const next = text === undefined ? null : expandSessionDiffGap(lines, line.gap, splitSessionDiffFileText(text), direction, gapLabel);
       if (!next) { setContextRead({ patch, gap: line, phase: 'failed' }); return; }
       const inserted = new Map(expanded?.inserted);
-      if (direction === 'all') {
+      if (!narrow && direction === 'all') {
         const previous = new Set(lines);
         inserted.set(line, new Set(next.filter(entry => !previous.has(entry))));
         next.splice(lines.indexOf(line), 0, line);
       }
+      restoreGapFocus.current = Boolean(trigger && document.activeElement === trigger);
       setGaps({ base: patch, lines: next, inserted });
       setContextRead(undefined);
     } catch {
@@ -146,16 +155,27 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
       byGap.delete(line);
       setGaps({ base: patch, lines: lines.filter(entry => !inserted.has(entry)), inserted: byGap });
     };
-    if (!line.gap || !readContext || parsed.truncated || file.truncated ||
-        !inserted && line.gap.count > maxVisibleLines - lines.length && lines.length > maxVisibleLines - 26) return line.text;
+    if (!line.gap || !readContext || parsed.truncated || file.truncated) return line.text;
+    const count = line.gap.count;
+    const loading = gapState?.phase === 'loading';
+    const fits = (direction: SessionDiffGapDirection) => sessionDiffGapRevealCount(count, direction) <= maxVisibleLines - lines.length;
+    if (!inserted && !fits('up')) return line.text;
+    const chunk = sessionDiffGapRevealCount(count, 'up');
+    const allLabel = count === 1 ? 'Mostrar la línea sin cambios' : `Mostrar las ${count} líneas sin cambios`;
+    const sideLabel = (position: 'anteriores' | 'siguientes') => chunk === 1
+      ? `Mostrar la línea ${position === 'anteriores' ? 'anterior' : 'siguiente'} sin cambios`
+      : `Mostrar las ${chunk} líneas ${position} sin cambios`;
     return <span className="chat-review-diff__gap">
-      {inserted || line.gap.count <= maxVisibleLines - lines.length ? <button type="button" aria-expanded={Boolean(inserted)}
-        aria-disabled={gapState?.phase === 'loading'} onClick={inserted ? collapse : () => void revealGap(line, 'all')}>
-        {inserted ? 'Ocultar' : 'Mostrar'} {line.text}</button> : <>
-        <button type="button" disabled={gapState?.phase === 'loading'} onClick={() => void revealGap(line, 'down')}>Mostrar 20 líneas siguientes</button>
-        <span>{line.text}</span>
-        <button type="button" disabled={gapState?.phase === 'loading'} onClick={() => void revealGap(line, 'up')}>Mostrar 20 líneas anteriores</button>
-      </>}
+      {!inserted && (narrow || !fits('all')) ? <span className="chat-review-diff__gap-controls">
+        <button type="button" aria-label={sideLabel('anteriores')} aria-disabled={loading}
+          onClick={event => void revealGap(line, 'up', event.currentTarget)}><ChevronUp size={13} aria-hidden /></button>
+        <button type="button" className="chat-review-diff__gap-count" aria-label={allLabel} aria-disabled={loading || !fits('all')}
+          onClick={event => void revealGap(line, 'all', event.currentTarget)}>{line.text}</button>
+        <button type="button" aria-label={sideLabel('siguientes')} aria-disabled={loading}
+          onClick={event => void revealGap(line, 'down', event.currentTarget)}><ChevronDown size={13} aria-hidden /></button>
+      </span> : <button type="button" aria-expanded={Boolean(inserted)} aria-disabled={loading}
+        onClick={inserted ? collapse : () => void revealGap(line, 'all')}>
+        {inserted ? 'Ocultar' : 'Mostrar'} {line.text}</button>}
       {gapState?.gap === line && <span role={gapState.phase === 'failed' ? 'alert' : 'status'}>
         {gapState.phase === 'failed' ? 'No se pudo comprobar el contexto de esta diferencia.' : 'Leyendo contexto…'}</span>}
     </span>;
@@ -208,7 +228,7 @@ export function SessionDiffFileView({ file, expanded: disclosed, onToggle, split
   };
   return <section aria-label="Diferencia del archivo" className="chat-review-diff">
     <header className="chat-review-diff__header">
-      <button type="button" aria-label={file.path} title={file.path} aria-expanded={disclosed} onClick={toggleFile}>
+      <button ref={fileToggle} type="button" aria-label={file.path} title={file.path} aria-expanded={disclosed} onClick={toggleFile}>
         {disclosed ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
         <FileText size={14} aria-hidden="true" />
         <span className="chat-review-diff__name">

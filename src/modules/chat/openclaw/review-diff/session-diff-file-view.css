@@ -98,6 +98,22 @@
 }
 .chat-review-diff__gap { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4em; }
 .chat-review-diff__gap button { color: var(--text); }
+.chat-review-diff__gap-controls { display: inline-flex; align-items: center; gap: 3px; }
+.chat-review-diff__gap-controls button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 2px;
+  border-radius: 3px;
+  color: inherit;
+}
+.chat-review-diff__gap-controls button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--text-muted) 16%, transparent);
+  color: var(--text);
+}
+.chat-review-diff__gap-controls button[aria-disabled='true'] { opacity: 0.55; cursor: default; }
+.chat-review-diff__gap-controls .chat-review-diff__gap-count { padding-inline: 5px; }
 .chat-review-diff :is(.tok-keyword, .tok-operator) { color: var(--amber); }
 .chat-review-diff :is(.tok-string, .tok-bool) { color: var(--success); }
 .chat-review-diff .tok-comment { color: var(--text-muted); }

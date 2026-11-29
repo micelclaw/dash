@@ -10,6 +10,10 @@ export type SessionDiffGapDirection = "down" | "up" | "all";
 const GAP_CHUNK_SIZE = 20;
 const EXPAND_WHOLE_GAP_MAX = 25;
 
+export function sessionDiffGapRevealCount(count: number, direction: SessionDiffGapDirection) {
+  return direction === "all" || count <= EXPAND_WHOLE_GAP_MAX ? count : GAP_CHUNK_SIZE;
+}
+
 /** Replaces part or all of one unchanged-lines marker with working-tree context. */
 export function expandSessionDiffGap(
   lines: readonly DiffLine[],
@@ -35,10 +39,7 @@ export function expandSessionDiffGap(
     return null;
   }
 
-  const revealCount =
-    direction === "all" || target.count <= EXPAND_WHOLE_GAP_MAX
-      ? target.count
-      : Math.min(GAP_CHUNK_SIZE, target.count);
+  const revealCount = sessionDiffGapRevealCount(target.count, direction);
   const remainingCount = target.count - revealCount;
   const revealStart = direction === "up" ? target.newStart + remainingCount : target.newStart;
   const replacement: DiffLine[] = Array.from({ length: revealCount }, (_, offset) => ({
