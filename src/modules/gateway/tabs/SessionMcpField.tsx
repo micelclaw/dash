@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
 import { useAuthStore } from '@/stores/auth.store';
@@ -29,6 +29,9 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
   const [result, setResult] = useState<{ attempt: number; revision: number } & Partial<SessionMcpDiscovery>>();
   const [selected, setSelected] = useState({ server: '', tool: '' });
   const lastDiscovery = useRef<number | undefined>(undefined);
+  const focusCatalog = useRef(false);
+  const serverField = useRef<HTMLSelectElement>(null);
+  const emptyCatalog = useRef<HTMLSpanElement>(null);
   const { key, agentId, sessionId } = target;
   useEffect(() => {
     if (!attempt.id) return;
@@ -54,7 +57,15 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
   const current = result?.attempt === attempt.id && result.revision === revision ? result : undefined;
   const discovering = attempt.discoverAt === revision && !current && result?.revision === revision;
   const catalog = current?.catalog ?? (discovering ? result.catalog : undefined);
+  const reading = attempt.id > 0 && !current;
   const controlsDisabled = disabled || discovering;
+  useLayoutEffect(() => {
+    if (!catalog || !focusCatalog.current) return;
+    focusCatalog.current = false;
+    if (document.activeElement === document.body) {
+      (serverField.current ?? emptyCatalog.current)?.focus({ preventScroll: true });
+    }
+  }, [catalog]);
   const server = catalog?.servers.find(entry => entry.server === selected.server);
   const tool = server?.tools.find(entry => entry.tool === selected.tool);
   const serverUnapplied = server?.override === false && server.tools.some(entry => entry.offered);
@@ -66,16 +77,22 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
     <div className="flex flex-wrap items-center gap-2">
       <span>{t('gateway.sessionEdit.mcp')}</span>
       {catalog ? catalog.servers.length > 0
-        ? <select aria-label={t('gateway.sessionEdit.mcpServer')} className={selectClass} value={server?.server ?? ''}
+        ? <select ref={serverField} aria-label={t('gateway.sessionEdit.mcpServer')} className={selectClass} value={server?.server ?? ''}
           onChange={event => setSelected({ server: event.currentTarget.value, tool: '' })} disabled={controlsDisabled}>
           <option value="">{t('gateway.sessionEdit.mcpServer')}</option>
           {catalog.servers.map(entry => <option key={entry.server} value={entry.server}>{entry.server}</option>)}
         </select>
-        : <span className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpEmpty')}</span>
-        : attempt.id > 0 && !current ? <span role="status">{t('gateway.sessions.loading')}</span> : <>
+        : <span ref={emptyCatalog} tabIndex={-1} className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpEmpty')}</span>
+        : <>
+          {reading && <span role="status">{t('gateway.sessions.loading')}</span>}
           {current && <span role="alert">{t('gateway.sessionEdit.mcpReadFailed')}</span>}
-          <Button type="button" size="sm" variant="outline" disabled={disabled}
-            onClick={() => setAttempt(previous => ({ id: previous.id + 1 }))}>{t('gateway.sessionEdit.mcpRead')}</Button>
+          <Button type="button" size="sm" variant="outline" aria-disabled={disabled || reading}
+            className="aria-disabled:cursor-default aria-disabled:opacity-50"
+            onClick={() => {
+              if (disabled || reading) return;
+              focusCatalog.current = true;
+              setAttempt(previous => ({ id: previous.id + 1 }));
+            }}>{t('gateway.sessionEdit.mcpRead')}</Button>
         </>}
       {catalog && server && <>
         <span role={serverUnapplied ? 'alert' : undefined} className="text-xs text-muted-foreground">{t(serverUnapplied
