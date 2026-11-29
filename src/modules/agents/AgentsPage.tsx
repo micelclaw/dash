@@ -307,7 +307,9 @@ export function Component() {
               avatar: agent.avatar ?? undefined,
               color: agent.color,
             };
-            setAgents([...chatAgents, newChatAgent]);
+            setAgents(chatAgents.some(current => current.name === newChatAgent.name)
+              ? chatAgents.map(current => current.name === newChatAgent.name ? newChatAgent : current)
+              : [...chatAgents, newChatAgent]);
             // Start a new chat with the newly created agent
             startNewConversation();
             selectAgent(agent.name);

@@ -10,7 +10,7 @@
  * https://micelclaw.com
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { api } from '@/services/api';
 import { readAgentCreationModels } from '@/services/agents-admin.service';
@@ -162,6 +162,7 @@ function Stepper({ current }: { current: number }) {
 /* ------------------------------------------------------------------ */
 
 export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWizardProps) {
+  const creationRequest = useRef<{ input: string; id: string } | null>(null);
   const [step, setStep] = useState(1);
   const [creating, setCreating] = useState(false);
 
@@ -218,6 +219,7 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
 
   const handleCreate = async () => {
     setCreating(true);
+    setError(null);
     try {
       const body = {
         name,
@@ -228,7 +230,11 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
         skills: selectedSkills,
         parent_agent_id: parentMode === 'sub' ? parentAgentId : null,
       };
-      const res = await api.post<{ data: ManagedAgent }>('/managed-agents', body, { timeout: 60_000 });
+      const input = JSON.stringify(body);
+      if (creationRequest.current?.input !== input) creationRequest.current = { input, id: crypto.randomUUID() };
+      const res = await api.post<{ data: ManagedAgent }>('/managed-agents', {
+        ...body, request_id: creationRequest.current.id,
+      }, { timeout: 210_000 });
       onCreated(res.data);
       onClose();
     } catch (err: unknown) {
@@ -557,7 +563,8 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
           border: '1px solid var(--border)',
           maxWidth: 540,
           width: '92vw',
-          minHeight: 480,
+          minHeight: 'min(480px, calc(100dvh - 32px))',
+          maxHeight: 'calc(100dvh - 32px)',
           borderRadius: 'var(--radius-lg)',
           boxShadow: 'var(--shadow-lg)',
           display: 'flex',
@@ -570,6 +577,7 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
           justifyContent: 'space-between',
           alignItems: 'center',
           padding: '20px 24px 0 24px',
+          flexShrink: 0,
         }}>
           <h2 style={{
             margin: 0,
@@ -602,7 +610,7 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
         </div>
 
         {/* Stepper */}
-        <div style={{ padding: '20px 24px 0 24px' }}>
+        <div style={{ padding: '20px 24px 0 24px', flexShrink: 0 }}>
           <Stepper current={step} />
         </div>
 
@@ -639,6 +647,7 @@ export function CreateAgentWizard({ onClose, agents, onCreated }: CreateAgentWiz
           borderTop: '1px solid var(--border)',
           padding: '16px 24px',
           marginTop: 'auto',
+          flexShrink: 0,
         }}>
           <button
             onClick={onClose}

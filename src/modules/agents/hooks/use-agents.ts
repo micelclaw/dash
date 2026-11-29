@@ -40,7 +40,9 @@ export function useAgents() {
   }, [load]);
 
   const addAgent = (agent: ManagedAgent) => {
-    setAgents(prev => [...prev, agent]);
+    setAgents(prev => prev.some(current => current.id === agent.id)
+      ? prev.map(current => current.id === agent.id ? agent : current)
+      : [...prev, agent]);
   };
 
   const refetch = useCallback(() => { load(); }, [load]);
