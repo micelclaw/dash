@@ -128,6 +128,8 @@ export interface ToolCallRecord {
   sequence_index?: number;
   /** Turn/run identity used to prevent cross-run collisions during reconnect. */
   run_id?: string;
+  /** Native structural attribution, independent of the call arguments. */
+  parent_tool_call_id?: string | null;
   started_at?: string;
   completed_at?: string;
   duration_ms?: number;
@@ -249,6 +251,7 @@ export interface ToolExecution {
   text_offset?: number;
   sequence_index?: number;
   run_id?: string;
+  parent_tool_call_id?: string | null;
   started_at?: string;
   completed_at?: string;
   duration_ms?: number;

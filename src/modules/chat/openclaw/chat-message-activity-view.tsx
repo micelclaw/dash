@@ -7,6 +7,14 @@ import { EntityRefChips } from '@/components/chat/tool-renderers/EntityRefChips'
 import { ChatToolCardRow, type OpenToolOutput } from './chat-tool-card-row';
 import { presentedToolNeedsAttention, presentedToolState, shouldRenderPresentedTool, type ToolVisibility } from '@/config/tool-rendering';
 import type { ToolCallRecord } from '@/types/chat';
+import { groupChatToolCalls, type ChatToolGroup } from './chat-nested-tool-groups';
+
+function ToolGroupRows({ groups, openOutput }: { groups: readonly ChatToolGroup[]; openOutput?: OpenToolOutput }) {
+  return groups.map(({ tool, children }, index) =>
+    <ChatToolCardRow key={JSON.stringify([tool.run_id, tool.id, index])} tool={tool} openOutput={openOutput}>
+      {children.length > 0 && <ToolGroupRows groups={children} openOutput={openOutput} />}
+    </ChatToolCardRow>);
+}
 
 export function ChatActivityGroup({ tools, visibility, showTools, completedWork, openOutput }: {
   tools: readonly ToolCallRecord[]; visibility: ToolVisibility; showTools?: boolean; completedWork?: boolean; openOutput?: OpenToolOutput;
@@ -37,7 +45,7 @@ export function ChatActivityGroup({ tools, visibility, showTools, completedWork,
         <ChevronRight className="chat-tool-row__chevron" size={15} aria-hidden="true" />
       </button>
       <div className="chat-activity-group__body" id={id} hidden={!open}>
-        {open && visible.map(tool => <ChatToolCardRow key={tool.id} tool={tool} openOutput={openOutput} />)}
+        {open && <ToolGroupRows groups={groupChatToolCalls(visible)} openOutput={openOutput} />}
       </div>
       {completedWork && <div className="chat-work-group__separator" aria-hidden="true" />}
     </div>}

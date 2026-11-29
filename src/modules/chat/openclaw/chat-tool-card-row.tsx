@@ -2,7 +2,7 @@
  * e31bbf0 · chat-tool-card-row.solid.tsx and chat-tool-expanded.solid.tsx.
  */
 import { AlertTriangle, Check, ChevronRight, Circle, Loader2, PanelRight, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { AppIcon } from '@/components/shared/AppIcon';
 import { ToolDomainIcon } from '@/components/chat/tool-renderers/ToolDomainIcon';
@@ -14,7 +14,9 @@ import { ChatToolInput, toolOutputText, type ChatToolOutput } from './chat-tool-
 
 export type OpenToolOutput = (output: ChatToolOutput, trigger: HTMLElement) => void;
 
-export function ChatToolCardRow({ tool, openOutput }: { tool: ToolCallRecord; openOutput?: OpenToolOutput }) {
+export function ChatToolCardRow({ tool, openOutput, children }: {
+  tool: ToolCallRecord; openOutput?: OpenToolOutput; children?: ReactNode;
+}) {
   const id = useId();
   const presentation = getToolPresentation(tool);
   const { technical } = presentation;
@@ -67,6 +69,7 @@ export function ChatToolCardRow({ tool, openOutput }: { tool: ToolCallRecord; op
         {moduleLink && <Link className="chat-tool-entry__link" to={moduleLink}>Abrir módulo</Link>}
         {hideable && <button type="button" className="chat-tool-entry__link" onClick={() => toggleTool(canonical ?? tool.tool, false)}>
           Ocultar esta herramienta</button>}
+        {children && <div className="chat-tool-entry__nested" role="group" aria-label="Operaciones de esta herramienta">{children}</div>}
       </>}
     </div>
   </article>;

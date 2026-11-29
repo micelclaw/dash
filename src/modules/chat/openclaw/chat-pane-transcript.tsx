@@ -10,7 +10,7 @@ import { useWebSocketStore } from '@/stores/websocket.store';
 import type { ToolCallRecord } from '@/types/chat';
 import { useToolVisibility } from '@/hooks/use-tool-visibility';
 import { shouldRenderPresentedTool } from '@/config/tool-rendering';
-import { mergeLedgerToolRecord, normalizeToolCallRecords } from '@/lib/tool-call-record';
+import { mergeLedgerToolRecord, mergeToolParent, normalizeToolCallRecords } from '@/lib/tool-call-record';
 import { correlateChatUserContent } from './chat-ledger-user-content';
 import type { OpenToolOutput } from './chat-tool-card-row';
 import { ChatWorkshopReview } from './chat-workshop-review';
@@ -117,9 +117,11 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
       const combined = new Map(nativeCalls);
       for (const record of richer) {
         const native = nativeCalls.get(record.id);
-        if (native && native.tool !== record.tool) continue;
+        if (native && (native.tool !== record.tool || native.run_id && record.run_id && native.run_id !== record.run_id)) continue;
         combined.set(record.id, { ...record,
           status: native?.status === 'error' ? 'error' : record.status,
+          run_id: native?.run_id ?? record.run_id,
+          parent_tool_call_id: mergeToolParent(native?.parent_tool_call_id, record.parent_tool_call_id),
           native_output_message_id: native?.native_output_message_id });
       }
       tools.set(id, [...combined.values()]);

@@ -139,7 +139,7 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
   const finalMessage = group.messages.at(-1);
   const activity = !streaming && isChatActivityGroup(group);
   const toolsFor = (messages: readonly ThreadMessage[]) => [...new Map(messages.flatMap(row => row.activitySourceId
-    ? (toolsBySource?.get(row.activitySourceId) ?? []).map(tool => [tool.id, tool] as const) : [])).values()];
+    ? (toolsBySource?.get(row.activitySourceId) ?? []).map(tool => [JSON.stringify([tool.run_id, tool.id]), tool] as const) : [])).values()];
   const activityTools = activity ? toolsFor(group.messages) : undefined;
   const mergedRows = group.workChunks && new Set(Array.from(group.workChunks.values()).flatMap(chunk => chunk.slice(1).map(row => row.key)));
   const [recovered, setRecovered] = useState<{ authorityKey: string; messageKey: string; text: string }>();

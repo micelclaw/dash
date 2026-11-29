@@ -5,6 +5,8 @@ import { coalesceChatActivity, groupChatHistory } from './chat-thread-grouping.t
 import { coalesceAgentRunFrames, splitActiveRunActivity } from './chat-agent-run-grouping.ts';
 import { projectNativeHistoryActivity } from './chat-history-activity.ts';
 import { shouldRenderPresentedTool } from '../../../config/tool-rendering.ts';
+import { groupChatToolCalls } from './chat-nested-tool-groups.ts';
+import { mergeLedgerToolRecord, normalizeToolCallRecord } from '../../../lib/tool-call-record.ts';
 import { stripInternalRuntimeContext } from './chat-display-text.ts';
 import { splitAssistantReply } from '../../../lib/openclaw-chat/assistant-reply-text.ts';
 import type { NativeChatPendingInput, NativeChatStartup } from '../../../services/openclaw-react-chat.service';
@@ -558,6 +560,47 @@ test('hidden activity retains native errors with a verified output reference', (
   assert.equal(visible(output), false);
   assert.equal(visible(output, true), false);
   assert.equal(visible({ ...failure, __openclaw: { ...failure.__openclaw, runId: 'run-b' } }), false);
+});
+
+test('grouped activity uses the recorded same-run parent, excluding tool arguments and mismatched runs', () => {
+  const call = { role: 'assistant', __openclaw: { id: 'group', runId: 'run-a' }, content: [
+    { type: 'toolCall', id: 'child', name: 'read', parentToolCallId: 'outer' },
+    { type: 'toolCall', id: 'outer', name: 'exec' },
+    { type: 'toolCall', id: 'independent', name: 'read', input: { parentToolCallId: 'outer' } },
+    { type: 'toolCall', id: 'wrong-run', name: 'read', runId: 'run-b', parentToolCallId: 'outer' },
+  ] };
+  const records = projectNativeHistoryActivity([call]).get('group') ?? [];
+  const groups = groupChatToolCalls(records);
+  assert.deepEqual(groups.map(group => [group.tool.id, group.children.map(child => child.tool.id)]),
+    [['outer', ['child']], ['independent', []], ['wrong-run', []]]);
+  assert.equal(groupChatToolCalls(records.filter(tool => tool.id === 'child'))[0]?.tool.id, 'child');
+});
+
+test('ambiguous, foreign and circular parents cannot absorb a tool card', () => {
+  const rows = [
+    { id: 'a', tool: 'read', run_id: 'run-a', parent_tool_call_id: 'b' },
+    { id: 'b', tool: 'exec', run_id: 'run-a', parent_tool_call_id: 'a' },
+    { id: 'a', tool: 'exec', run_id: 'run-b' },
+    { id: 'reused', tool: 'exec', run_id: 'run-a' },
+    { id: 'reused', tool: 'exec', run_id: 'run-a' },
+    { id: 'child', tool: 'read', run_id: 'run-a', parent_tool_call_id: 'reused' },
+    { id: 'foreign', tool: 'read', run_id: 'run-c', parent_tool_call_id: 'a' },
+  ];
+  const roots = groupChatToolCalls(rows);
+  assert.equal(roots.length, rows.length);
+  assert.ok(roots.every(group => group.children.length === 0));
+});
+
+test('a replay preserves a native parent until conflicting evidence makes the call independent', () => {
+  const call = { id: 'child', tool: 'read', run_id: 'run-a' };
+  const first = normalizeToolCallRecord({ ...call, parent_tool_call_id: 'outer' })!;
+  const replay = normalizeToolCallRecord(call)!;
+  const foreign = normalizeToolCallRecord({ ...call, run_id: 'run-b', parent_tool_call_id: 'wrong' })!;
+  assert.equal(mergeLedgerToolRecord(first, replay).parent_tool_call_id, 'outer');
+  assert.equal(mergeLedgerToolRecord(first, foreign).parent_tool_call_id, 'outer');
+  const conflict = mergeLedgerToolRecord(first, { ...call, parent_tool_call_id: null });
+  assert.equal(mergeLedgerToolRecord(conflict, first).parent_tool_call_id, null);
+  assert.equal(normalizeToolCallRecord({ ...call, run_id: undefined, parent_tool_call_id: 'outer' })?.parent_tool_call_id, undefined);
 });
 
 test('the retained owner retries a transient startup read once without reopening a retired pane', async () => {

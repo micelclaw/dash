@@ -28,7 +28,7 @@ type ChatHistoryReadOptions = { replace?: boolean; resetWindow?: boolean; signal
   approvalsOwnedByView?: boolean; receiptOwnedByOutbox?: boolean };
 type ChatFinalReceipt = { clientTempId?: string | null; userMessageId?: string | null; assistantMessageId?: string | null;
   errorDetail?: string | null; runId?: string | null; command?: 'status' };
-import { mergeLedgerToolRecord, normalizeToolCallRecord, normalizeToolCallRecords } from '@/lib/tool-call-record';
+import { mergeLedgerToolRecord, mergeToolParent, normalizeToolCallRecord, normalizeToolCallRecords } from '@/lib/tool-call-record';
 import { mergeChatHistory } from '@/lib/chat-history-merge';
 import { isRetiredChatRun, retireChatRun } from '@/lib/chat-stream-retirement';
 import { chatDraftKey, confirmChatDraft, isChatAdmission, readChatAdmissionEvidence, readChatDraft } from '@/lib/chat-composer-draft';
@@ -157,6 +157,7 @@ function mergeToolExecution(previous: ToolExecution, incoming: Partial<ToolExecu
     text_offset: previous.text_offset ?? incoming.text_offset,
     sequence_index: previous.sequence_index ?? incoming.sequence_index,
     run_id: previous.run_id ?? incoming.run_id,
+    parent_tool_call_id: mergeToolParent(previous.parent_tool_call_id, incoming.parent_tool_call_id),
     started_at: previous.started_at ?? incoming.started_at,
     completed_at: incoming.completed_at ?? previous.completed_at,
     duration_ms: incoming.duration_ms ?? previous.duration_ms,
@@ -199,6 +200,7 @@ function mergeFinalToolCalls(live: ToolExecution[], server: ToolCallRecord[] | u
       text_offset: previous.text_offset ?? record.text_offset,
       sequence_index: previous.sequence_index ?? record.sequence_index,
       run_id: previous.run_id ?? record.run_id,
+      parent_tool_call_id: mergeToolParent(previous.parent_tool_call_id, record.parent_tool_call_id),
       started_at: previous.started_at ?? record.started_at,
       completed_at: record.completed_at ?? previous.completed_at,
       duration_ms: record.duration_ms ?? previous.duration_ms,

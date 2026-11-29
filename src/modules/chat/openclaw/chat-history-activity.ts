@@ -2,6 +2,7 @@
  * e31bbf0 · chat-thread-items.ts and chat-thread-inline-view.tsx.
  */
 import type { ToolCallRecord } from '../../../types/chat.ts';
+import { mergeToolParent } from '../../../lib/tool-call-record.ts';
 
 type NativeRecord = Record<string, unknown>;
 const asRecord = (value: unknown): NativeRecord | undefined =>
@@ -41,9 +42,15 @@ export function projectNativeHistoryActivity(history: readonly unknown[]): Map<s
         if (block.type !== 'toolCall' && block.type !== 'tool_use') continue;
         const callId = text(block.id);
         if (!callId || callId.length > 256 || !toolName(block.name)) continue;
-        const runId = text(asRecord(row.__openclaw)?.runId);
+        const metadata = asRecord(row.__openclaw);
+        const messageRun = text(metadata?.runId) ?? text(row.runId);
+        const callRun = text(block.runId);
+        const runId = messageRun ?? callRun;
+        const parent = text(block.parentToolCallId);
         const record: ToolCallRecord = { id: callId, tool: block.name as string, text_offset: offset, sequence_index: tools.length,
-          status: 'pending', ...(runId && { run_id: runId }) };
+          status: 'pending', ...(runId && { run_id: runId }),
+          ...(runId && (!callRun || callRun === runId) && metadata?.catalogSource !== true &&
+            parent && parent.length <= 1024 && { parent_tool_call_id: parent }) };
         const previous = calls.get(callId);
         if (previous) {
           ambiguous.add(callId);
@@ -61,12 +68,16 @@ export function projectNativeHistoryActivity(history: readonly unknown[]): Map<s
     const record = calls.get(callId);
     if (!record || row.toolName !== undefined && row.toolName !== record.tool) continue;
     const metadata = asRecord(row.__openclaw);
-    if (record.run_id && metadata?.runId && record.run_id !== metadata.runId) continue;
+    const resultRun = text(metadata?.runId) ?? text(row.runId);
+    if (record.run_id && resultRun && record.run_id !== resultRun) continue;
     if (record.status !== 'pending') {
       delete record.native_output_message_id;
       continue;
     }
     record.status = row.isError === true ? 'error' : 'success';
+    const parent = text(row.parentToolCallId);
+    if (resultRun && record.run_id === resultRun && row.toolName === record.tool && metadata?.catalogSource !== true &&
+        parent && parent.length <= 1024) record.parent_tool_call_id = mergeToolParent(record.parent_tool_call_id, parent);
     const messageId = text(metadata?.id);
     if (row.toolName === record.tool && metadata?.catalogSource !== true &&
         messageId && /^[A-Za-z0-9_.:-]{1,128}$/u.test(messageId)) record.native_output_message_id = messageId;

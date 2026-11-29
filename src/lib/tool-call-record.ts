@@ -4,10 +4,18 @@ function object(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** A conflicting observation is permanent for this run, even after a replay. */
+export function mergeToolParent(previous: string | null | undefined, incoming: string | null | undefined) {
+  if (previous === undefined) return incoming;
+  return incoming === undefined || previous === incoming ? previous : null;
+}
+
 /** One decoder for REST, ledger, stream.done and reconnect. Never promote raw I/O to a snapshot. */
 export function normalizeToolCallRecord(value: unknown): ToolCallRecord | undefined {
   if (!object(value) || typeof value.id !== 'string' || typeof value.tool !== 'string') return undefined;
   const status = value.status === 'completed' || value.status === 'complete' ? 'success' : value.status === 'failed' ? 'error' : value.status;
+  const run = typeof value.run_id === 'string' && value.run_id ? value.run_id : undefined;
+  const parent = value.parent_tool_call_id;
   const presentation = object(value.presentation) && value.presentation.version === 1 && object(value.presentation.technical)
     && object(value.presentation.technical.metadata) && typeof value.presentation.summary === 'string'
     && typeof value.presentation.title === 'string' && (value.presentation.action_label === undefined || typeof value.presentation.action_label === 'string')
@@ -30,7 +38,9 @@ export function normalizeToolCallRecord(value: unknown): ToolCallRecord | undefi
     metadata: object(value.metadata) ? value.metadata : undefined,
     text_offset: typeof value.text_offset === 'number' ? value.text_offset : undefined,
     sequence_index: typeof value.sequence_index === 'number' ? value.sequence_index : undefined,
-    run_id: typeof value.run_id === 'string' ? value.run_id : undefined,
+    run_id: run,
+    parent_tool_call_id: run && (parent === null || typeof parent === 'string' && parent.length > 0 && parent.length <= 1024)
+      ? parent : undefined,
     started_at: typeof value.started_at === 'string' ? value.started_at : undefined,
     completed_at: typeof value.completed_at === 'string' ? value.completed_at : undefined,
     duration_ms: typeof value.duration_ms === 'number' ? value.duration_ms : undefined,
@@ -78,6 +88,7 @@ export function mergeLedgerToolRecord(previous: ToolCallRecord, incoming: ToolCa
     summary: preserveState ? previous.summary ?? incoming.summary : incoming.summary ?? previous.summary,
     text_offset: previous.text_offset ?? incoming.text_offset, sequence_index: previous.sequence_index ?? incoming.sequence_index,
     run_id: previous.run_id ?? incoming.run_id, entity_refs: incoming.entity_refs ?? previous.entity_refs,
+    parent_tool_call_id: mergeToolParent(previous.parent_tool_call_id, incoming.parent_tool_call_id),
     presentation, presentation_version: presentation?.version ?? incoming.presentation_version ?? previous.presentation_version,
     started_at: previous.started_at ?? incoming.started_at, completed_at: incoming.completed_at ?? previous.completed_at,
     duration_ms: preserveInputSnapshot ? previous.duration_ms ?? incoming.duration_ms : incoming.duration_ms ?? previous.duration_ms,
