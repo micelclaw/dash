@@ -49,6 +49,8 @@ function GoalForScope({ scope, presented, connected, readOnly, canBegin, creatio
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string>();
   const handled = useRef<string | undefined>(undefined);
+  const editInput = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const offer = presented && connected && observed?.epoch === epoch ? observed.data : undefined;
   const goal = offer?.goal;
   const delivery = useSyncExternalStore(nativeChatOutbox.subscribe, () => nativeChatOutbox.snapshot(scope));
@@ -137,11 +139,14 @@ function GoalForScope({ scope, presented, connected, readOnly, canBegin, creatio
 
   if (!presented) return null;
   const staleEdit = Boolean(goal && edit && (edit.goalId !== goal.id || edit.revision !== goal.updatedAt || edit.runId !== offer?.edit_run_id));
+  const sameGoalAndRun = Boolean(goal && edit && goal.id === edit.goalId && edit.runId === offer?.edit_run_id);
+  const matchedEdit = Boolean(staleEdit && sameGoalAndRun && edit?.objective.trim() === goal?.objective);
   const refresh = () => setEpoch(value => value + 1);
   const startEdit = () => {
     if (!goal) return;
     setExpanded(true);
-    setEdit({ goalId: goal.id, revision: goal.updatedAt, objective: goal.objective, runId: offer?.edit_run_id });
+    setEdit(current => current ?? { goalId: goal.id, revision: goal.updatedAt, objective: goal.objective, runId: offer?.edit_run_id });
+    if (expanded && edit) editInput.current?.focus({ preventScroll: true });
   };
   const canAct = !readOnly && connected && !saving;
   return <>
@@ -169,7 +174,7 @@ function GoalForScope({ scope, presented, connected, readOnly, canBegin, creatio
         <div className="agent-chat__goal-copy"><strong>{statusLabels[goal.status]}</strong>
           <span className="agent-chat__goal-objective">{goal.objective}</span></div>
         <div className="agent-chat__goal-actions">
-          {offer.can_edit && !readOnly && <button type="button" className="btn btn--ghost btn--icon" disabled={!canAct}
+          {offer.can_edit && !readOnly && <button ref={editButton} type="button" className="btn btn--ghost btn--icon" disabled={!canAct}
             aria-label="Editar objetivo" onClick={startEdit}><Pencil size={15} aria-hidden="true" /></button>}
           {offer.can_update && !readOnly && (goal.status === 'active'
             ? <button type="button" className="btn btn--ghost btn--icon" disabled={!canAct} aria-label="Pausar objetivo"
@@ -184,12 +189,30 @@ function GoalForScope({ scope, presented, connected, readOnly, canBegin, creatio
       </div>
       {expanded && <div className="agent-chat__goal-detail">
         {edit ? <form onSubmit={event => { event.preventDefault(); void mutate('edit'); }}>
-          <label>Objetivo<textarea maxLength={16000} value={edit.objective} onChange={event => {
+          <label>Objetivo<textarea ref={editInput} autoFocus maxLength={16000} value={edit.objective} onChange={event => {
             const objective = event.currentTarget.value;
             setEdit(current => current && { ...current, objective });
           }} /></label>
-          {staleEdit && <p role="status">La versión actual cambió. Revisa el objetivo actualizado antes de editarlo.</p>}
-          <button type="button" className="btn" disabled={saving} onClick={() => setEdit(undefined)}>Cancelar</button>
+          {staleEdit && <>
+            <p role="status">{matchedEdit ? 'La última lectura contiene tu edición. El recibo original sigue sin confirmarse.'
+              : sameGoalAndRun ? 'La versión actual cambió. Revisa el objetivo actualizado antes de guardar.'
+                : 'Cambió el objetivo o la ejecución. Se conserva tu edición local.'}</p>
+            {!matchedEdit && <div className="agent-chat__goal-detail-objective" dir="auto">{goal.objective}</div>}
+            {sameGoalAndRun && !matchedEdit && <button type="button" className="btn" disabled={!canAct || !offer.can_edit}
+              onClick={() => {
+                setEdit(current => current && { ...current, revision: goal.updatedAt });
+                editInput.current?.focus({ preventScroll: true });
+              }}>
+              Usar la versión actual como base
+            </button>}
+          </>}
+          <button type="button" className="btn" disabled={saving} onClick={() => {
+            setEdit(undefined);
+            setNotice(undefined);
+            editButton.current?.focus({ preventScroll: true });
+          }}>
+            {matchedEdit ? 'Cerrar edición' : 'Cancelar'}
+          </button>
           <button type="submit" className="btn" disabled={!canAct || staleEdit || !edit.objective.trim()}>Guardar objetivo</button>
         </form> : <div className="agent-chat__goal-detail-objective" dir="auto">{goal.objective}</div>}
         {goal.lastStatusNote && <div className="agent-chat__goal-detail-note">{goal.lastStatusNote}</div>}
