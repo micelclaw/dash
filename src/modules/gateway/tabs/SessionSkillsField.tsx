@@ -1,15 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
+import { useAuthStore } from '@/stores/auth.store';
 import type { ObservedSession, SessionTarget } from '../lib/personal-sessions';
 import { readSessionSkillCatalog, type SessionSkillCatalog, type SessionSkillPolicy } from './personal-session-api';
 
 export type EditSkillPolicy = (target: ObservedSession, skill: SessionSkillPolicy, blocked: boolean, label: string) => void;
 
-export function SessionSkillsField({ target, disabled, writeDisabled = false, onChange }: {
+type Props = {
   target: SessionTarget; disabled: boolean; writeDisabled?: boolean;
   onChange: (target: ObservedSession, skill: SessionSkillPolicy, blocked: boolean) => void;
-}) {
+};
+
+export function SessionSkillsField(props: Props) {
+  const { key, agentId, sessionId } = props.target;
+  const generation = useAuthStore(state => state.sessionGeneration);
+  return <ScopedSkillsField key={JSON.stringify([generation, key, agentId, sessionId])} {...props} />;
+}
+
+function ScopedSkillsField({ target, disabled, writeDisabled = false, onChange }: Props) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ attempt: number; catalog?: SessionSkillCatalog }>();
@@ -18,10 +27,13 @@ export function SessionSkillsField({ target, disabled, writeDisabled = false, on
   useEffect(() => {
     if (!attempt) return;
     const controller = new AbortController();
-    readSessionSkillCatalog({ key, agentId, sessionId }, controller.signal).then(catalog => {
-      if (!controller.signal.aborted) setResult({ attempt, catalog });
-    }, () => {
-      if (!controller.signal.aborted) setResult({ attempt });
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void readSessionSkillCatalog({ key, agentId, sessionId }, controller.signal).then(catalog => {
+        if (!controller.signal.aborted) setResult({ attempt, catalog });
+      }, () => {
+        if (!controller.signal.aborted) setResult({ attempt });
+      });
     });
     return () => controller.abort();
   }, [attempt, key, agentId, sessionId]);

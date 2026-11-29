@@ -1,14 +1,23 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
+import { useAuthStore } from '@/stores/auth.store';
 import type { SessionTarget } from '../lib/personal-sessions';
 import { readSessionWebSearchPolicy, type SessionWebSearchPolicy } from './personal-session-api';
 
-export function SessionWebSearchField({ target, disabled, writeDisabled = false, renderMenuItem, onChange }: {
+type Props = {
   target: SessionTarget; disabled: boolean; writeDisabled?: boolean;
   renderMenuItem?: (state: { policy?: SessionWebSearchPolicy; loading: boolean; retry: () => void }) => ReactNode;
   onChange: (policy: SessionWebSearchPolicy, blocked: boolean) => void;
-}) {
+};
+
+export function SessionWebSearchField(props: Props) {
+  const { key, agentId, sessionId } = props.target;
+  const generation = useAuthStore(state => state.sessionGeneration);
+  return <ScopedWebSearchField key={JSON.stringify([generation, key, agentId, sessionId])} {...props} />;
+}
+
+function ScopedWebSearchField({ target, disabled, writeDisabled = false, renderMenuItem, onChange }: Props) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(renderMenuItem ? 1 : 0);
   const [result, setResult] = useState<{ attempt: number; policy?: SessionWebSearchPolicy }>();
@@ -16,10 +25,13 @@ export function SessionWebSearchField({ target, disabled, writeDisabled = false,
   useEffect(() => {
     if (!attempt) return;
     const controller = new AbortController();
-    readSessionWebSearchPolicy({ key, agentId, sessionId }, controller.signal).then(policy => {
-      if (!controller.signal.aborted) setResult({ attempt, policy });
-    }, () => {
-      if (!controller.signal.aborted) setResult({ attempt });
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void readSessionWebSearchPolicy({ key, agentId, sessionId }, controller.signal).then(policy => {
+        if (!controller.signal.aborted) setResult({ attempt, policy });
+      }, () => {
+        if (!controller.signal.aborted) setResult({ attempt });
+      });
     });
     return () => controller.abort();
   }, [attempt, key, agentId, sessionId]);
