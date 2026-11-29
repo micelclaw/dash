@@ -50,17 +50,17 @@ const INJECTION_OPTIONS: Array<{ value: ContextInjection; label: string; desc: s
   {
     value: 'always',
     label: 'Always',
-    desc: 'Inject SOUL/USER/TOOLS/MEMORY at every turn',
+    desc: 'Inyecta los archivos compatibles con el contexto de cada turno.',
   },
   {
     value: 'continuation-skip',
     label: 'Skip on continuation',
-    desc: 'Inject once per session — skip for continuation turns',
+    desc: 'Omite la inyección en continuaciones confirmadas. Un reset o una compactación pueden volver a requerirla.',
   },
   {
     value: 'never',
     label: 'Never',
-    desc: 'Skip bootstrap entirely (agent runs without SOUL/MEMORY)',
+    desc: 'Desactiva la inyección automática. La lectura explícita sigue sujeta a permisos.',
   },
 ];
 
@@ -312,10 +312,9 @@ export function AgentBootstrapConfig({ agentId, agentName }: AgentBootstrapConfi
           lineHeight: 1.5,
         }}
       >
-        Tune how AGENTS.md / SOUL.md / USER.md / MEMORY.md get injected into the agent's
-        system prompt. Empty (italic) = inherits from <code>agents.defaults</code>. Char
-        limits trim each bootstrap file before injection — lower values save tokens but
-        may cut context the agent needs to behave correctly.
+        Controla la inyección de archivos del workspace. Los topes por archivo y en total
+        limitan el contexto disponible. USER.md tiene además un máximo de 4.000 caracteres.
+        Un valor vacío hereda <code>agents.defaults</code>.
       </p>
 
       {/* Fields */}
@@ -349,8 +348,9 @@ export function AgentBootstrapConfig({ agentId, agentName }: AgentBootstrapConfi
           borderTop: '1px dashed var(--border)',
         }}
       >
-        Applied on the next bootstrap pass. Defaults for all agents live in{' '}
-        <code>agents.defaults</code> (edit via Settings → Raw JSON for now — no UI yet).
+        <code>skipBootstrap</code> controla la creación automática de archivos. La primera
+        conversación se completa mediante el ciclo de OpenClaw. Restaurar estos límites sólo
+        cambia la inyección y su presupuesto.
       </div>
     </div>
   );
