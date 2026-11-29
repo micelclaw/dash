@@ -118,6 +118,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   const mobileClose = useRef<HTMLButtonElement>(null);
   const [mobileInspector, setMobileInspector] = useState<string>();
   const [desktopInspector, setDesktopInspector] = useState<string>();
+  const [processReturn, setProcessReturn] = useState<{ key: string; instanceId: string }>();
   const [mobileDetails, setMobileDetails] = useState<{ key: string; pages: { page: ChatDetailsMobilePage; source?: HTMLButtonElement; title?: string }[] }>();
   const [mobileMode, setMobileMode] = useState<'dock' | 'expanded'>('dock');
   const [mobileHeight, setMobileHeight] = useState<number>();
@@ -255,6 +256,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
     mobileReturn.current = null;
     setMobileInspector(undefined);
     setMobileDetails(undefined);
+    setProcessReturn(undefined);
     setMobileMode('dock');
     if (mobileMode === 'expanded') setMobileHeight(undefined);
     if (companionKey && panelRequest?.companionLaunchId) retireCompanionLaunch(companionKey, panelRequest.companionLaunchId);
@@ -269,6 +271,11 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   };
   const expanded = frame.open && !narrow && frame.panelMode === 'expanded';
   const resourceMain = frame.open && !narrow && frame.panelMode === 'promoted';
+  const canOpenSessionResource = () => {
+    const { user, sessionGeneration } = useAuthStore.getState();
+    return Boolean(scope && `${user?.id ?? ''}:${sessionGeneration}` === scope.principal &&
+      !useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked);
+  };
   const workspace = workspaceFiles && scope && !workspaceState?.revoked ? {
     header: undefined,
     body: <ChatSidePanelHost onAttach={readOnly ? undefined : workspaceFiles.onAttach ?? (async (file, signal) => {
@@ -278,8 +285,18 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
       } catch {
         if (!signal.aborted) toast.error('No se pudo adjuntar el archivo.');
       }
-    })} scope={scope} instance={instance} presented={presented && frame.open} epoch={sideEpoch} close={closeSide}
+    })} scope={scope} instance={instance} presented={presented && frame.open && !(narrow && mobileInspector === key)} epoch={sideEpoch} close={closeSide}
       assistantName={composer.agentDisplayName}
+      onBackToProcessDetails={(instanceId, lastPanel) => {
+        if (!key || !canOpenSessionResource()) return;
+        setPanelRequest(undefined);
+        setProcessReturn({ key, instanceId });
+        if (narrow) setMobileInspector(key);
+        else {
+          if (lastPanel) setFrame({ open: false });
+          setDesktopInspector(scope.sessionId);
+        }
+      }}
       onTabClose={slot => {
         if (slot === 'companion' && companionKey && panelRequest?.companionLaunchId) {
           retireCompanionLaunch(companionKey, panelRequest.companionLaunchId);
@@ -359,6 +376,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
     if (!snapshot || !scope) return;
     setMobileInspector(undefined);
     setMobileDetails(undefined);
+    setProcessReturn(undefined);
     setPanelRequest({ ...intent, sequence: ++panelSequence.current, sessionId: snapshot.session_id, principal: scope.principal });
     if (!frame.open) { setSideEpoch(value => value + 1); setFrame({ open: true }); }
   };
@@ -378,11 +396,6 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
     });
     return () => cancelAnimationFrame(ticket);
   }, [approvalOwner, companionLaunchId, dockLaunch, hasCompanion, presented, readOnly]);
-  const canOpenSessionResource = () => {
-    const { user, sessionGeneration } = useAuthStore.getState();
-    return Boolean(scope && `${user?.id ?? ''}:${sessionGeneration}` === scope.principal &&
-      !useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked);
-  };
   const openResourceFromChat = (intent: SessionPanelIntent, trigger: HTMLElement) => {
     if (!canOpenSessionResource()) return false;
     attachmentReturn.current = trigger;
@@ -392,7 +405,16 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   const detailProps = snapshot && {
     conversationId, sessionKey: snapshot.session_key, sessionId: snapshot.session_id, title, presented,
     outputLeaf: snapshot.history.activeLeafEntryId,
-    onPresentationChange: (open: boolean) => setDesktopInspector(open ? snapshot.session_id : undefined),
+    opened: desktopInspector === snapshot.session_id,
+    onPresentationChange: (open: boolean) => {
+      setDesktopInspector(open ? snapshot.session_id : undefined);
+      if (!open) setProcessReturn(undefined);
+    },
+    processScope: hasSide ? scope : undefined,
+    processReturn: processReturn && processReturn.key === key ? processReturn.instanceId : undefined,
+    openProcesses: hasSide ? (instanceId?: string) => {
+      if (canOpenSessionResource()) selectSide({ slot: 'processes', processInstanceId: instanceId ?? null });
+    } : undefined,
     versions,
     progress: !archived ? progress : undefined,
     progressRunning: progressRun,
@@ -415,6 +437,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   const showMobileDetails = () => {
     setMobileInspector(key);
     setMobileDetails(undefined);
+    setProcessReturn(undefined);
   };
   const openMobileDetailsAt = (trigger: HTMLButtonElement, page?: ChatDetailsMobilePage) => {
     attachmentReturn.current = null;

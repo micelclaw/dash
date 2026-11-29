@@ -57,7 +57,8 @@ export function matchChatPanelShortcut(event: KeyboardEvent): Slot | undefined {
 type ViewMode = 'split' | 'expanded' | 'promoted';
 type SideState = { slots: Slot[]; active: Slot | null };
 export type SessionPanelIntent = { slot: Slot; file?: ChatFileEntry; fileLine?: number; artifact?: ChatArtifactReference; resourceId?: string;
-  workspaceCatalog?: true; toggle?: boolean; companionLaunchId?: string; linkReaderUrl?: string; toolOutput?: ChatToolOutput };
+  workspaceCatalog?: true; toggle?: boolean; companionLaunchId?: string; linkReaderUrl?: string; toolOutput?: ChatToolOutput;
+  processInstanceId?: string | null };
 const quickSlots: Slot[] = ['companion', 'workspace', 'browser'];
 const exploreSlots: Slot[] = ['detail', 'link-reader', 'dashboard', 'subagents', 'processes', 'terminal'];
 const mobileExploreSlots: Slot[] = ['detail', 'link-reader', 'subagents', 'processes', 'dashboard', 'terminal'];
@@ -87,6 +88,7 @@ type Props = {
   assistantName?: string;
   close: () => void;
   onTabClose?: (slot: Slot) => boolean | void;
+  onBackToProcessDetails?: (instanceId: string, lastPanel: boolean) => void;
   viewMode: ViewMode;
   changeViewMode: (mode: ViewMode) => void;
   dock: 'left' | 'right' | 'bottom';
@@ -107,7 +109,7 @@ export function ChatSidePanelHost(props: Props) {
   return <PanelsForScope key={storageKey} storageKey={storageKey} {...props} />;
 }
 
-function PanelsForScope({ storageKey, scope, instance, presented, narrow, assistantName, epoch, close, onTabClose, readOnly, onAttach, request, contextRevision, boardDefault, canSaveBoardDefault, startAtBoard, viewMode,
+function PanelsForScope({ storageKey, scope, instance, presented, narrow, assistantName, epoch, close, onTabClose, onBackToProcessDetails, readOnly, onAttach, request, contextRevision, boardDefault, canSaveBoardDefault, startAtBoard, viewMode,
   changeViewMode, dock, changeDock, legacySelection }:
   Props & { storageKey: string }) {
   const id = useId();
@@ -142,6 +144,8 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
   const addTrigger = useRef<HTMLButtonElement>(null);
   const launcherHeading = useRef<HTMLDivElement>(null);
   const launcher = !state.active || newTab;
+  const processRequest = request?.slot === 'processes' ? request : undefined;
+  const processInstanceId = processRequest?.processInstanceId;
   const readerActive = !launcher && state.active === 'link-reader';
   const [readerOffer, setReaderOffer] = useState<{ epoch: number; available: boolean }>();
   useEffect(() => {
@@ -226,7 +230,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     return () => cancelAnimationFrame(frame);
   }, [close, id, narrow, newTab, onTabClose, presented, readOnly, request, scope, state, storageKey, workspaceDirty]);
   useEffect(() => {
-    if (presented && request && !request.file && !request.artifact && !request.workspaceCatalog && !request.companionLaunchId &&
+    if (presented && request && !request.file && !request.artifact && !request.workspaceCatalog && !request.companionLaunchId && !request.processInstanceId &&
         openedRequest.current === request && state.active === request.slot) {
       document.getElementById(`${id}-tab-${request.slot}`)?.focus();
     }
@@ -274,7 +278,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       closeDisabled: slot === 'companion' && !narrow && Boolean(readOnly || companion.disabled),
       icon: <Icon size={14} aria-hidden="true" /> };
   });
-  const closePanelTab = async (slot: string) => {
+  const closePanelTab = async (slot: string, restoreFocus = true) => {
     if (slot === launcherId) { exitLauncher(); return true; }
     if (!valid(slot)) return false;
     if (slot === 'workspace' && workspaceDirty) {
@@ -295,7 +299,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     select({ slots: remaining, active });
     const restored = onTabClose?.(slot);
     if (narrow && !remaining.length && !newTab) close();
-    if (!narrow && !remaining.length && !restored) requestAnimationFrame(() => launcherHeading.current?.focus({ preventScroll: true }));
+    if (!narrow && restoreFocus && !remaining.length && !restored) requestAnimationFrame(() => launcherHeading.current?.focus({ preventScroll: true }));
     return true;
   };
   return <div className="chat-side-panel-host" data-narrow={narrow || undefined} onKeyDown={event => {
@@ -371,7 +375,13 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
           {slot === 'subagents' && <ChatSubagentsView accessEpoch={key} scope={scope} presented={active} narrow={narrow} readOnly={readOnly} />}
           {slot === 'companion' && <ChatCompanionView accessEpoch={key} scope={scope} presented={active} readOnly={readOnly}
             narrow={narrow} assistantName={assistantName} launchId={request?.slot === 'companion' ? request.companionLaunchId : undefined} />}
-          {slot === 'processes' && <ChatProcessesView accessEpoch={key} scope={scope} presented={active} readOnly={readOnly} />}
+          {slot === 'processes' && <ChatProcessesView accessEpoch={key} scope={scope} presented={active} readOnly={readOnly}
+            request={processRequest && processInstanceId !== undefined
+              ? { sequence: processRequest.sequence, instanceId: processInstanceId } : undefined}
+            onBackToDetails={processInstanceId && onBackToProcessDetails ? () => {
+              if (!narrow) void closePanelTab('processes', false);
+              onBackToProcessDetails(processInstanceId, state.slots.length === 1);
+            } : undefined} />}
           {slot === 'terminal' && <ChatTerminalView accessEpoch={key} scope={scope} presented={active} />}
           {slot === 'detail' && (output ? active && <ChatToolOutputView key={output.sequence} content={output.content} scope={readOnly ? undefined : scope} /> : <ChatReviewView narrow={narrow} accessEpoch={key} scope={scope} presented={active} openFile={(file, action) => {
             if (!active) return;

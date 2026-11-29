@@ -47,6 +47,7 @@ type Process = {
   tail: string; truncated: boolean; can_stop: boolean; exit_code?: number | null;
   started_at?: number; ended_at?: number; exit_reason?: string;
 };
+type ProcessInventory = { session_id: string; processes: Process[]; truncated: boolean };
 type SessionDiff = {
   branch?: string; baseRef?: string; additions: number; deletions: number; truncated?: boolean; computing?: boolean;
   unavailableReason?: 'unknown_session' | 'not_git' | 'unknown_commit' | 'workspace_stopped';
@@ -811,14 +812,25 @@ function SubagentTranscript({ data, duration }: {
   </>;
 }
 
-export function ChatProcessesView(props: PanelProps) {
+export function useDetailsProcessInventory(props: PanelProps) {
+  return usePersonalPanelRead<ProcessInventory>(props, 'processes');
+}
+
+type ProcessesProps = PanelProps & {
+  request?: { sequence: number; instanceId: string | null };
+  onBackToDetails?: () => void;
+};
+
+export function ChatProcessesView(props: ProcessesProps) {
   return <ProcessesForSession key={JSON.stringify([props.scope.principal, props.scope.sessionKey, props.scope.sessionId])} {...props} />;
 }
 
-function ProcessesForSession(props: PanelProps) {
-  const { observed, refresh, connected, reading } = usePersonalPanelRead<{ session_id: string; processes: Process[]; truncated: boolean }>(props, 'processes');
+function ProcessesForSession(props: ProcessesProps) {
+  const { observed, refresh, connected, reading } = usePersonalPanelRead<ProcessInventory>(props, 'processes');
   const { pending, stop, inFlight } = usePanelStop(props, 'processes', refresh);
-  const [selected, setSelected] = useState<string>();
+  const [selection, setSelection] = useState<{ instanceId: string; fromDetails: boolean }>();
+  const selected = selection?.instanceId;
+  const [handledRequest, setHandledRequest] = useState<number>();
   const [finishedOpen, setFinishedOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const list = useRef<HTMLDivElement>(null);
@@ -830,7 +842,16 @@ function ProcessesForSession(props: PanelProps) {
   const failure = useRef<HTMLDivElement>(null);
   const outputPositions = useRef(new Map<string, { left: number; top: number }>());
   const denied = observed?.failure === 'denied';
-  if (denied && selected) setSelected(undefined);
+  if (props.presented && props.request && handledRequest !== props.request.sequence) {
+    setHandledRequest(props.request.sequence);
+    setSelection(!denied && props.request.instanceId ? { instanceId: props.request.instanceId, fromDetails: true } : undefined);
+  } else if (denied && selection) setSelection(undefined);
+  const fromDetails = selection?.fromDetails === true && Boolean(props.onBackToDetails);
+  useLayoutEffect(() => {
+    if (props.presented && fromDetails && observed?.data && document.activeElement === document.body) {
+      back.current?.focus({ preventScroll: true });
+    }
+  }, [fromDetails, observed?.data, props.presented]);
   useLayoutEffect(() => {
     if (!denied) return;
     outputPositions.current.clear();
@@ -884,7 +905,7 @@ function ProcessesForSession(props: PanelProps) {
     <button type="button" className="chat-processes__open" aria-label={row.name} onClick={event => {
       listTop.current = list.current?.scrollTop ?? 0;
       returnFocus.current = event.currentTarget;
-      setSelected(row.instance_id);
+      setSelection({ instanceId: row.instance_id, fromDetails: false });
       requestAnimationFrame(() => back.current?.focus());
     }}><strong>{row.name}</strong><span>{rowLabel(row)}</span></button>
     {action(row)}<ChevronRight size={12} aria-hidden="true" />
@@ -924,8 +945,10 @@ function ProcessesForSession(props: PanelProps) {
         {observed.data.truncated && <p>Gateway ha limitado el número de procesos de la lista.</p>}
       </div>
       {selected && <div className="chat-processes__detail">
-        <header><button ref={back} className="btn btn--ghost btn--icon" type="button" aria-label="Volver a procesos" onClick={() => {
-          setSelected(undefined);
+        <header><button ref={back} className="btn btn--ghost btn--icon" type="button"
+          aria-label={fromDetails ? 'Volver a Detalles' : 'Volver a procesos'} onClick={() => {
+          setSelection(undefined);
+          if (fromDetails) { props.onBackToDetails?.(); return; }
           requestAnimationFrame(() => {
             if (list.current) list.current.scrollTop = listTop.current;
             (returnFocus.current?.getClientRects().length ? returnFocus.current : list.current)?.focus({ preventScroll: true });

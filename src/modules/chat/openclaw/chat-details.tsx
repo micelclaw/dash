@@ -1,8 +1,9 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
- * e31bbf0 · chat-details-desktop-body.tsx, chat-details-mobile-root.tsx and chat-mobile-people.tsx.
+ * e31bbf0 · chat-details-desktop-body, chat-details-mobile-root, chat-mobile-people
+ * and chat-details-processes (desktop/mobile).
  */
-import { Activity, CalendarClock, ChevronRight, FileText, Folder, Folders, GitPullRequest, History, ListChecks, Share2, Users } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Activity, CalendarClock, ChevronRight, FileText, Folder, Folders, GitPullRequest, History, ListChecks, Share2, Terminal, Users } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ApiError, api } from '@/services/api';
 import { readNativeChatConfiguration, type NativeChatConfiguration } from '@/services/openclaw-react-chat.service';
@@ -19,6 +20,8 @@ import { DetailsPullRequests, MobilePullRequestDetail, MobilePullRequestRow, Pul
   useVisibleDetailsPullRequests, type PullRequest } from './chat-details-pull-requests';
 import { DetailsPublication } from './chat-details-publication';
 import { chatHumanIdentity, ChatSpeakerAvatar } from './chat-speaker-avatar';
+import type { ChatSendScope } from './chat-send-contract';
+import { useDetailsProcessInventory } from './chat-sidebar-session-views';
 import './chat-details.css';
 
 type DetailsProps = {
@@ -33,7 +36,11 @@ type DetailsProps = {
   hasChildRuns?: boolean;
   versions?: ChatVersions;
   outputLeaf?: string | null;
+  opened?: boolean;
   onPresentationChange?: (open: boolean) => void;
+  processScope?: ChatSendScope;
+  processReturn?: string;
+  openProcesses?: (instanceId?: string) => void;
   openPanel?: (panel: SessionPanelSlot, file?: ChatFileEntry) => void;
   openArtifact?: (artifact: ChatArtifactReference) => void;
   openWorkspaceCatalog?: () => void;
@@ -83,8 +90,52 @@ function DetailsSection({ label, aside, children, expanded }: { label: string; a
   </details>;
 }
 
+function DetailsProcesses({ scope, mobile, returnInstance, onOpen }: {
+  scope: ChatSendScope; mobile: boolean; returnInstance?: string; onOpen: (instanceId?: string) => void;
+}) {
+  const { observed, refresh, reading, connected } = useDetailsProcessInventory({ scope, presented: true });
+  const running = observed?.data?.processes.filter(row => row.status === 'running') ?? [];
+  const shown = running.slice(0, mobile ? 2 : 3);
+  const returnRow = useRef<HTMLButtonElement>(null);
+  const openAll = useRef<HTMLButtonElement>(null);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!returnInstance || restored.current) return;
+    const target = returnRow.current ?? openAll.current;
+    if (!target) return;
+    restored.current = true;
+    target.focus({ preventScroll: false });
+  });
+  const content = <>
+    {observed?.failure && connected && <p role="alert">{observed.failure === 'denied' ? 'La sesión ya no permite consultar estos procesos.'
+      : 'No se pudieron consultar los procesos de esta sesión.'}
+      {observed.failure === 'unavailable' && <button className="btn" type="button" disabled={reading} onClick={refresh}>Reintentar</button>}
+    </p>}
+    {shown.length > 0 && <>
+      <div role="list" aria-label="Procesos">
+        {shown.map(row => <div role="listitem" key={row.instance_id}>
+          <button ref={row.instance_id === returnInstance ? returnRow : undefined} type="button"
+            className={mobile ? 'chat-details-mobile-root__entry' : 'chat-details-processes__open'}
+            onClick={() => onOpen(row.instance_id)}>
+            <span className="chat-details-processes__icon" aria-hidden="true"><Terminal size={15} /></span>
+            <span className="chat-details-processes__name" title={row.name}>{row.name}</span>
+            {mobile && <ChevronRight className="chat-details-mobile-root__chevron" aria-hidden="true" />}
+          </button>
+        </div>)}
+      </div>
+      <button ref={openAll} type="button" className="btn chat-details-processes__view-all" onClick={() => onOpen()}>
+        {running.length > shown.length ? `Ver ${running.length - shown.length} más` : 'Ver todos los procesos'}
+      </button>
+    </>}
+  </>;
+  if (!shown.length && (!connected || !observed?.failure)) return null;
+  return mobile ? <DetailsMobileGroup label="Procesos">{content}</DetailsMobileGroup>
+    : <DetailsSection label="Procesos" expanded>{content}</DetailsSection>;
+}
+
 export function ChatDetailsContents({ conversationId, sessionKey, sessionId, presented, related, progress, progressRunning = false,
-  hasChildRuns, openPanel, openArtifact, openWorkspaceCatalog, outputLeaf, openResource, mobile, versions }:
+  hasChildRuns, openPanel, openArtifact, openWorkspaceCatalog, outputLeaf, openResource, mobile, versions,
+  processScope, processReturn, openProcesses }:
   DetailsProps & { mobile?: DetailsMobileRoute }) {
   const [read, setRead] = useState<DetailRead>();
   const [version, setVersion] = useState(0);
@@ -149,6 +200,8 @@ export function ChatDetailsContents({ conversationId, sessionKey, sessionId, pre
   const publicationContent = config && pullRequests && pullRequests.rows.length > 0
     ? <DetailsPullRequests snapshot={pullRequests} conversationId={conversationId} sessionId={sessionId} hide={hidePullRequest} /> : null;
   const ownerMark = people?.owner && <DetailPersonAvatar person={people.owner} />;
+  const processes = presented && !mobile?.pages.length && config && processScope && openProcesses &&
+    <DetailsProcesses scope={processScope} mobile={Boolean(mobile)} returnInstance={processReturn} onOpen={openProcesses} />;
   if (mobile) {
     const sharingEntry = related && people && !people.failed && <DetailsMobileEntry icon={<Share2 />} label="Opciones para compartir"
       metadata={people.members?.length ? 'Compartido' : undefined} action={source => mobile.open('sharing', source)} />;
@@ -196,6 +249,7 @@ export function ChatDetailsContents({ conversationId, sessionKey, sessionId, pre
           {hasChildRuns && openPanel && <DetailsMobileGroup label="Subagentes">
             <DetailsMobileEntry icon={<Users />} label="Subagentes" action={() => openPanel('subagents')} />
           </DetailsMobileGroup>}
+          {processes}
           {openPanel && <DetailsMobileGroup label="Entorno">
             <DetailsMobileEntry icon={<Folder />} label="Espacio de trabajo" action={() => openPanel('workspace')} />
           </DetailsMobileGroup>}
@@ -264,6 +318,7 @@ export function ChatDetailsContents({ conversationId, sessionKey, sessionId, pre
     {config && hasChildRuns && openPanel && <DetailsSection label="Subagentes">
       <button type="button" className="btn" onClick={() => openPanel('subagents')}>Abrir subagentes</button>
     </DetailsSection>}
+    {processes}
     {publicationContent && <DetailsSection label={detailsMobileTitles.pullRequests} expanded>{publicationContent}</DetailsSection>}
     {automations.visible && <DetailsSection label={`Automatizaciones${automations.total === undefined ? '' : ` · ${automations.total}`}`}>
       {automationContent}
@@ -440,14 +495,14 @@ export function ChatDetails(props: DetailsProps) {
 }
 
 function DetailsForSession(props: DetailsProps) {
-  const [opened, setOpened] = useState(false);
   const navigation = useRef(false);
-  const changePresentation = (open: boolean) => { setOpened(open); props.onPresentationChange?.(open); };
+  const changePresentation = (open: boolean) => props.onPresentationChange?.(open);
   const navigate = () => { navigation.current = true; changePresentation(false); };
   const trigger = <button type="button" className="chat-details-toggle" aria-label="Detalles" title="Detalles">
     <ListChecks size={16} aria-hidden="true" />
   </button>;
   const content = <ChatDetailsContents {...props}
+    openProcesses={props.openProcesses && (instanceId => { navigate(); props.openProcesses?.(instanceId); })}
     openPanel={props.openPanel && ((panel, file) => { navigate(); props.openPanel?.(panel, file); })}
     openArtifact={props.openArtifact && (artifact => { navigate(); props.openArtifact?.(artifact); })}
     openWorkspaceCatalog={props.openWorkspaceCatalog && (() => { navigate(); props.openWorkspaceCatalog?.(); })}
@@ -456,7 +511,7 @@ function DetailsForSession(props: DetailsProps) {
     if (navigation.current) event.preventDefault();
     navigation.current = false;
   };
-  return <Popover open={opened && props.presented} onOpenChange={changePresentation}>
+  return <Popover open={Boolean(props.opened && props.presented)} onOpenChange={changePresentation}>
     <PopoverTrigger asChild>{trigger}</PopoverTrigger>
     <PopoverContent className="chat-details chat-details--desktop" align="end" side="bottom" sideOffset={14} aria-label="Detalles"
       onCloseAutoFocus={closeFocus} style={{ width: 'min(300px, calc(100vw - 24px))', padding: '6px 16px',
