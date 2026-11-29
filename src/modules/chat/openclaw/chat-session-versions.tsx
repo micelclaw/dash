@@ -104,7 +104,7 @@ export function ChatVersionsBody({ model }: { model: ChatVersions }) {
     ? 'El cambio no se pudo confirmar. Comprueba la versión activa.' : model.disabled && !model.loading && !model.error
       ? 'Cambiar de versión requiere permiso de administración en Gateway.' : undefined;
   const move = (event: KeyboardEvent<HTMLOListElement>) => {
-    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key) || model.disabled) return;
+    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) return;
     const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]')];
     const index = items.findIndex(item => item === event.target);
     if (index < 0) return;
@@ -112,7 +112,7 @@ export function ChatVersionsBody({ model }: { model: ChatVersions }) {
     const delta = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1;
     const next = items[(index + delta + items.length) % items.length];
     next?.focus();
-    next?.click();
+    if (!model.disabled) next?.click();
   };
   return <div className="chat-session-versions">
     <p className="chat-session-versions__help">Versiones guardadas al retroceder o reparar la conversación. Aquí puedes volver a una versión anterior.</p>
@@ -144,8 +144,7 @@ export function ChatVersionsBody({ model }: { model: ChatVersions }) {
 export function ChatVersionsMenu({ model }: { model: ChatVersions }) {
   if (model.branches.length < 2) return null;
   return <Popover>
-    <PopoverTrigger asChild><button type="button" className="btn btn--ghost btn--icon" aria-label="Versiones"
-      disabled={model.disabled} title={model.disabled ? 'El cambio de versión no está disponible' : 'Versiones'}>
+    <PopoverTrigger asChild><button type="button" className="btn btn--ghost btn--icon" aria-label="Versiones" title="Versiones">
       <History size={16} aria-hidden="true" />
     </button></PopoverTrigger>
     <PopoverContent className="chat-session-versions__popover" align="start" aria-label="Versiones">
