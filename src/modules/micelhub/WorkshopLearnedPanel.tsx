@@ -9,7 +9,7 @@ import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer
 import { SKILL_WORKSHOP_LEARNING_PROMPT } from './workshop-learning-prompt';
 import { useAuthStore } from '@/stores/auth.store';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
-import { diffLines, activityTime, archivedWorkshopSkills, sortWorkshopSkills, undoFor, type Mutation } from './workshop-view-model';
+import { splitFrontmatter, diffLines, activityTime, archivedWorkshopSkills, sortWorkshopSkills, undoFor, type Mutation } from './workshop-view-model';
 import { workshopService as service, type WorkshopAgent, type WorkshopChange, type WorkshopConfig, type WorkshopMode, type WorkshopRead, type WorkshopSnapshot } from './workshop.service';
 
 type Target = { name: string; file: string; version?: string; draft?: string };
@@ -20,7 +20,7 @@ type Tab = 'Instrucciones' | 'Archivos' | 'Historial';
 const tabs: Tab[] = ['Instrucciones', 'Archivos', 'Historial'];
 const collections = { active: 'Activas', drafts: 'Borradores', archived: 'Archivadas', changes: 'Cambios' };
 const text = (error: unknown) => error instanceof Error ? error.message : 'No se pudo leer el Taller.';
-const instructions = (content: string) => content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
+const instructions = (content: string) => splitFrontmatter(content).body;
 
 export function WorkshopLearnedPanel() {
   const [params, setParams] = useSearchParams();
@@ -138,6 +138,7 @@ function AgentWorkshop({ agentId, agentName, mode, requestedSkill, onLearn }: { 
   const [sort, setSort] = useState('uses');
 
   const [target, setTarget] = useState<Target>();
+  const [archivedSummary,setArchivedSummary] = useState<{name: string; version?: string; description?: string}>();
   const [mobileDetail, setMobileDetail] = useState(Boolean(requestedSkill));
   const operationScope = useRef<AbortController | null>(null);
   useEffect(() => () => { operationScope.current?.abort(); }, []);
@@ -293,13 +294,13 @@ function AgentWorkshop({ agentId, agentName, mode, requestedSkill, onLearn }: { 
         {!selectedDraft && canEdit && <button className="mw-button small" disabled={busy} onClick={() => setPending({name:selected.name,kind:selected.version?'restore':'archive',version:selected.version})}>
           {selected.version ? <RotateCcw /> : <Archive />}{selected.version ? 'Restaurar habilidad' : 'Archivar'}</button>}
         {selectedDraft && <span className="mw-badge amber">Borrador pendiente</span>}</div>
-        <p className="mw-detail-desc">{selectedDraft ? 'Propuesta de aprendizaje · '+activityTime(selectedDraft.created_at_ms) : liveSkill?.description}</p>
+        <p className="mw-detail-desc">{selectedDraft ? 'Propuesta de aprendizaje · '+activityTime(selectedDraft.created_at_ms) : liveSkill?.description || (archivedSummary?.name === selected.name && archivedSummary.version === selected.version ? archivedSummary.description : undefined)}</p>
         {!selectedDraft && <div className="mw-detail-meta"><span className="mw-badge">{liveSkill ? 'Aprendida' : 'Archivada'}</span><span><Repeat2 />{liveSkill?.use_count ?? 0} usos{liveSkill?.last_used_at_ms ? ' · '+activityTime(liveSkill.last_used_at_ms) : ''}</span><span>{snapshot?.archived.find(r=>r.name===selected.name)?.versions.length ?? 0} versiones guardadas</span></div>}
         {!selectedDraft && changes.filter(r=>r.skill_name===selected.name).slice(0,1).map(change=><div className="mw-change" key={change.id}><div className="mw-change-text"><strong>{change.actor} · {activityTime(change.created_at_ms)}</strong>{change.summary}</div>
           {canEdit && undoFor(change,snapshot?.archived.find(row=>row.name===change.skill_name)?.versions) && <button className="mw-button quiet small" onClick={()=>setPending(undoFor(change,snapshot?.archived.find(row=>row.name===change.skill_name)?.versions))}><Undo2 />Deshacer</button>}</div>)}
         </div>
         {selectedDraft && <div className="mw-draft-info"><strong>Motivo de la propuesta</strong><br/>{selectedDraft.summary}</div>}
-        <SkillDetail key={collection+':'+(selected.draft ?? selected.name)+':'+revision} initialTab={collection === 'changes' ? 'Historial' : 'Instrucciones'} agentId={agentId} target={selected} setTarget={setTarget} feedError={feedError} hasLive={Boolean(liveSkill)}
+        <SkillDetail key={collection+':'+(selected.draft ?? selected.name)+':'+revision} initialTab={collection === 'changes' ? 'Historial' : 'Instrucciones'} agentId={agentId} target={selected} onSummary={setArchivedSummary} setTarget={setTarget} feedError={feedError} hasLive={Boolean(liveSkill)}
           onMutation={canEdit && !busy ? setPending : undefined} changes={changes.filter(row => row.skill_name === selected.name)} versions={snapshot?.archived.find(row => row.name === selected.name)?.versions ?? []} />
         {selectedDraft && canEdit && <><div className="mw-draft-actions"><button className="mw-button primary" disabled={busy} onClick={()=>setPending({name:selected.name,kind:'apply',draft:selected.draft})}><Check />Aplicar propuesta</button><button className="mw-button" disabled={busy} onClick={()=>setPending({name:selected.name,kind:'discard',draft:selected.draft})}><X />Descartar</button></div>{liveSkill && <p className="mw-draft-footnote">La propuesta se aplicará a la habilidad y conservará su versión anterior.</p>}</>}
       </section>}
@@ -307,8 +308,8 @@ function AgentWorkshop({ agentId, agentName, mode, requestedSkill, onLearn }: { 
   </>;
 }
 
-function SkillDetail({ initialTab, agentId, target, setTarget, changes, versions, feedError, onMutation, hasLive }: {
-  initialTab: Tab; hasLive: boolean; agentId: string; target: Target; setTarget(target: Target): void;
+function SkillDetail({ onSummary, initialTab, agentId, target, setTarget, changes, versions, feedError, onMutation, hasLive }: {
+  onSummary(value: { name: string; version?: string; description?: string }): void; initialTab: Tab; hasLive: boolean; agentId: string; target: Target; setTarget(target: Target): void;
   changes: WorkshopChange[]; versions: WorkshopSnapshot['archived'][number]['versions']; feedError: string; onMutation?(mutation: Mutation): void;
 }) {
   const [compare, setCompare] = useState(true);
@@ -322,12 +323,15 @@ function SkillDetail({ initialTab, agentId, target, setTarget, changes, versions
     const scope = new AbortController();
     const current = { name, file, version, draft };
     void service.skill(agentId, name, { file_path: file, version_id: version, draft_id: draft }, scope.signal).then(data => {
-      if (!scope.signal.aborted) setRead({ target: current, data });
+      if (!scope.signal.aborted) {
+        setRead({ target: current, data });
+        if (!draft && version && file === 'SKILL.md') onSummary({name,version,description:splitFrontmatter(data.content).description});
+      }
     }).catch(error => {
       if (!scope.signal.aborted) setRead({ target: current, error: text(error) });
     });
     return () => scope.abort();
-  }, [agentId, name, file, version, draft]);
+  }, [agentId, name, file, version, draft,onSummary]);
 
   const showComparison = hasLive && Boolean(version || draft) && tab === 'Instrucciones' && compare;
   const current = read?.target.name === name && read.target.file === file && read.target.version === version && read.target.draft === draft ? read : undefined;

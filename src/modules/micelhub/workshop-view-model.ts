@@ -73,3 +73,12 @@ export function diffLines(before: string, after: string): DiffLine[] | null {
   }
   return lines;
 }
+/** SKILL.md frontmatter is shown as the header; the body renders as markdown. */
+export function splitFrontmatter(content: string): { description?: string; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
+  if (!match) {
+    return { body: content };
+  }
+  const description = /^description:\s*(.*)$/m.exec(match[1] ?? "")?.[1]?.trim();
+  return { description, body: content.slice(match[0].length).replace(/^\s*\n/, "") };
+}
