@@ -38,6 +38,10 @@ This is the portable, versioned Codex contract for Dash.
 - Verify claims and state the validation actually run. Require approval for push,
   publishing and external side effects.
 
+## Agentes en pruebas de producto
+
+En el desarrollo habitual, las pruebas de producto usan exclusivamente agentes existentes de Paco (por ejemplo, Francis y Atlas). Ninguna sesión crea agentes de prueba en esa instancia, tampoco mediante el asistente, importación, restauración, clonación, bootstrap o calibración de rendimiento. Para verificar el alta, jerarquías nuevas, la importación o el borrado, usa agentes sintéticos en una prueba aislada. La autorización general de una entrega no concede una excepción.
+
 ## Hitos de desarrollo y GitHub
 
 Cada sesión registra su hito comprobado en un commit y hace push a la rama
