@@ -9,7 +9,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useChatStore } from '@/stores/chat.store';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 import { useChatBoardPresence } from '@/hooks/use-canvas-events';
-import { chatDraftKey, readChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
+import { chatDraftKey, readAvailableChatDraft, writeChatDraft } from '@/lib/chat-composer-draft';
 import { ChatPane } from './chat-pane';
 import { ChatPaneComposer } from './chat-pane-composer';
 import { ChatPaneHeader } from './chat-pane-header';
@@ -573,10 +573,13 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
           if (!user || `${user.id}:${sessionGeneration}` !== scope.principal || !message.sourceMessageId ||
             useChatWorkspaceStore.getState().byConversation[conversationId]?.revoked) return;
           const key = chatDraftKey(user.id, conversationId, '');
-          const draft = readChatDraft(key);
-          if (draft.submission) return;
-          writeChatDraft(key, { ...draft, reply: { messageId: message.sourceMessageId, sessionId: scope.sessionId,
-            senderLabel: message.senderLabel.replace(/[\r\n]+/gu, ' ').trim().slice(0, 120), text: message.text } });
+          const draft = readAvailableChatDraft(key);
+          if (draft?.submission) return;
+          if (!draft || !writeChatDraft(key, { ...draft, reply: { messageId: message.sourceMessageId, sessionId: scope.sessionId,
+            senderLabel: message.senderLabel.replace(/[\r\n]+/gu, ' ').trim().slice(0, 120), text: message.text } })) {
+            toast.error('No se pudo guardar la cita. El borrador anterior se conserva.');
+            return;
+          }
           editorRef.current?.focus();
         } : undefined} /></ChatReaderLinks>}
       composer={<>

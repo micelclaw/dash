@@ -4,7 +4,8 @@
 import { ArrowDown, ArrowUp, Layers, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { toast } from 'sonner';
-import { CHAT_DRAFT_CHANGED, chatDraftKey, readChatDraft, writeChatDraft, type ChatDraft, type ChatDraftReply } from '@/lib/chat-composer-draft';
+import { CHAT_DRAFT_CHANGED, chatDraftKey, emptyChatDraft, readAvailableChatDraft, readChatDraft, writeChatDraft,
+  type ChatDraft, type ChatDraftReply } from '@/lib/chat-composer-draft';
 import { useAuthStore } from '@/stores/auth.store';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import { useChatStore } from '@/stores/chat.store';
@@ -65,13 +66,23 @@ function prependReplyQuote(message: string, reply: ChatDraftReply | undefined) {
   return `> **${label}:**\n${text.split('\n').map(line => `> ${line}`).join('\n')}\n\n${message}`;
 }
 
+function createDraftSnapshotReader(key: string | null) {
+  let last = JSON.stringify(emptyChatDraft);
+  return () => {
+    const current = readAvailableChatDraft(key);
+    if (current) last = JSON.stringify(current);
+    return last;
+  };
+}
+
 function useScopedDraft(key: string | null) {
   const subscribe = useCallback((notify: () => void) => {
     const onChanged = (event: Event) => { if ((event as CustomEvent<string>).detail === key) notify(); };
     window.addEventListener(CHAT_DRAFT_CHANGED, onChanged);
     return () => window.removeEventListener(CHAT_DRAFT_CHANGED, onChanged);
   }, [key]);
-  const raw = useSyncExternalStore(subscribe, () => JSON.stringify(readChatDraft(key)));
+  const snapshot = useMemo(() => createDraftSnapshotReader(key), [key]);
+  const raw = useSyncExternalStore(subscribe, snapshot);
   return useMemo(() => JSON.parse(raw) as ChatDraft, [raw]);
 }
 
@@ -168,9 +179,15 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
   const localCommand = !draft.files.length ? readLocalChatCommand(draft.text, commands) : undefined;
   const commandNotice = commandKey && command?.key === commandKey ? command : undefined;
   const inputHistory = useRef<ChatInputHistoryRound | undefined>(undefined);
+  const draftWriteFailed = () => toast.error('No se pudo guardar el cambio. El borrador anterior se conserva.', { id: 'chat-draft-storage' });
+  const updateStoredDraft = (update: (stored: ChatDraft) => ChatDraft) => {
+    if (!draftKey) return;
+    const stored = readAvailableChatDraft(draftKey);
+    if (!stored || !writeChatDraft(draftKey, update(stored))) draftWriteFailed();
+  };
   const setDraft = (text: string) => {
     inputHistory.current = undefined;
-    if (draftKey) writeChatDraft(draftKey, { ...readChatDraft(draftKey), text });
+    updateStoredDraft(stored => ({ ...stored, text }));
   };
   const delivery = useSyncExternalStore(nativeChatOutbox.subscribe, () => allowed ? nativeChatOutbox.snapshot(scope) : undefined);
   const draftNeedsCleanup = (delivery?.state === 'rejected' || delivery?.state === 'admitted' && delivery.terminal) &&
@@ -257,7 +274,9 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
   };
   const submit = (mode: ChatSendMode) => {
     if (!scope || !draftKey || !presented || !connected || props.readOnly || uploading || !ownsScope()) return;
-    const { text, files, reply: currentReply } = readChatDraft(draftKey);
+    const stored = readAvailableChatDraft(draftKey);
+    if (!stored) { toast.error('No se pudo leer el borrador. Vuelve a intentarlo.'); return; }
+    const { text, files, reply: currentReply } = stored;
     if (!files.length && !text.trim()) return;
     if (mode === 'send' && readChatStopCommand(text, commands)) { runStop(() => setDraft(''), text); return; }
     const companionQuestion = readChatCompanionCommand(text, commands);
@@ -310,8 +329,8 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
           !scope || !draftKey || !commandKey || !historyReady || nativeHistory?.session_id !== scope.sessionId ||
           nativeHistory.session_key !== scope.sessionKey || !ownsScope()) return;
       const editor = event.currentTarget;
-      const before = readChatDraft(draftKey);
-      if (before.submission || before.text !== editor.value) return;
+      const before = readAvailableChatDraft(draftKey);
+      if (!before || before.submission || before.text !== editor.value) return;
       const result = navigateChatInputHistory(commandKey, before.text, inputHistory.current, {
         key: event.key, selectionStart: editor.selectionStart, selectionEnd: editor.selectionEnd,
         altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey,
@@ -337,7 +356,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     reply={reply && <div className="chat-composer__reply" aria-label="Cita para responder">
       <div><strong>En respuesta a {reply.senderLabel}</strong><p>{reply.text}</p></div>
       <button type="button" className="btn btn--ghost btn--icon" aria-label="Quitar cita" disabled={Boolean(draft.submission)} onClick={() => {
-        if (draftKey) writeChatDraft(draftKey, { ...readChatDraft(draftKey), reply: undefined });
+        updateStoredDraft(stored => ({ ...stored, reply: undefined }));
       }}><X size={14} aria-hidden="true" /></button>
     </div>}
     disabledReason={reason} sending={delivery?.state === 'waiting-ack'} preparingAttachments={uploading}
@@ -390,13 +409,20 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
       }}
       onFinal={text => {
         if (!draftKey || voiceOwner.current !== voiceKey || useAuthStore.getState().sessionGeneration !== generation) return;
-        const latest = readChatDraft(draftKey);
+        const latest = readAvailableChatDraft(draftKey);
+        if (!latest) {
+          dictationSelection.current = null;
+          draftWriteFailed();
+          return;
+        }
         const editor = typeof props.editorRef !== 'function' ? props.editorRef?.current : undefined;
         const end = latest.text.length;
         const live = editor?.value === latest.text ? { start: editor.selectionStart, end: editor.selectionEnd } : { start: end, end };
         const insertion = placeComposerDictation(text, dictationSelection.current, { ...live, value: latest.text }, true);
         dictationSelection.current = null;
-        if (!insertion.changed || !writeChatDraft(draftKey, { ...latest, text: insertion.value }) || !editor) return;
+        if (!insertion.changed) return;
+        if (!writeChatDraft(draftKey, { ...latest, text: insertion.value })) { draftWriteFailed(); return; }
+        if (!editor) return;
         requestAnimationFrame(() => {
           if (voiceOwner.current !== voiceKey || !editor.isConnected || editor.value !== insertion.value) return;
           editor.focus({ preventScroll: true });
@@ -418,10 +444,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     }}
     attachmentPreview={<ChatComposerAttachmentList files={draft.files}
       locked={id => Boolean(props.readOnly || draft.submission?.files.includes(id))} onRemove={id => {
-        if (draftKey) {
-          const latest = readChatDraft(draftKey);
-          writeChatDraft(draftKey, { ...latest, files: latest.files.filter(item => item.id !== id) });
-        }
+        updateStoredDraft(stored => ({ ...stored, files: stored.files.filter(item => item.id !== id) }));
       }} />}
     send={submit}
     abort={canStopRun ? stopActiveRun : undefined}
