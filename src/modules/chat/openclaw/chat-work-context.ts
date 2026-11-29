@@ -21,7 +21,7 @@ function captureText(text: string, limit: number): string {
   let value = truncateUtf16Safe(text.trim(), limit);
   for (;;) {
     const excess = JSON.stringify(value).length - limit;
-    if (excess <= 0) return value;
+    if (excess <= 0) return value.trimEnd();
     value = truncateUtf16Safe(value, Math.max(0, value.length - excess));
   }
 }

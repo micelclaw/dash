@@ -31,6 +31,24 @@ test('snapshots escaped Office reference data at submit; an edit keeps that refe
   assert.equal(reads, 1);
 });
 
+test('keeps the normalized Office selection byte-for-byte after restoring the queue', () => {
+  const selection = 'a'.repeat(637) + ' ' + 'b'.repeat(20);
+  const item = captureOrdinaryChatSend({ getWorkContext: () => ({
+    page: 'office', selection, detail: { revision: 'v1', range: '0:658' },
+  }) }, scope, { ...input, id: '35133333-ba21-4a56-930e-01561d6ec72e' })!;
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+    removeItem: (key: string) => { stored.delete(key); },
+  };
+  assert.equal(createChatTurnQueue(storage).enqueue(scope, item), true);
+  const restored = createChatTurnQueue(storage).read(scope)[0].item.workContext;
+  assert.deepEqual(restored, item.workContext);
+  assert.equal(restored?.selection, 'a'.repeat(637));
+  assert.equal(restored?.detail?.range, '0:658');
+});
+
 test('only the matching receipt admits input in the same incarnation and actor', () => {
   const item = captureOrdinaryChatSend({}, scope, input)!;
   const accepted = { conversation_id: conversationId, client_temp_id: item.id, gateway_run_id: item.id,
