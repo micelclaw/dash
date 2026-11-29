@@ -37,15 +37,17 @@ export function useChatWorkContext() {
     // publication at confirmation, even before another composer render.
     const office = visibleOffice;
     const note = visibleNote;
-    const search = new URLSearchParams(location.search);
-    if (office && active === office.owner && location.pathname === `/app/${office.provider}` &&
+    const current = window.location;
+    const search = new URLSearchParams(current.search);
+    if (office && active === office.owner && current.pathname === `/app/${office.provider}` &&
         search.get('file') === office.fileId) return office.context;
-    if (!context.moduleId) return undefined;
-    if (context.moduleId === 'notes') {
-      if (note && note.owner === active && search.get('id') === note.id) {
-        return { page: 'notes', title: note.title, file: note.id, detail: { itemType: 'note' } };
-      }
+    if (current.pathname === '/notes' && note && note.owner === active && search.get('id') === note.id) {
+      return { page: 'notes', title: note.title, file: note.id, detail: { itemType: 'note' } };
     }
+    // The browser location can change before the router commits a new
+    // render. The previous module's context must not cross that boundary.
+    if (current.pathname !== location.pathname || current.search !== location.search) return undefined;
+    if (!context.moduleId) return undefined;
     const item = context.activeItem;
     const officeType = context.moduleId === 'office' && typeof context.editorContext?.documentType === 'string'
       ? context.editorContext.documentType : undefined;
