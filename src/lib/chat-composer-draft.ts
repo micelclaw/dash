@@ -64,10 +64,11 @@ export function confirmChatDraft(owner: string, conversation: string, submission
   });
 }
 
-export function restoreRejectedChatDraft(owner: string, conversation: string, submissionId: string): boolean {
+export function restoreRejectedChatDraft(owner: string, conversation: string, submissionId: string, nativeSessionId?: string): boolean {
   const key = chatDraftKey(owner, conversation, '');
   const current = readChatDraft(key);
-  if (current.submission?.id !== submissionId) return false;
+  if (current.submission?.id !== submissionId ||
+      nativeSessionId !== undefined && current.submission.nativeSessionId !== nativeSessionId) return false;
   return writeChatDraft(key, { text: current.text, files: current.files, reply: current.reply });
 }
 

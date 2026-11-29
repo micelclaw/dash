@@ -82,7 +82,7 @@ export const nativeChatOutbox = createChatOutboxAdmissions({
   onRejected(item) {
     const actor = useAuthStore.getState().user;
     if (!actor || !authorizedScope(item.scope)) return;
-    restoreRejectedChatDraft(actor.id, item.scope.conversationId, item.id);
+    restoreRejectedChatDraft(actor.id, item.scope.conversationId, item.id, item.scope.sessionId);
     nativeChatQueue.hold(item.scope, item.id, crypto.randomUUID());
     scopes.delete(item.id);
   },
@@ -158,7 +158,7 @@ function submitItem(item: ChatQueueItem, scope: ChatSendScope, draft?: ChatDraft
     if (previous && previous.item.id !== item.id) scopes.delete(previous.item.id);
     return true;
   }
-  if (persisted && actorId) restoreRejectedChatDraft(actorId, scope.conversationId, item.id);
+  if (persisted && actorId) restoreRejectedChatDraft(actorId, scope.conversationId, item.id, scope.sessionId);
   scopes.delete(item.id);
   return false;
 }
@@ -229,6 +229,9 @@ export async function recoverNativeChatSubmission(scope: ChatSendScope, draft: C
   const actor = useAuthStore.getState().user;
   if (!actor || !authorizedScope(scope) || draft.nativeSessionId !== scope.sessionId) return false;
   const current = nativeChatOutbox.snapshot(scope);
+  if (current?.state === 'rejected' && current.item.id === draft.id) {
+    return restoreRejectedChatDraft(actor.id, scope.conversationId, draft.id, scope.sessionId);
+  }
   if (current?.state === 'admitted' && current.item.id === draft.id) {
     const cleaned = confirmChatDraft(actor.id, scope.conversationId, draft.id, scope.sessionId);
     return current.terminal ? cleaned : await nativeChatOutbox.reconcile(scope) || cleaned;
@@ -245,6 +248,10 @@ export function observePendingNativeTurn(scope: ChatSendScope) {
   if (!actor || !authorizedScope(scope)) return;
   const delivery = nativeChatOutbox.snapshot(scope);
   if (delivery) {
+    if (delivery.state === 'rejected') {
+      restoreRejectedChatDraft(actor.id, scope.conversationId, delivery.item.id, scope.sessionId);
+      return;
+    }
     if (delivery.state === 'admitted') confirmChatDraft(actor.id, scope.conversationId, delivery.item.id, scope.sessionId);
     void nativeChatOutbox.reconcile(scope, true);
     return;
