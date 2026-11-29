@@ -100,9 +100,22 @@ export type SessionMcpCatalog = {
 export type SessionMcpChange =
   ({ kind: 'server'; server: string; expected: boolean | null } |
    { kind: 'tool'; server: string; tool: string; expected: boolean }) & { blocked: boolean };
+
+function validMcpServer(row: SessionMcpCatalog['servers'][number]) {
+  return row && typeof row.server === 'string' && row.server.trim() !== '' &&
+    typeof row.configured === 'boolean' && (row.override === null || typeof row.override === 'boolean') &&
+    (row.catalogIssue === undefined || ['pending', 'stale', 'error'].includes(row.catalogIssue)) &&
+    Array.isArray(row.tools) && row.tools.every(tool => tool && typeof tool.tool === 'string' && tool.tool.trim() !== '' &&
+      typeof tool.offered === 'boolean' && typeof tool.blocked === 'boolean') &&
+    new Set(row.tools.map(tool => tool.tool)).size === row.tools.length;
+}
+
 export async function readSessionMcpCatalog(target: SessionTarget, signal: AbortSignal) {
   const catalog = await readObservedToolPolicy<SessionMcpCatalog>('/tool-policy/mcp', target, signal);
-  if (!Array.isArray(catalog.servers)) throw new Error('SESSION_MCP_CATALOG_INVALID');
+  if (!Array.isArray(catalog.servers) || !catalog.servers.every(validMcpServer) ||
+      new Set(catalog.servers.map(row => row.server)).size !== catalog.servers.length) {
+    throw new Error('SESSION_MCP_CATALOG_INVALID');
+  }
   return catalog;
 }
 export type SessionMcpDiscovery = { catalog: SessionMcpCatalog; discoveryIssue?: 'unconfirmed' | 'runtime-unavailable' };
