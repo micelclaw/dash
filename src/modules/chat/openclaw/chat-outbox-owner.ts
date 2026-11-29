@@ -68,6 +68,12 @@ export const nativeChatQueue = createChatTurnQueue(typeof window === 'undefined'
   removeItem: key => sessionStorage.removeItem(key),
 }, operation => toast.error(operation === 'read'
   ? 'No se pudo consultar la cola de mensajes.' : 'No se pudo guardar la cola de mensajes.'));
+function applyQueuedReceipt(item: ChatQueueItem, state: 'admitted' | 'rejected') {
+  if (item.action !== 'queue') return false;
+  return state === 'admitted' ? nativeChatQueue.remove(item.scope, item.id, true)
+    : nativeChatQueue.hold(item.scope, item.id, crypto.randomUUID());
+}
+
 export const nativeChatOutbox = createChatOutboxAdmissions({
   deadlineMs: 10000,
   reserve: reservePending,
@@ -76,14 +82,14 @@ export const nativeChatOutbox = createChatOutboxAdmissions({
     const actor = useAuthStore.getState().user;
     if (actor && item.scope.principal === currentPrincipal()) {
       confirmChatDraft(actor.id, item.scope.conversationId, item.id, item.scope.sessionId);
-      if (item.action === 'queue') nativeChatQueue.remove(item.scope, item.id, true);
+      applyQueuedReceipt(item, 'admitted');
     }
   },
   onRejected(item) {
     const actor = useAuthStore.getState().user;
     if (!actor || !authorizedScope(item.scope)) return;
     restoreRejectedChatDraft(actor.id, item.scope.conversationId, item.id, item.scope.sessionId);
-    nativeChatQueue.hold(item.scope, item.id, crypto.randomUUID());
+    applyQueuedReceipt(item, 'rejected');
     scopes.delete(item.id);
   },
   onRecoveredTerminal(item, admission) {
@@ -202,6 +208,11 @@ export async function reconcileQueuedNativeTurn(scope: ChatSendScope, id: string
   if (!authorizedScope(scope)) return false;
   const queued = nativeChatQueue.read(scope).find(row => row.item.id === id && row.state === 'pending');
   if (!queued) return false;
+  const delivery = nativeChatOutbox.snapshot(scope);
+  if (delivery?.item.id === id && (delivery.state === 'admitted' || delivery.state === 'rejected')) {
+    const updated = applyQueuedReceipt(delivery.item, delivery.state);
+    return delivery.state === 'rejected' || delivery.terminal ? updated : await nativeChatOutbox.reconcile(scope) || updated;
+  }
   if (nativeChatOutbox.restore(queued.item, scope)) scopes.set(id, scope);
   if (nativeChatOutbox.snapshot(scope)?.item.id !== id) return false;
   return nativeChatOutbox.reconcile(scope);
@@ -248,6 +259,7 @@ export function observePendingNativeTurn(scope: ChatSendScope) {
   if (!actor || !authorizedScope(scope)) return;
   const delivery = nativeChatOutbox.snapshot(scope);
   if (delivery) {
+    if (delivery.state === 'admitted' || delivery.state === 'rejected') applyQueuedReceipt(delivery.item, delivery.state);
     if (delivery.state === 'rejected') {
       restoreRejectedChatDraft(actor.id, scope.conversationId, delivery.item.id, scope.sessionId);
       return;
@@ -258,6 +270,11 @@ export function observePendingNativeTurn(scope: ChatSendScope) {
   }
   const pending = readPending(scope);
   if (!pending) {
+    const queued = nativeChatQueue.read(scope)[0];
+    if (queued?.state === 'pending') {
+      void reconcileQueuedNativeTurn(scope, queued.item.id);
+      return;
+    }
     const draft = readChatDraft(chatDraftKey(actor.id, scope.conversationId, '')).submission;
     if (draft) void recoverNativeChatSubmission(scope, draft);
     return;

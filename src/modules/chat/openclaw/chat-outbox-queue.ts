@@ -177,9 +177,8 @@ export function createChatTurnQueue(
     },
     hold(scope: ChatSendScope, id: string, retryId = id) {
       const rows = readForUpdate(scope);
-      if (rows?.some(row => row.item.id === id && row.state !== 'held')) {
-        publish(scope, rows.map(row => row.item.id === id ? { ...row, item: { ...row.item, id: retryId }, state: 'held' } : row));
-      }
+      if (!rows?.some(row => row.item.id === id && row.state !== 'held')) return false;
+      return publish(scope, rows.map(row => row.item.id === id ? { ...row, item: { ...row.item, id: retryId }, state: 'held' } : row));
     },
     forget(scope: ChatSendScope) { edits.delete(storageKey(scope)); publish(scope, empty, true); },
     clearMemory() { edits.clear(); lanes.clear(); listeners.forEach(listener => listener()); },
