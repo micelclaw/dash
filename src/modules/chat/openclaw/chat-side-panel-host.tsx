@@ -4,7 +4,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, Bot, FileText, GitCompare, Globe, LayoutDashboard, Layers, Link2, Maximize2, MessageCircle, Minimize2, MonitorCog, MoreHorizontal, PanelRight, Plus, Terminal, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAuthStore } from '@/stores/auth.store';
 import type { ChatArtifactReference, ChatFileEntry, ChatFilePreview } from '@/services/openclaw-chat-files.service';
 import { ChatFilesPanel, type ReviewFileAction } from './chat-files-panel';
@@ -87,9 +87,10 @@ type Props = {
   narrow: boolean;
   assistantName?: string;
   close: () => void;
-  onTabClose?: (slot: Slot) => boolean | void;
+  onTabClose?: (slot: Slot, wasActive: boolean) => boolean | void;
   onBackToProcessDetails?: (instanceId: string, lastPanel: boolean) => void;
   viewMode: ViewMode;
+  conversationInSide?: boolean;
   changeViewMode: (mode: ViewMode) => void;
   dock: 'left' | 'right' | 'bottom';
   changeDock: (dock: 'left' | 'right' | 'bottom') => void;
@@ -109,7 +110,7 @@ export function ChatSidePanelHost(props: Props) {
   return <PanelsForScope key={storageKey} storageKey={storageKey} {...props} />;
 }
 
-function PanelsForScope({ storageKey, scope, instance, presented, narrow, assistantName, epoch, close, onTabClose, onBackToProcessDetails, readOnly, onAttach, request, contextRevision, boardDefault, canSaveBoardDefault, startAtBoard, viewMode,
+function PanelsForScope({ storageKey, scope, instance, presented, narrow, assistantName, epoch, close, onTabClose, onBackToProcessDetails, readOnly, onAttach, request, contextRevision, boardDefault, canSaveBoardDefault, startAtBoard, viewMode, conversationInSide,
   changeViewMode, dock, changeDock, legacySelection }:
   Props & { storageKey: string }) {
   const id = useId();
@@ -220,7 +221,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       setEpochView(previous => previous + 1);
       saveLayout(storageKey, next);
       if (remaining) {
-        const restored = onTabClose?.(slot);
+        const restored = onTabClose?.(slot, current.active === slot);
         if (!remaining.length && narrow) close();
         else if (!restored) requestAnimationFrame(() => {
           (next.active ? document.getElementById(`${id}-tab-${next.active}`) : launcherHeading.current)?.focus({ preventScroll: true });
@@ -260,7 +261,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     const remaining = current.slots.filter(slot => !closing.includes(slot));
     let restored = false;
     for (const slot of closing) {
-      const restoredBySlot = onTabClose?.(slot);
+      const restoredBySlot = onTabClose?.(slot, current.active === slot);
       restored ||= Boolean(restoredBySlot);
     }
     if (closing.includes('detail')) setOutput(undefined);
@@ -297,7 +298,7 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     const remaining = current.slots.filter(value => value !== slot);
     const active = current.active === slot ? remaining[index] ?? remaining[index - 1] ?? null : current.active;
     select({ slots: remaining, active });
-    const restored = onTabClose?.(slot);
+    const restored = onTabClose?.(slot, current.active === slot);
     if (narrow && !remaining.length && !newTab) close();
     if (!narrow && restoreFocus && !remaining.length && !restored) requestAnimationFrame(() => launcherHeading.current?.focus({ preventScroll: true }));
     return true;
@@ -343,10 +344,14 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
             <ArrowLeftRight size={15} aria-hidden="true" />
             {viewMode === 'promoted' ? 'Devolver la conversación al centro' : 'Mover el panel al centro'}
           </DropdownMenuItem>}
-          {state.slots.length > 0 && <DropdownMenuItem disabled={state.slots.includes('companion') && Boolean(readOnly || companion.disabled)}
-            onSelect={() => void closeAllTabs()}>
-            <X size={14} aria-hidden="true" />Cerrar todas las pestañas
-          </DropdownMenuItem>}
+          {state.slots.length > 0 && <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={state.slots.includes('companion') && Boolean(readOnly || companion.disabled)}
+              onSelect={() => void closeAllTabs()}>
+              <X size={14} aria-hidden="true" />
+              {conversationInSide ? 'Cerrar las demás pestañas' : 'Cerrar todas las pestañas'}
+            </DropdownMenuItem>
+          </>}
         </DropdownMenuContent>
       </DropdownMenu>}
       {!narrow && <button type="button" className="btn btn--ghost btn--icon side-panel__frame-action"

@@ -297,7 +297,8 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
           setDesktopInspector(scope.sessionId);
         }
       }}
-      onTabClose={slot => {
+      onTabClose={(slot, wasActive) => {
+        if (wasActive && frame.panelMode) setFrame({ panelMode: undefined, expandedFrom: undefined });
         if (slot === 'companion' && companionKey && panelRequest?.companionLaunchId) {
           retireCompanionLaunch(companionKey, panelRequest.companionLaunchId);
         }
@@ -317,6 +318,7 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
         }
       }}
       viewMode={expanded ? 'expanded' : resourceMain ? 'promoted' : 'split'}
+      conversationInSide={resourceMain || expanded && frame.expandedFrom === 'promoted'}
       changeViewMode={panelMode => setFrame(panelMode === 'expanded'
         ? { panelMode, expandedFrom: resourceMain ? 'promoted' : undefined }
         : { panelMode: panelMode === 'promoted' || (expanded && frame.expandedFrom === 'promoted') ? 'promoted' : undefined,
