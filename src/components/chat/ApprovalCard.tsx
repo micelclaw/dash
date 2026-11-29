@@ -16,6 +16,8 @@ import { useSecurityStore } from '@/stores/security.store';
 import { useChatStore } from '@/stores/chat.store';
 import { ApiError } from '@/services/api';
 
+type ApprovalDecision = 'allow_once' | 'allow_session' | 'allow_persistent_rule';
+
 const staleDecisionCodes = new Set([
   'SECURITY_POLICY_CHANGED', 'GUARD_APPROVAL_STALE', 'PROTECTED_FLOOR_CHANGED', 'CANONICAL_REQUEST_CHANGED',
 ]);
@@ -28,8 +30,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
 }) {
   const [loading, setLoading] = useState(false);
   const [credentialInput, setCredentialInput] = useState('');
-  const [showCredentialInput, setShowCredentialInput] = useState(false);
-  const [pendingDecision, setPendingDecision] = useState<'allow_once' | 'allow_session' | 'allow_persistent_rule' | null>(null);
+  const [pendingDecision, setPendingDecision] = useState<ApprovalDecision | null>(null);
   const [error, setError] = useState('');
   const [decisionBlocked, setDecisionBlocked] = useState(false);
   const inFlight = useRef(false);
@@ -53,6 +54,9 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
   const canAllowOnce = compatibilityDecisions || offeredDecisions.has('allow-once');
   const canAllowAlways = offeredDecisions.has('allow-always');
   const canDeny = compatibilityDecisions || offeredDecisions.has('deny');
+  const alwaysDecision = authority === 'openclaw_exec' ? 'allow_persistent_rule' : 'allow_session';
+  const isDecisionOffered = (decision: ApprovalDecision) =>
+    decision === 'allow_once' ? canAllowOnce : canAllowAlways && decision === alwaysDecision;
   const risk = approval.risk ?? (isL3 ? 'critical' : approval.level === 2 ? 'medium' : 'low');
   const protectedCategoryLabels: Record<string, string> = {
     secrets_credentials: 'Secretos y credenciales',
@@ -75,6 +79,12 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
   const secondsLeft = Math.max(0, Math.ceil((expiresAt.getTime() - now.getTime()) / 1000));
   const minutesLeft = Math.ceil(secondsLeft / 60);
   const isExpired = secondsLeft <= 0 && isPending;
+  const showCredentialInput = pendingDecision !== null && isPending && !isExpired && isL3
+    && isDecisionOffered(pendingDecision);
+  if (pendingDecision !== null && !showCredentialInput) {
+    setPendingDecision(null);
+    setCredentialInput('');
+  }
 
   const statusColor = {
     pending: 'var(--amber)',
@@ -102,30 +112,32 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
     executed: 'Ejecutada',
   }[approval.status];
 
-  const handleApprove = async (decision: 'allow_once' | 'allow_session' | 'allow_persistent_rule' = 'allow_once') => {
-    if (actionsBlocked || inFlight.current || !isPending || isExpired) return;
-    if (isL3 && !showCredentialInput) {
-      setPendingDecision(decision);
-      setShowCredentialInput(true);
-      return;
+  const handleApprove = async (decision: ApprovalDecision) => {
+    if (actionsBlocked || inFlight.current || !isPending || Date.now() >= expiresAt.getTime() || !isDecisionOffered(decision)) return;
+    if (isL3) {
+      if (pendingDecision !== decision) {
+        setCredentialInput('');
+        setPendingDecision(decision);
+        return;
+      }
+      if (!credentialInput) return;
     }
-    const effectiveDecision = pendingDecision ?? decision;
     inFlight.current = true;
     setError('');
     setLoading(true);
     let terminal = false;
     try {
-      const resolved = await approveApproval(approval.id, isL3 ? credentialInput : undefined, effectiveDecision);
+      const resolved = await approveApproval(approval.id, isL3 ? credentialInput : undefined, decision);
       if (resolved.status !== 'pending') {
         terminal = true;
         updateApprovalStatus(approval.id, resolved.status, resolved.resolution);
       }
       setPendingDecision(null);
+      setCredentialInput('');
     } catch (e: unknown) {
       const code = e instanceof ApiError ? e.code : e instanceof Error ? e.message : 'Error';
       if (staleDecisionCodes.has(code)) {
         setDecisionBlocked(true);
-        setShowCredentialInput(false);
         setCredentialInput('');
         setPendingDecision(null);
       }
@@ -154,7 +166,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
   };
 
   const handleReject = async () => {
-    if (actionsBlocked || inFlight.current || !isPending || isExpired) return;
+    if (actionsBlocked || inFlight.current || !isPending || Date.now() >= expiresAt.getTime() || !canDeny) return;
     inFlight.current = true;
     setError('');
     setLoading(true);
@@ -279,7 +291,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
                   fontSize: '0.875rem',
                   width: 200,
                 }}
-                onKeyDown={(e) => { if (e.key === 'Enter') void handleApprove(pendingDecision ?? 'allow_once'); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && pendingDecision) void handleApprove(pendingDecision); }}
               />
             )}
             {error && (
@@ -288,7 +300,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {showCredentialInput ? (
                 <button
-                  onClick={() => void handleApprove(pendingDecision ?? 'allow_once')}
+                  onClick={() => { if (pendingDecision) void handleApprove(pendingDecision); }}
                   disabled={loading || !credentialInput}
                   style={{
                     padding: '6px 16px', borderRadius: 'var(--radius-md)', border: 'none',
@@ -314,7 +326,7 @@ export function ApprovalCard({ approval, onDecisionSettled, readOnly = false, re
                   )}
                   {canAllowAlways && (
                     <button
-                      onClick={() => void handleApprove(authority === 'openclaw_exec' ? 'allow_persistent_rule' : 'allow_session')}
+                      onClick={() => void handleApprove(alwaysDecision)}
                       disabled={loading}
                       style={{ padding: '6px 16px', borderRadius: 'var(--radius-md)', border: '1px solid #22c55e', background: 'transparent', color: '#22c55e', fontWeight: 600, fontSize: '0.8125rem', cursor: loading ? 'wait' : 'pointer', opacity: loading ? 0.6 : 1 }}
                     >
