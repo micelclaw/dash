@@ -6,6 +6,7 @@ import { Check, ChevronDown, ChevronRight, Circle, Clock3, ListChecks, LoaderCir
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
 import { useToolVisibility } from '@/hooks/use-tool-visibility';
+import { ApiError } from '@/services/api';
 import { changeChatProgress, type ChatProgressCard, type ChatProgressObservation } from '@/services/openclaw-react-chat.service';
 import { useAuthStore } from '@/stores/auth.store';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
@@ -26,7 +27,8 @@ export function useChatSessionProgress(scope: ChatSendScope | undefined, stamp: 
   const { transcript, setTranscriptView } = useToolVisibility();
   const [hidden, setHidden] = useState<string>();
   const [version, setVersion] = useState(0);
-  const [observation, setObservation] = useState<{ key: string; stamp: string; version: number; data?: ChatProgressObservation; error?: true }>();
+  const [observation, setObservation] = useState<{ key: string; stamp: string; version: number;
+    data?: ChatProgressObservation; error?: 'denied' | 'failed' }>();
   const [command, setCommand] = useState<ProgressAction>();
   const writeOwner = useRef<string | undefined>(undefined);
   const retry = () => setVersion(value => value + 1);
@@ -47,8 +49,12 @@ export function useChatSessionProgress(scope: ChatSendScope | undefined, stamp: 
       if (!data.card) setHidden(previous => previous === key ? undefined : previous);
       setCommand(previous => previous?.key === key && previous.state !== 'sending' && data.card?.revision !== previous.revision
         ? undefined : previous);
-    }, () => {
-      if (!retired) setObservation(previous => ({ key, stamp, version, data: previous?.key === key ? previous.data : undefined, error: true }));
+    }, error => {
+      if (retired) return;
+      const denied = error instanceof ApiError && ([401, 403, 404, 409, 410].includes(error.status ?? 0)
+        || error.code === 'NATIVE_PROGRESS_TARGET_MISMATCH');
+      setObservation(previous => ({ key, stamp, version, error: denied ? 'denied' : 'failed',
+        data: !denied && previous?.key === key ? previous.data : undefined }));
     });
     return () => { retired = true; };
   }, [connected, conversationId, key, presented, principal, sessionId, sessionKey, stamp, version]);
@@ -97,7 +103,7 @@ export function useChatSessionProgress(scope: ChatSendScope | undefined, stamp: 
     setTranscriptView('progress', !transcript.progress);
     if (!transcript.progress) setHidden(undefined);
   };
-  return { card, error: current?.error === true, connected, pending: pending?.state, canClear, canRefresh, available,
+  return { card, error: current?.error !== undefined, denied: current?.error === 'denied', connected, pending: pending?.state, canClear, canRefresh, available,
     check, act, shown: transcript.progress, setShown, showInline: transcript.progress && hidden !== key, hide: () => setHidden(key),
     collapsed: transcript.collapseProgress, toggleCollapsed: () => setTranscriptView('collapseProgress', !transcript.collapseProgress) };
 }
@@ -152,7 +158,8 @@ export function ChatProgressDetails({ model, running }: { model: ChatProgressMod
     {model.pending === 'sending' && <p role="status">Enviando la acción al Gateway…</p>}
     {model.pending === 'accepted' && <p role="status">Esperando el estado actualizado de la tarjeta…</p>}
     {(model.pending === 'uncertain' || model.error) && <div role="status" className="task-progress-details__notice">
-      <span>{model.pending === 'uncertain' ? 'Consulta el estado antes de repetir la acción.' : 'No se pudo consultar el progreso.'}</span>
+      <span>{model.denied ? 'El progreso ya no está disponible para esta sesión.'
+        : model.pending === 'uncertain' ? 'Consulta el estado antes de repetir la acción.' : 'No se pudo consultar el progreso.'}</span>
       <button type="button" className="btn" onClick={model.check}>Volver a consultar</button>
     </div>}
     {card && !running && <p className="task-progress-details__activity">{model.connected ? 'Sin trabajo activo' : 'Sin conexión'}</p>}
