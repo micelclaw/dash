@@ -27,6 +27,7 @@ export function useWorkspaceBrowserLive({ chat, resourceId, paneVisible, onObser
   const [controls, setControls] = useState<BrowserControls | null>(null); const [busy, setBusy] = useState(false);
   const operation = useRef<object | undefined>(undefined);
   const pageUrlRef = useRef('');
+  const pageRevision = useRef(0);
   const connection = useRef<Connection | null>(null); const objectUrl = useRef(''); const frame = useRef(0); const host = useRef<HTMLDivElement>(null);
   const disconnect = useCallback(() => {
     connection.current?.close(); connection.current = null;
@@ -101,7 +102,10 @@ export function useWorkspaceBrowserLive({ chat, resourceId, paneVisible, onObser
           frame.current = meta.frame_id;
           const nextUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
           const previous = objectUrl.current; objectUrl.current = nextUrl; setImage(nextUrl);
-          if (pageUrlRef.current !== pageUrl.href) setControls(null);
+          if (pageUrlRef.current !== pageUrl.href) {
+            pageRevision.current++;
+            setControls(null);
+          }
           pageUrlRef.current = pageUrl.href; setUrl(pageUrl.href);
           if (previous) URL.revokeObjectURL(previous);
         } catch { fail('La imagen recibida no es válida. Vuelve a conectar.'); }
@@ -120,12 +124,26 @@ export function useWorkspaceBrowserLive({ chat, resourceId, paneVisible, onObser
     if (!id || !projection.current || !frame.current || operation.current) return;
     const epoch = useChatWorkspaceStore.getState().byConversation[chat]?.epoch;
     const request = {};
+    const requestedPage = pageRevision.current;
     operation.current = request;
     const same = () => generation === useAuthStore.getState().sessionGeneration && epoch === useChatWorkspaceStore.getState().byConversation[chat]?.epoch &&
       connection.current?.leaseId === id && operation.current === request;
+    const samePage = () => same() && pageRevision.current === requestedPage;
     setBusy(true);
-    try { if (action) { await browserViewService.action(chat, id, action); if (same()) setControls(null); } else { const value = await browserViewService.controls(chat, id, frame.current); if (same()) setControls(value); } }
-    catch (error) { if (same()) { setControls(null); setNotice(error instanceof Error ? error.message : 'La página cambió. Actualiza sus controles.'); } }
+    try {
+      if (action) {
+        await browserViewService.action(chat, id, action);
+        if (samePage()) setControls(null);
+      } else {
+        const value = await browserViewService.controls(chat, id, frame.current);
+        if (samePage() && new URL(value.url).href === pageUrlRef.current) setControls(value);
+      }
+    } catch (error) {
+      if (samePage()) {
+        setControls(null);
+        setNotice(error instanceof Error ? error.message : 'La página cambió. Actualiza sus controles.');
+      }
+    }
     finally { if (same()) { operation.current = undefined; setBusy(false); } }
   };
   return { host, visible, status, notice, image, url, capabilities, controls, busy, connect, disconnect, perform };
