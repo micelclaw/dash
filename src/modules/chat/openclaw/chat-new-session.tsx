@@ -169,7 +169,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const dictationSelection = useRef<{ start: number; end: number; value: string } | null>(null);
   const dictationCaret = useRef<{ value: string; caret: number } | undefined>(undefined);
   const [voice, setVoice] = useState<{ agent: string; phase: DictationPhase }>();
-  const visibleRoster = roster.filter(item => item.role !== 'slack_meeting');
+  const visibleRoster = roster.filter(item => item.role !== 'slack_meeting' && item.native_agent_id);
   const directedAgent = findNativeChatAgent(visibleRoster, nativeAgent);
   const choice = agent ? visibleRoster.find(item => item.name === agent)?.name ?? ''
     : nativeAgent ? directedAgent?.name ?? ''
@@ -332,7 +332,9 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     const target: PreparationRecord = existing ? { ...existing, control, thinking: reviewThinking ? undefined : existing.thinking }
       : { principal, conversationId: crypto.randomUUID(), initialAgent: choice, control,
         model: stagedModel, account: stagedAccount, thinking: stagedThinking, plusSection };
-    if (!target.initialAgent || !visibleRoster.some(row => row.name === target.initialAgent) || preparation.current || scope || !userId) return;
+    const nativeAgentId = visibleRoster.find(row => row.name === target.initialAgent)?.native_agent_id;
+    if (!nativeAgentId || preparation.current || scope || !userId) return;
+    const expectedSessionKey = `agent:${nativeAgentId}:webchat:${target.conversationId}`;
     const prompt = control === 'send' ? previewText.current.trim() : undefined;
     const context = control === 'send' ? getWorkContext() : undefined;
     const workContext = context ? captureChatWorkContext(context) : undefined;
@@ -351,6 +353,9 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         target.model, target.thinking, target.account?.authProfileId);
       const actor = useAuthStore.getState();
       if (abort.signal.aborted || `${actor.user?.id}:${actor.sessionGeneration}` !== principal) return;
+      if (next.session_key !== expectedSessionKey) {
+        throw new ApiError('NATIVE_CHAT_TARGET_MISMATCH', 'La sesión preparada no corresponde al agente elegido.');
+      }
       const prepared = { principal, conversationId: target.conversationId, sessionId: next.session_id,
         sessionKey: next.session_key, initialAgent: target.initialAgent, model: target.model };
       rememberPreparation(storageKey, prepared);
@@ -391,6 +396,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
             ? 'Gateway no respondió al consultar la conversación. Puedes volver a comprobarla. El borrador se conserva.'
           : error instanceof ApiError && error.code === 'CORE_CHAT_INITIAL_MODEL_UNCONFIRMED'
             ? 'La sesión no confirma el modelo elegido. Tu mensaje sigue en el borrador.'
+          : error instanceof ApiError && error.code === 'NATIVE_CHAT_TARGET_MISMATCH'
+            ? 'La respuesta no confirma la sesión del agente elegido. Tu mensaje sigue en el borrador.'
           : error instanceof ApiError && error.status === 403 ? 'No tienes acceso a ese agente.'
             : 'No se pudo confirmar la sesión. Volver a comprobar conserva la misma conversación.');
       }
