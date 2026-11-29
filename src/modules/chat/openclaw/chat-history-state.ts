@@ -121,7 +121,12 @@ export function createChatHistoryOwner(route: ChatHistoryRoute, read: HistoryRea
     const reject = (error: unknown) => {
       if (!ownsRequest()) return;
       active = undefined;
-      publish(failedRead(error) ? { phase: 'denied' } : { phase: 'failed', snapshot: state.snapshot, pending: uncertainty });
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      if (failedRead(error)) publish({ phase: 'denied' });
+      else if (code === 'NATIVE_CHAT_SESSION_UNAVAILABLE' || code === 'NATIVE_CHAT_TARGET_MISMATCH') {
+        extended = false;
+        publish({ phase: 'failed' });
+      } else publish({ phase: 'failed', snapshot: state.snapshot, pending: uncertainty });
       if (refreshAfterRead) refresh();
     };
     void read(route.conversationId, request.signal).then(accept).catch(async (error: unknown) => {
