@@ -51,9 +51,12 @@ const ChatHtmlPreview = lazy(() => import('./chat-html-preview'));
 const ChatPdfPreview = lazy(() => import('./chat-sidebar-pdf-preview'));
 const AttachmentPlayback = lazy(() => import('./chat-attachment-playback').then(module => ({ default: module.ChatAttachmentPlayback })));
 const fileUnavailable = 'El archivo ya no está disponible para esta sesión.';
-const readAccessLost = (error: unknown) => error instanceof ApiError &&
-  ([401, 403, 404, 409, 410].includes(error.status ?? 0) ||
+const fileAccessLost = (error: unknown) => error instanceof ApiError &&
+  ([401, 403, 404, 410].includes(error.status ?? 0) ||
     error.code === 'NATIVE_FILE_SESSION_CHANGED' || error.code === 'NATIVE_FILE_TARGET_CHANGED');
+const readAccessLost = (error: unknown) => fileAccessLost(error) || error instanceof ApiError && error.status === 409;
+const matchesEdit = (file: ChatFilePreview | undefined, draft: ChatFileDraft) =>
+  Boolean(file?.edit_revision && file.edit_identity && file.edit_identity === draft.identity);
 
 export function ChatSidebarFileView(props: FileViewProps) {
   const key = chatFileDraftKey(props.scope, props.principal ?? '', props.instance, props.path);
@@ -77,7 +80,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const [draft, setDraft] = useState(() => draftKey ? readChatFileDraft(draftKey)?.draft : undefined);
   const [write, setWrite] = useState<ChatFileWriteState | undefined>(() => draftKey ? readChatFileDraft(draftKey)?.write : undefined);
   const [comparison, setComparison] = useState<{ key: string; file: ChatFilePreview } |
-    { key: string; issue: 'identity-changed' | 'unavailable' }>();
+    { key: string; issue: 'unavailable' }>();
   const operation = useRef<AbortController | undefined>(undefined);
   const findField = useRef<HTMLInputElement>(null);
   const findRegion = useRef<HTMLDivElement>(null);
@@ -140,6 +143,8 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
 
   const ready = presented && read?.key === key ? read : undefined;
   const file = ready?.file;
+  const canEditDraft = draft && matchesEdit(file, draft);
+  const draftBindingLost = draft && file && !canEditDraft;
   const markUnavailable = useCallback(() => setRead({ key, error: fileUnavailable }), [key]);
   const attachmentKind = artifactId && file?.downloadable
     ? file.mime_type?.startsWith('audio/') ? 'audio' : file.mime_type?.startsWith('video/') ? 'video' : undefined
@@ -173,9 +178,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const comparisonMessage = compared ? compared.content === draft?.content
     ? 'La última lectura contiene tu edición. El recibo original sigue sin confirmarse.'
     : 'El contenido actual es distinto de tu edición.'
-    : currentComparison && 'issue' in currentComparison && currentComparison.issue === 'identity-changed'
-      ? 'La identidad o el permiso de edición del archivo cambió. Se conserva tu borrador.'
-      : currentComparison ? 'No se pudo comprobar el archivo.' : undefined;
+    : currentComparison ? 'No se pudo comprobar el archivo.' : undefined;
   const canOverwrite = Boolean(write === 'conflict' && compared?.edit_identity && compared.edit_identity === draft?.identity &&
     compared.edit_revision && compared.content !== draft?.content);
   const updateEditState = (next?: ChatFileDraft, state?: ChatFileWriteState) => {
@@ -186,7 +189,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     dirtyChanged?.(Boolean(next && next.content !== next.original));
   };
   const save = async (overwrite = false) => {
-    if (!draft || !file || !presented || !file.edit_revision || file.edit_identity !== draft.identity ||
+    if (!draft || !canEditDraft || !presented ||
         write === 'uncertain' || operation.current ||
         (overwrite ? !canOverwrite : write === 'conflict')) return false;
     const revision = overwrite ? compared?.edit_revision : draft.revision;
@@ -198,12 +201,13 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     try {
       const saved = await saveChatFile(scope, { path, revision, content: draft.content }, request.signal);
       if (request.signal.aborted) return false;
-      setRead(current => current?.key === key && current.file
+      setRead(current => current?.key === key && current.file && current.file.edit_identity === draft.identity
         ? { key, file: { ...current.file, content: draft.content, edit_revision: saved.revision } } : current);
       updateEditState();
       return true;
     } catch (error) {
       if (request.signal.aborted) return false;
+      if (fileAccessLost(error)) markUnavailable();
       updateEditState(draft, error instanceof ApiError && error.status === 409 ? 'conflict' :
         error instanceof ApiError && error.status && error.status < 500 ? 'failed' : 'uncertain');
       return false;
@@ -239,8 +243,11 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     try {
       const fresh = await readChatFile(scope, path, request.signal);
       if (!request.signal.aborted) {
-        setComparison(draft.identity && fresh.edit_identity === draft.identity && fresh.edit_revision
-          ? { key, file: fresh } : { key, issue: 'identity-changed' });
+        if (matchesEdit(fresh, draft)) setComparison({ key, file: fresh });
+        else {
+          setComparison(undefined);
+          setRead({ key, file: fresh });
+        }
       }
     } catch (error) {
       if (!request.signal.aborted) {
@@ -256,7 +263,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const copy = (value: string) => void navigator.clipboard.writeText(value)
     .then(() => toast.success('Copiado.')).catch(() => toast.error('No se pudo copiar.'));
   const edit = () => {
-    if (!file?.edit_revision || text === undefined) return;
+    if (!file?.edit_revision || !file.edit_identity || text === undefined) return;
     updateEditState({ content: text, original: text, revision: file.edit_revision, identity: file.edit_identity });
     setComparison(undefined);
   };
@@ -280,7 +287,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     ...(text !== undefined ? [{ id: 'find' as const, label: 'Buscar', icon: Search, pressed: findOpen, disabled: Boolean(draft) }] : []),
     ...(textSource ? [{ id: 'wrap' as const, label: 'Ajustar líneas', icon: WrapText, pressed: wrap },
       { id: 'highlight' as const, label: 'Resaltado de sintaxis', icon: Code, pressed: highlight, disabled: findOpen || Boolean(draft) }] : []),
-    ...(file.edit_revision && !draft && text !== undefined ? [{ id: 'edit' as const, label: 'Editar', icon: Pencil }] : []),
+    ...(file.edit_revision && file.edit_identity && !draft && text !== undefined ? [{ id: 'edit' as const, label: 'Editar', icon: Pencil }] : []),
     ...(file.downloadable !== false ? [{ id: 'download' as const, label: 'Descargar', icon: Download }] : []),
     ...(attach && file.downloadable !== false ? [{ id: 'attach' as const, label: 'Adjuntar', icon: Paperclip, disabled: attaching }] : []),
     { id: 'reveal', label: 'Mostrar en el explorador', icon: FolderSearch },
@@ -367,13 +374,24 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       <button type="button" aria-label="Coincidencia siguiente" disabled={!matches.length} onClick={() => setMatchIndex((activeIndex + 1) % matches.length)}><ArrowDown size={15} /></button>
       <button type="button" aria-label="Cerrar búsqueda" onClick={() => closeFind(true)}><X size={15} /></button>
     </div>}
-    {draft && read?.error !== fileUnavailable && <div className="chat-workspace-file__editor" hidden={!file?.edit_revision} inert={!file?.edit_revision}>
+    {draft && matchesEdit(read?.file, draft) && <div className="chat-workspace-file__editor" hidden={!canEditDraft} inert={!canEditDraft}>
       <Suspense fallback={<p role="status">Cargando editor…</p>}>
-        <ChatWorkspaceSourceEditor path={path} content={draft.content} wrap={wrap} disabled={write === 'saving' || !file?.edit_revision}
+        <ChatWorkspaceSourceEditor path={path} content={draft.content} wrap={wrap} disabled={write === 'saving' || !canEditDraft}
           onChange={content => updateEditState({ ...draft, content }, write)} />
       </Suspense>
     </div>}
-    {draft && file?.edit_revision ? <>
+    {draftBindingLost && <div className="chat-workspace-file__actions">
+      <p role="alert">{file.edit_identity && file.edit_identity !== draft.identity ? 'La ruta ahora apunta a otro archivo.'
+        : 'El archivo ya no ofrece permiso de edición.'} Se conserva tu borrador.</p>
+      <button type="button" onClick={() => {
+        setComparison(undefined);
+        setReadEpoch(value => value + 1);
+      }}>Volver a comprobar</button>
+      <button type="button" onClick={() => {
+        if (window.confirm('¿Descartar el borrador de la edición anterior?')) updateEditState();
+      }}>Descartar borrador</button>
+    </div>}
+    {draft && canEditDraft ? <>
       {write && write !== 'saving' && <p role="alert">{write === 'conflict' ? 'El archivo cambió. Se conserva tu edición.' :
         write === 'uncertain' ? 'El guardado no se pudo confirmar. Comprueba el archivo antes de volver a guardar.' : 'No se pudo guardar el archivo.'}</p>}
       {comparisonMessage && <p role="status">{comparisonMessage}</p>}
