@@ -213,6 +213,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     const activeId = current.activeId === id ? (tabs[index] ?? tabs[index - 1])?.id ?? null : current.activeId;
     if (activeId === null) focusCatalog.current = true;
     update({ ...current, tabs, activeId, treeVisible: activeId === null || current.treeVisible });
+    setEditRequest(previous => previous?.path === id ? undefined : previous);
     if (!keepDraft) retainChatFileDraft(chatFileDraftKey(scope, principal, instance, id));
     setDirty(previous => new Set([...previous].filter(path => path !== id)));
     return true;
