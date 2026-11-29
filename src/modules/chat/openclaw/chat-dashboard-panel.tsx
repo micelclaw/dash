@@ -33,6 +33,19 @@ const dashboardOwner = (key: string) => dashboardOwners.get(key)?.values().next(
 
 type DashboardMode = 'board' | 'resources' | 'apps';
 type BoardPresentation = 'split' | 'expanded';
+type BoardDefaultAttempt = { id: string; presentation: BoardPresentation };
+function readBoardDefaultAttempt(key: string): BoardDefaultAttempt | undefined {
+  try {
+    const value: Partial<BoardDefaultAttempt> | null = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+    if (typeof value?.id === 'string' && (value.presentation === 'split' || value.presentation === 'expanded')) {
+      return { id: value.id, presentation: value.presentation };
+    }
+  } catch { /* No persisted attempt available. */ }
+}
+function clearBoardDefaultAttempt(key: string, attempt?: BoardDefaultAttempt) {
+  if (!attempt || readBoardDefaultAttempt(key)?.id !== attempt.id) return;
+  try { sessionStorage.removeItem(key); } catch { /* A later check can read the attempt again. */ }
+}
 const observedBoardDefault = (config: NativeChatConfiguration) =>
   config.boardFace === 'dashboard' ? config.boardPresentation ?? 'split' : null;
 type Props = {
@@ -76,7 +89,8 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
   const connected = useWebSocketStore(state => state.status === 'connected');
   const [savedDefault, setSavedDefault] = useState<BoardPresentation | null>();
   const [saveStatus, setSaveStatus] = useState<{ pending?: boolean; message: string }>();
-  const [unconfirmedDefault, setUnconfirmedDefault] = useState<BoardPresentation>();
+  const defaultAttemptKey = `micelclaw.chat.board-default-attempt:${JSON.stringify([principal, scope.sessionKey, scope.sessionId])}`;
+  const [unconfirmedDefault, setUnconfirmedDefault] = useState(() => readBoardDefaultAttempt(defaultAttemptKey));
   const saveInFlight = useRef(false);
   const [initialMode] = useState<DashboardMode>(() => {
     const current = useChatWorkspaceStore.getState().byConversation[conversationId];
@@ -132,8 +146,9 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
     };
     const connectionReady = () => useWebSocketStore.getState().status === 'connected';
     if (!canSaveBoardDefault || readOnly || saveInFlight.current || !stillAuthorized() || !connectionReady()) return;
-    const intended = unconfirmedDefault ?? presentation;
-    const checking = unconfirmedDefault !== undefined;
+    let attempt = readBoardDefaultAttempt(defaultAttemptKey) ?? unconfirmedDefault;
+    const intended = attempt?.presentation ?? presentation;
+    const checking = attempt !== undefined;
     saveInFlight.current = true;
     setSaveStatus({ pending: true, message: checking ? 'Comprobando la vista predeterminada…' : 'Guardando la vista predeterminada…' });
     const read = () => readNativeChatConfiguration(conversationId, {
@@ -141,6 +156,7 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
     }, AbortSignal.timeout(12000));
     const confirmObservedDefault = (value: BoardPresentation | null) => {
       setSavedDefault(value);
+      clearBoardDefaultAttempt(defaultAttemptKey, attempt);
       setUnconfirmedDefault(undefined);
       const message = value === intended ? 'El Gateway muestra esta vista como predeterminada.'
         : 'El Gateway muestra una vista predeterminada distinta de la solicitada.';
@@ -169,9 +185,18 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
         confirmObservedDefault(currentDefault);
         return;
       }
+      attempt = { id: crypto.randomUUID(), presentation: intended };
+      try {
+        sessionStorage.setItem(defaultAttemptKey, JSON.stringify(attempt));
+      } catch {
+        setSaveStatus({ message: 'No se pudo registrar el intento. La vista predeterminada no se cambió.' });
+        toast.error('No se pudo registrar el intento de guardado.');
+        return;
+      }
       writing = true;
       await commitChatSessionSettings(current, { boardFace: 'dashboard', boardPresentation: intended }, AbortSignal.timeout(27000));
       if (stillAuthorized()) {
+        clearBoardDefaultAttempt(defaultAttemptKey, attempt);
         setSavedDefault(intended);
         setSaveStatus({ message: 'Vista predeterminada guardada.' });
         toast.success('Vista predeterminada guardada.');
@@ -184,7 +209,7 @@ function DashboardContents({ scope, readOnly, sendWidgetPrompt, request, onSwap,
         confirmObservedDefault(intended);
       } else {
         const uncertain = writing || checking;
-        if (uncertain) setUnconfirmedDefault(intended);
+        if (uncertain) setUnconfirmedDefault(attempt);
         const message = uncertain ? 'No se pudo confirmar el resultado. Comprueba la vista predeterminada.'
           : 'No se pudo leer la configuración de la sesión antes de guardar.';
         setSaveStatus({ message });
