@@ -70,20 +70,22 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
   const connected = useWebSocketStore(state => state.status === 'connected');
   const client = useWebSocketStore(state => resource === 'processes' ? state.client : undefined);
   const poll = resource === 'subagents' ? 5000 : resource === 'processes' ? 60000 : undefined;
-  const connectionGeneration = useWebSocketStore(state => poll ? state.connectionGeneration : undefined);
+  const connectionRequired = Boolean(poll) || resource === 'native-files';
+  const connectionGeneration = useWebSocketStore(state => connectionRequired ? state.connectionGeneration : undefined);
   const { revision: stopRevision } = useProcessStopSnapshot(scope, resource === 'processes');
   const [revision, setRevision] = useState(0);
   const reviewScope = revisionSelection?.scope ?? 'uncommitted';
   const reviewCommit = revisionSelection?.commit;
   const [value, setValue] = useState<Observed<T>>();
-  const source = JSON.stringify([principal, conversationId, sessionId, props.accessEpoch, resource, reviewScope, reviewCommit]);
+  const source = JSON.stringify([principal, conversationId, sessionId, props.accessEpoch, resource, reviewScope, reviewCommit,
+    resource === 'native-files' ? connectionGeneration : undefined]);
   const key = JSON.stringify([source, connectionGeneration, resource === 'native-files' || resource === 'terminal-capability' ? revision : null]);
   useEffect(() => {
     if (!client || !connected || !presented) return;
     return retainChatWorkspaceWatch(client, { principal, conversationId, sessionId }, 'processes', () => setRevision(value => value + 1));
   }, [client, connected, conversationId, presented, principal, sessionId]);
   useEffect(() => {
-    if (!presented || poll && !connected) return;
+    if (!presented || connectionRequired && !connected) return;
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const query = resource === 'native-files' ? { view: 'changes', scope: reviewScope, commit: reviewCommit, session_id: sessionId }
@@ -117,14 +119,14 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
     }
     queueMicrotask(() => { if (!request.signal.aborted) void read(); });
     return () => { request.abort(); clearTimeout(timer); };
-  }, [connected, conversationId, key, poll, presented, principal, resetRevision, resource, revision, reviewCommit, reviewScope, sessionId, source, stopRevision]);
+  }, [connected, connectionRequired, conversationId, key, poll, presented, principal, resetRevision, resource, revision, reviewCommit, reviewScope, sessionId, source, stopRevision]);
   const priorDiff = (value?.data as { result?: SessionDiff } | undefined)?.result;
   const retained = resource === 'native-files' && value?.source === source && priorDiff && !priorDiff.unavailableReason
     ? { ...value, refreshing: true as const } : undefined;
   const observed: false | Observed<T> | undefined = presented &&
-    (poll && !connected ? { key, failure: 'unavailable' } : value?.key === key ? value : retained);
+    (connectionRequired && !connected ? { key, failure: 'unavailable' } : value?.key === key ? value : retained);
   const reading = connected && presented && (!observed || observed.revision !== revision);
-  return { observed: observed || undefined, reading, connected, refresh: () => setRevision(value => value + 1) };
+  return { observed: observed || undefined, reading, connected, connectionGeneration, refresh: () => setRevision(value => value + 1) };
 }
 
 export function ChatTerminalView(props: PanelProps) {
@@ -978,7 +980,7 @@ function ProcessesForSession(props: ProcessesProps) {
 
 export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileEntry, action: ReviewFileAction) => void; narrow?: boolean }) {
   const [selection, setSelection] = useState<ReviewSelection>({ scope: 'all' });
-  const [commits, setCommits] = useState<SessionDiff['commits']>();
+  const [commits, setCommits] = useState<{ generation?: number; rows: NonNullable<SessionDiff['commits']> }>();
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
@@ -998,9 +1000,11 @@ export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileE
   const cards = useRef(new Map<string, HTMLDivElement>());
   const menuJump = useRef<string | undefined>(undefined);
   const secondaryControls = useRef<HTMLDivElement>(null);
-  const { observed, refresh } = usePersonalPanelRead<{ session_id: string; result: SessionDiff }>(props, 'native-files', selection);
+  const { observed, refresh, connected, connectionGeneration } =
+    usePersonalPanelRead<{ session_id: string; result: SessionDiff }>(props, 'native-files', selection);
   const diff = observed?.data?.result;
-  const availableCommits = diff?.commits ?? commits ?? [];
+  const cachedCommits = commits && commits.generation === connectionGeneration ? commits.rows : undefined;
+  const availableCommits = diff ? diff.commits ?? cachedCommits ?? [] : [];
   const files = diff?.files ?? [];
   const jumpFiles = jumpOpen ? files.filter(file => file.path.toLocaleLowerCase().includes(jumpQuery.trim().toLocaleLowerCase())) : [];
   const reason = diff?.unavailableReason;
@@ -1052,7 +1056,7 @@ export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileE
     workspace_stopped: 'El espacio de trabajo está detenido.',
   };
   const chooseScope = (value: string) => {
-    if (diff?.commits) setCommits(diff.commits);
+    if (diff?.commits) setCommits({ generation: connectionGeneration, rows: diff.commits });
     setPath(undefined);
     filesPort.current?.scrollTo({ top: 0 });
     setSelection(value === 'all' || value === 'uncommitted' ? { scope: value } : { scope: 'commit', commit: value });
@@ -1117,7 +1121,7 @@ export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileE
     <span><code>{commit.sha.slice(0, 7)}</code> {commit.subject}</span>
   </DropdownMenuItem>);
   const scopeMenu = <DropdownMenu>
-        <DropdownMenuTrigger asChild><button type="button" className="btn btn--ghost chat-review__scope" aria-label="Ámbito de cambios">
+        <DropdownMenuTrigger asChild><button type="button" className="btn btn--ghost chat-review__scope" aria-label="Ámbito de cambios" disabled={!connected}>
           <span>{scopeName}</span><ChevronDown size={13} aria-hidden="true" />
         </button></DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="chat-review__menu">
@@ -1154,7 +1158,7 @@ export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileE
       </>}
       {mobile && scopeMenu}
       <button className="btn btn--ghost btn--icon" type="button" aria-label="Actualizar cambios"
-        disabled={!observed || observed.refreshing || diff?.computing} aria-busy={observed?.refreshing || undefined} onClick={refresh}>
+        disabled={!connected || !observed || observed.refreshing || diff?.computing} aria-busy={observed?.refreshing || undefined} onClick={refresh}>
         <RefreshCw size={15} aria-hidden="true" />
       </button>
       {!mobile && <DropdownMenu open={presented && jumpOpen} onOpenChange={open => {
@@ -1250,9 +1254,10 @@ export function ChatReviewView(props: PanelProps & { openFile?: (file: ChatFileE
       </DropdownMenu>
       {!mobile && <div className="chat-review__desktop-scope">{scopeMenu}{ready && counts}</div>}
     </div>
-    {!observed && <p role="status">Cargando cambios…</p>}
+    {!connected && <p role="status">Revisar volverá a comprobar los cambios al reconectar.</p>}
+    {connected && !observed && <p role="status">Cargando cambios…</p>}
     {observed?.refreshing && <span className="sr-only" role="status">Actualizando cambios…</span>}
-    {observed?.failure && <p role="alert">{observed.failure === 'denied' ? 'La sesión ya no permite consultar los cambios.' : 'No se pudieron cargar los cambios.'}</p>}
+    {connected && observed?.failure && <p role="alert">{observed.failure === 'denied' ? 'La sesión ya no permite consultar los cambios.' : 'No se pudieron cargar los cambios.'}</p>}
     {diff?.computing && <p role="status">Calculando los cambios…</p>}
     {reason && <p role="status">{reasonLabels[reason]}</p>}
     {ready && <div className="chat-review__reading">
