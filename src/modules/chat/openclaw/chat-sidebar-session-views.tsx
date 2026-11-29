@@ -252,15 +252,10 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
     scrollPosition.current = { key: scrollKey, top: thread.current.scrollTop };
   }, [presented, scrollKey]);
 
-  useEffect(() => {
-    if (delivery !== 'unknown' || !attempt || !exchanges) return;
-    const matches = exchanges.filter(row => row.question === attempt.question && !attempt.known.includes(row.ts));
-    if (matches.length !== 1) return;
-    updateCompanionDraft(key, current => current.delivery === 'unknown' &&
-      current.attempt?.startedAt === attempt.startedAt && current.attempt.question === attempt.question
-      ? { text: current.text.trim() === attempt.question ? '' : current.text, selection: current.selection,
-        images: current.images?.filter(image => !attempt.imageIds?.includes(image.id)) } : current);
-  }, [attempt, delivery, exchanges, key]);
+  // sessions.companion.state reports text and time, with no request identity.
+  // A matching exchange cannot confirm this particular submission.
+  const matchingUnconfirmed = delivery === 'unknown' && attempt && exchanges?.some(row =>
+    row.question === attempt.question && !attempt.known.includes(row.ts));
 
   function authorized() {
     const { user, sessionGeneration } = useAuthStore.getState();
@@ -475,6 +470,7 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
         {delivery === 'sending' && <p className="chat-session-rail__loading" role="status">Esperando respuesta…</p>}
         {delivery === 'unknown' && <div className="chat-session-rail__loading" role="status">
           <p>La respuesta quedó sin confirmar.</p>
+          {matchingUnconfirmed && <p>El historial contiene una pregunta con el mismo texto.</p>}
           <button type="button" className="btn" onClick={refresh}>Volver a consultar</button>
           <button type="button" className="btn btn--ghost" onClick={() => updateCompanionDraft(key, state =>
             state.delivery === 'unknown' && state.attempt?.startedAt === attempt.startedAt
