@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
+import { useAuthStore } from '@/stores/auth.store';
 import type { ObservedSession, SessionTarget } from '../lib/personal-sessions';
 import { readSessionMcpCatalog, rediscoverSessionMcpCatalog, type SessionMcpCatalog, type SessionMcpChange } from './personal-session-api';
 
@@ -18,12 +19,13 @@ type SessionMcpFieldProps = {
 
 export function SessionMcpField(props: SessionMcpFieldProps) {
   const { key, agentId, sessionId } = props.target;
-  return <ScopedMcpField key={JSON.stringify([key, agentId, sessionId])} {...props} />;
+  const generation = useAuthStore(state => state.sessionGeneration);
+  return <ScopedMcpField key={JSON.stringify([generation, key, agentId, sessionId])} {...props} />;
 }
 
 function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0, onChange }: SessionMcpFieldProps) {
   const { t } = useI18n();
-  const [attempt, setAttempt] = useState({ id: 0, discover: false });
+  const [attempt, setAttempt] = useState<{ id: number; discoverAt?: number }>({ id: 0 });
   const [result, setResult] = useState<{ attempt: number; revision: number; catalog?: SessionMcpCatalog; discoveryFailed?: true }>();
   const [selected, setSelected] = useState({ server: '', tool: '' });
   const lastDiscovery = useRef<number | undefined>(undefined);
@@ -33,7 +35,7 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
     const controller = new AbortController();
     queueMicrotask(() => {
       if (controller.signal.aborted) return;
-      const discover = attempt.discover && lastDiscovery.current !== attempt.id;
+      const discover = attempt.discoverAt === revision && lastDiscovery.current !== attempt.id;
       if (discover) lastDiscovery.current = attempt.id;
       const scope = { key, agentId, sessionId };
       const read = discover ? rediscoverSessionMcpCatalog(scope, controller.signal)
@@ -50,18 +52,21 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
     return () => controller.abort();
   }, [attempt, key, agentId, sessionId, revision]);
   const current = result?.attempt === attempt.id && result.revision === revision ? result : undefined;
-  const catalog = current?.catalog;
+  const discovering = attempt.discoverAt === revision && !current && result?.revision === revision;
+  const catalog = current?.catalog ?? (discovering ? result.catalog : undefined);
+  const controlsDisabled = disabled || discovering;
   const server = catalog?.servers.find(entry => entry.server === selected.server);
   const tool = server?.tools.find(entry => entry.tool === selected.tool);
   const serverUnapplied = server?.override === false && server.tools.some(entry => entry.offered);
   const toolUnapplied = tool?.blocked && tool.offered;
   return <section className="mt-3 space-y-2" aria-label={t('gateway.sessionEdit.mcp')}>
+    {discovering && <p role="status" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpDiscovering')}</p>}
     {current?.discoveryFailed && <p role="alert" className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpDiscoveryFailed')}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <span>{t('gateway.sessionEdit.mcp')}</span>
       {catalog ? catalog.servers.length > 0
         ? <select aria-label={t('gateway.sessionEdit.mcpServer')} className={selectClass} value={server?.server ?? ''}
-          onChange={event => setSelected({ server: event.currentTarget.value, tool: '' })} disabled={disabled}>
+          onChange={event => setSelected({ server: event.currentTarget.value, tool: '' })} disabled={controlsDisabled}>
           <option value="">{t('gateway.sessionEdit.mcpServer')}</option>
           {catalog.servers.map(entry => <option key={entry.server} value={entry.server}>{entry.server}</option>)}
         </select>
@@ -69,7 +74,7 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
         : attempt.id > 0 && !current ? <span role="status">{t('gateway.sessions.loading')}</span> : <>
           {current && <span role="alert">{t('gateway.sessionEdit.mcpReadFailed')}</span>}
           <Button type="button" size="sm" variant="outline" disabled={disabled}
-            onClick={() => setAttempt(previous => ({ id: previous.id + 1, discover: false }))}>{t('gateway.sessionEdit.mcpRead')}</Button>
+            onClick={() => setAttempt(previous => ({ id: previous.id + 1 }))}>{t('gateway.sessionEdit.mcpRead')}</Button>
         </>}
       {catalog && server && <>
         <span role={serverUnapplied ? 'alert' : undefined} className="text-xs text-muted-foreground">{t(serverUnapplied
@@ -77,12 +82,12 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
           ? 'gateway.sessionEdit.mcpServerBlocked' : server.configured
             ? 'gateway.sessionEdit.mcpServerKnown' : 'gateway.sessionEdit.mcpServerUnavailable')}</span>
         {server.configured && server.override !== false &&
-          <Button type="button" size="sm" variant="outline" disabled={disabled || writeDisabled}
+          <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || writeDisabled}
             onClick={() => onChange(catalog.target, { kind: 'server', server: server.server, expected: server.override, blocked: true })}>
             {t('gateway.sessionEdit.mcpBlockServer')}
           </Button>}
         {server.override !== null &&
-          <Button type="button" size="sm" variant="outline" disabled={disabled || writeDisabled}
+          <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || writeDisabled}
             onClick={() => onChange(catalog.target, { kind: 'server', server: server.server, expected: server.override, blocked: false })}>
             {t('gateway.sessionEdit.mcpRestoreServer')}
           </Button>}
@@ -92,19 +97,21 @@ function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0,
       {server.catalogIssue && <span role={server.catalogIssue === 'error' ? 'alert' : 'status'}
         className="text-xs text-muted-foreground">{t(`gateway.sessionEdit.mcpCatalog.${server.catalogIssue}`)}</span>}
       {server.tools.length ? <select aria-label={t('gateway.sessionEdit.mcpTool')} className={selectClass}
-        value={tool?.tool ?? ''} disabled={disabled}
+        value={tool?.tool ?? ''} disabled={controlsDisabled}
         onChange={event => setSelected({ server: server.server, tool: event.currentTarget.value })}>
         <option value="">{t('gateway.sessionEdit.mcpTool')}</option>
         {server.tools.map(entry => <option key={entry.tool} value={entry.tool}>{entry.tool}</option>)}
       </select> : !server.catalogIssue && <span className="text-xs text-muted-foreground">{t('gateway.sessionEdit.mcpNoTools')}</span>}
-      {server.catalogIssue && <Button type="button" size="sm" variant="outline" disabled={disabled}
-        onClick={() => setAttempt(previous => ({ id: previous.id + 1, discover: true }))}>{t('gateway.sessionEdit.mcpDiscover')}</Button>}
+      {server.catalogIssue && <Button type="button" size="sm" variant="outline" aria-disabled={controlsDisabled}
+        onClick={() => {
+          if (!controlsDisabled) setAttempt(previous => ({ id: previous.id + 1, discoverAt: revision }));
+        }}>{t('gateway.sessionEdit.mcpDiscover')}</Button>}
       {tool && <span role={toolUnapplied ? 'alert' : undefined} className="text-xs text-muted-foreground">{t(toolUnapplied
         ? 'gateway.sessionEdit.mcpUnapplied' : tool.blocked
         ? 'gateway.sessionEdit.mcpToolBlocked' : tool.offered
           ? 'gateway.sessionEdit.mcpToolOffered' : 'gateway.sessionEdit.mcpToolUnavailable')}</span>}
       {tool && ((tool.offered && server.override !== false) || tool.blocked) &&
-        <Button type="button" size="sm" variant="outline" disabled={disabled || writeDisabled}
+        <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || writeDisabled}
           onClick={() => onChange(catalog.target, {
             kind: 'tool', server: server.server, tool: tool.tool, expected: tool.blocked, blocked: !tool.blocked,
           })}>{t(tool.blocked ? 'gateway.sessionEdit.mcpRestoreTool' : 'gateway.sessionEdit.mcpBlockTool')}</Button>}
