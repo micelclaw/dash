@@ -464,13 +464,14 @@ function ChatComposerQueue({ rows, scope, canAct, canDispatch }: {
         onChange={event => setEdit({ id: row.item.id, text: event.currentTarget.value })} />
         <button type="button" className="btn" onClick={() => end(edit.id)}>Cancelar</button>
         <button type="submit" className="btn" disabled={!canAct || !edit.text.trim() && !row.item.attachments?.length}>Guardar edición</button>
-      </form> : <><span className="agent-chat__queue-text">{row.item.text || `${row.item.attachments?.length ?? 0} archivos`}</span>
+      </form> : <><span className="agent-chat__queue-text">{row.item.text || `${row.requiredAttachmentCount ?? row.item.attachments?.length ?? 0} archivos`}</span>
         {row.workContextUnavailable && <span role="status">No se pudo recuperar el contexto original de este mensaje.</span>}
+        {row.attachmentsUnavailable && <span role="status">No se pudieron recuperar todos los archivos adjuntos de este mensaje.</span>}
         <span className="agent-chat__queue-controls">
           {row.state === 'pending' ? <button type="button" className="btn" disabled={!canAct}
             onClick={() => void reconcileQueuedNativeTurn(scope, row.item.id)}>Comprobar envío</button> : <>
             {index === 0 && (row.state === 'held' || canDispatch) && <button type="button" className="btn"
-              disabled={!canAct || !canDispatch || row.workContextUnavailable}
+              disabled={!canAct || !canDispatch || row.workContextUnavailable || row.attachmentsUnavailable}
               onClick={() => dispatchNextNativeTurn(scope, true)}>Enviar siguiente</button>}
             <button type="button" className="btn" disabled={!canAct || Boolean(edit)} onClick={() => {
               if (nativeChatQueue.beginEdit(scope, row.item.id)) setEdit({ id: row.item.id, text: row.item.text });

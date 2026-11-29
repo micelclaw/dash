@@ -5,7 +5,7 @@ import { captureChatWorkContext, type ChatWorkContext } from './chat-work-contex
 import { sameChatSendScope, type ChatQueueItem, type ChatSendScope } from './chat-send-contract.ts';
 
 export type QueuedChatTurn = { item: ChatQueueItem; state: 'queued' | 'pending' | 'held';
-  requiresWorkContext?: true; workContextUnavailable?: true };
+  requiresWorkContext?: true; workContextUnavailable?: true; requiredAttachmentCount?: number; attachmentsUnavailable?: true };
 const empty: readonly QueuedChatTurn[] = Object.freeze([]);
 const storageKey = (scope: ChatSendScope) => `micelclaw.chat.outbox:${JSON.stringify([
   scope.principal, scope.conversationId, scope.sessionKey, scope.sessionId,
@@ -19,6 +19,16 @@ function restoreWorkContext(value: unknown): ChatWorkContext | undefined {
     const snapshot = captureChatWorkContext(value as ChatWorkContext);
     if (snapshot.page) return snapshot;
   } catch { /* A damaged snapshot must not grant delivery. */ }
+}
+
+type StoredAttachment = NonNullable<ChatQueueItem['attachments']>[number];
+
+function isStoredAttachment(value: unknown): value is StoredAttachment {
+  if (!value || typeof value !== 'object') return false;
+  const file = value as Partial<StoredAttachment>;
+  return typeof file.id === 'string' && Boolean(file.id) && typeof file.filepath === 'string' && Boolean(file.filepath) &&
+    typeof file.filename === 'string' && typeof file.mime_type === 'string' &&
+    typeof file.size_bytes === 'number' && Number.isFinite(file.size_bytes) && file.size_bytes >= 0;
 }
 
 export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>) {
@@ -38,15 +48,23 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
         if (!item?.scope || !sameChatSendScope(item.scope, scope) || typeof item.id !== 'string' ||
           !/^[\da-f-]{36}$/iu.test(item.id) || typeof item.text !== 'string' || !Number.isFinite(item.createdAt) ||
           item.action !== 'queue' || /^\s*\//u.test(item.text)) return [];
-        if (item.attachments?.some(file => !file || typeof file.id !== 'string' || typeof file.filepath !== 'string')) return [];
+        const storedAttachments = Array.isArray(item.attachments) ? item.attachments : [];
+        const attachments = storedAttachments.filter(isStoredAttachment);
+        const attachmentCount = Number.isSafeInteger(record.requiredAttachmentCount) && record.requiredAttachmentCount > 0
+          ? record.requiredAttachmentCount : storedAttachments.length;
+        const attachmentsUnavailable = record.attachmentsUnavailable === true ||
+          (item.attachments !== undefined && !Array.isArray(item.attachments)) ||
+          attachments.length !== storedAttachments.length || attachments.length !== attachmentCount;
         const workContext = restoreWorkContext(item.workContext);
         const required = record.requiresWorkContext === true || Object.hasOwn(item, 'workContext');
         const unavailable = record.workContextUnavailable === true || required && !workContext;
-        const restoredItem = { ...item, scope, workContext };
+        const restoredItem = { ...item, scope, workContext, attachments: attachments.length ? attachments : undefined };
         // A reload is not permission to resend an uncertain delivery.
         return [{ item: restoredItem, state: record.state === 'pending' ? 'pending' as const : 'held' as const,
           ...(required && { requiresWorkContext: true as const }),
-          ...(unavailable && { workContextUnavailable: true as const }) }];
+          ...(unavailable && { workContextUnavailable: true as const }),
+          ...(attachmentCount > 0 && { requiredAttachmentCount: attachmentCount }),
+          ...(attachmentsUnavailable && { attachmentsUnavailable: true as const }) }];
       });
     } catch { /* local data cannot grant delivery */ }
     lanes.set(key, restored);
@@ -69,14 +87,17 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
     enqueue(scope: ChatSendScope, item: ChatQueueItem) {
       if (!sameChatSendScope(scope, item.scope) || item.action !== 'queue' || read(scope).some(row => row.item.id === item.id)) return false;
       publish(scope, [...read(scope), { item, state: 'queued',
-        ...(item.workContext && { requiresWorkContext: true as const }) }]);
+        ...(item.workContext && { requiresWorkContext: true as const }),
+        ...(item.attachments?.length && { requiredAttachmentCount: item.attachments.length }) }]);
       return true;
     },
     replace(scope: ChatSendScope, item: ChatQueueItem) {
       const existing = read(scope).find(row => row.item.id === item.id && row.state !== 'pending');
       if (!existing || !sameChatSendScope(scope, item.scope)) return false;
       const updated = { ...existing.item, text: item.text, attachments: item.attachments };
-      publish(scope, read(scope).map(row => row === existing ? { ...row, item: updated } : row));
+      publish(scope, read(scope).map(row => row === existing ? { ...row, item: updated,
+        requiredAttachmentCount: row.attachmentsUnavailable ? row.requiredAttachmentCount : item.attachments?.length || undefined,
+      } : row));
       return true;
     },
     remove(scope: ChatSendScope, id: string, confirmed = false) {
@@ -119,7 +140,7 @@ export function createChatTurnQueue(store?: Pick<Storage, 'getItem' | 'setItem' 
     drain(scope: ChatSendScope, dispatch: (item: ChatQueueItem) => boolean, manually = false) {
       const rows = read(scope);
       const item = rows[0];
-      if (!item || item.workContextUnavailable || edits.get(storageKey(scope)) === item.item.id ||
+      if (!item || item.workContextUnavailable || item.attachmentsUnavailable || edits.get(storageKey(scope)) === item.item.id ||
           item.state !== 'queued' && !(manually && item.state === 'held')) return false;
       // Mark the exact input pending before attempting transport. A new pane
       // cannot start it twice, even if the receipt arrives after navigation.

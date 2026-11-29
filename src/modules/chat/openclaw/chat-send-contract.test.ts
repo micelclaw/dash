@@ -200,6 +200,42 @@ test('reload keeps drafts and exact receipt checks when required context cannot 
   assert(restored.drain(scope, item => item.id === third && item.workContext === undefined, true));
 });
 
+test('reload keeps ordered drafts and blocks delivery after missing or malformed attachments', () => {
+  const entries = new Map<string, string>();
+  const storage = { getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); }, removeItem: (key: string) => { entries.delete(key); } };
+  const queue = createChatTurnQueue(storage);
+  const files = [
+    { id: 'first-file', filepath: '/qa/first.txt', filename: 'first.txt', mime_type: 'text/plain', size_bytes: 12 },
+    { id: 'second-file', filepath: '/qa/second.txt', filename: 'second.txt', mime_type: 'text/plain', size_bytes: 16 },
+  ];
+  const ids = ['5377aac0-62a4-4c6c-b4cb-809391492329', '5377aac0-62a4-4c6c-b4cb-809391492330',
+    '5377aac0-62a4-4c6c-b4cb-809391492331'];
+  for (const id of ids) assert(queue.enqueue(scope, captureOrdinaryChatSend({}, scope, { ...input, id, attachments: files })!));
+  assert(queue.drain(scope, () => true));
+  const [key, original] = Array.from(entries.entries())[0]!;
+  const rows = JSON.parse(original);
+  rows[0].item.attachments = { broken: true };
+  rows[1].item.attachments = [files[0]];
+  entries.set(key, JSON.stringify(rows));
+
+  const restored = createChatTurnQueue(storage);
+  assert.deepEqual(restored.read(scope).map(row => [row.item.id, row.item.text, row.state, row.attachmentsUnavailable]), [
+    [ids[0], input.text, 'pending', true], [ids[1], input.text, 'held', true], [ids[2], input.text, 'held', undefined],
+  ]);
+  assert.equal(restored.remove(scope, ids[0]!), false);
+  restored.hold(scope, ids[0]!);
+  assert.equal(restored.drain(scope, () => assert.fail('missing files cannot be sent'), true), false);
+  assert(restored.remove(scope, ids[0]!));
+  assert.deepEqual(restored.read(scope)[0]?.item.attachments, [files[0]]);
+  assert.equal(restored.drain(scope, () => assert.fail('incomplete attachments cannot be sent'), true), false);
+  assert(restored.remove(scope, ids[1]!));
+  assert(restored.drain(scope, item => {
+    assert.deepEqual(item.attachments, files);
+    return true;
+  }, true));
+});
+
 test('hidden DOM commit is parked, completed at reveal and cancelled when a pane is disposed', async () => {
   const fence = createChatPaneCommitFence();
   let result: boolean | undefined;
