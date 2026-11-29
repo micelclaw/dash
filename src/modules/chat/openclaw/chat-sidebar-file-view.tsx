@@ -19,7 +19,7 @@ import { WorkspaceMarkdownContext, documentMarkdownComponents } from './chat-wor
 import { chatWorkspaceMarkdownPlugins, workspaceMarkdownHref } from './chat-workspace-file-link-markdown';
 import './chat-session-workspace.css';
 
-export type ChatFileCloseHandle = { busy(): boolean; save(): Promise<boolean> };
+export type ChatFileCloseHandle = { busy(): boolean; canSave(): boolean; save(): Promise<boolean> };
 export type ChatFileReaderMode = 'reading' | 'highlighted' | 'plain';
 
 type FileViewProps = {
@@ -196,6 +196,9 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
     : currentComparison ? 'No se pudo comprobar el archivo.' : undefined;
   const canOverwrite = Boolean(write === 'conflict' && compared?.edit_identity && compared.edit_identity === draft?.identity &&
     compared.edit_revision && compared.content !== draft?.content);
+  const canSaveDraft = Boolean(draft && canEditDraft && presented && draft.content !== draft.original &&
+    write !== 'saving' && write !== 'conflict' && write !== 'uncertain');
+  const canSave = () => canSaveDraft && !operation.current;
   const updateEditState = (next?: ChatFileDraft, state?: ChatFileWriteState) => {
     const { user, sessionGeneration } = useAuthStore.getState();
     if (draftKey && `${user?.id ?? ''}:${sessionGeneration}` === principal) retainChatFileDraft(draftKey, next, state);
@@ -206,7 +209,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
   const save = async (overwrite = false) => {
     if (!draft || !canEditDraft || !presented ||
         write === 'uncertain' || operation.current ||
-        (overwrite ? !canOverwrite : write === 'conflict')) return false;
+        (overwrite ? !canOverwrite : !canSave())) return false;
     const revision = overwrite ? compared?.edit_revision : draft.revision;
     if (!revision || overwrite && !window.confirm('¿Guardar tu edición sobre la versión que acabas de consultar?')) return false;
     const request = new AbortController();
@@ -230,7 +233,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
       if (operation.current === request) operation.current = undefined;
     }
   };
-  useImperativeHandle(closeHandle, () => ({ busy: () => Boolean(operation.current), save: () => save() }));
+  useImperativeHandle(closeHandle, () => ({ busy: () => Boolean(operation.current), canSave, save: () => save() }));
 
   const download = async () => {
     if (!presented || transfer.current) return;
@@ -451,7 +454,7 @@ function FileForPath({ scope, path, artifact, location, requestedMode, openLinke
         write === 'uncertain' ? 'El guardado no se pudo confirmar. Comprueba el archivo antes de volver a guardar.' : 'No se pudo guardar el archivo.'}</p>}
       {comparisonMessage && <p role="status">{comparisonMessage}</p>}
       <div className="chat-workspace-file__actions">
-        <button type="button" disabled={write === 'saving' || write === 'conflict' || write === 'uncertain' || draft.content === draft.original}
+        <button type="button" disabled={!canSaveDraft}
           onClick={() => void save()}>{write === 'saving' ? 'Guardando…' : 'Guardar'}</button>
         {(write === 'conflict' || write === 'uncertain') && <button type="button" onClick={() => void reconcileWrite()}>Comprobar archivo</button>}
         {canOverwrite && <button type="button" onClick={() => void save(true)}>Guardar sobre la revisión comprobada</button>}

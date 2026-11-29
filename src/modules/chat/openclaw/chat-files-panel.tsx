@@ -101,6 +101,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
   const editors = useRef(new Map<string, ChatFileCloseHandle>());
   const pendingClose = useRef<CloseRequest | undefined>(undefined);
   const [closeTarget, setCloseTarget] = useState<FileTab>();
+  const [closeCanSave, setCloseCanSave] = useState(false);
   const [closingSave, setClosingSave] = useState(false);
   const cancelClose = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { liveWorkspace.current = workspace; }, [workspace]);
@@ -224,6 +225,7 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     }
     return new Promise<boolean>(resolve => {
       pendingClose.current = { tab, resolve, saving: false };
+      setCloseCanSave(Boolean(editors.current.get(tab.id)?.canSave()));
       setCloseTarget(tab);
     });
   }
@@ -234,9 +236,10 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     if (choice !== 'cancel' && editor?.busy()) return;
     let close = choice === 'discard' || choice === 'keep';
     if (choice === 'save') {
+      if (!editor?.canSave()) { setCloseCanSave(false); return; }
       request.saving = true;
       setClosingSave(true);
-      close = await editor?.save() === true;
+      close = await editor.save();
       if (pendingClose.current !== request) return;
       if (!close) toast.info('El archivo sigue abierto. Comprueba el estado de la edición.');
     }
@@ -313,7 +316,12 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
             }}
             accessEpoch={`${presentationEpoch}:${selectionEpoch}`} reveal={browse}
             revealFile={'artifact' in tab ? () => revealArtifact(tab.artifact.id) : revealFile} attach={onAttach}
-            closeHandle={editor => { if (editor) editors.current.set(tab.id, editor); else editors.current.delete(tab.id); }}
+            closeHandle={editor => {
+              if (editor) {
+                editors.current.set(tab.id, editor);
+                if (pendingClose.current?.tab.id === tab.id) setCloseCanSave(editor.canSave());
+              } else editors.current.delete(tab.id);
+            }}
             dirtyChanged={value => setDirty(previous => {
               const next = new Set(previous);
               if (value) next.add(tab.id);
@@ -334,12 +342,14 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
           else focusCatalogToolbar(catalog.current);
         }}>
         <DialogTitle>Cerrar archivo con cambios</DialogTitle>
-        <DialogDescription>«{closeTarget ? fileTabName(closeTarget) : ''}» tiene cambios sin guardar.</DialogDescription>
+        <DialogDescription>«{closeTarget ? fileTabName(closeTarget) : ''}» tiene cambios sin guardar.
+          {!closeCanSave && !closingSave && ' Puedes conservar el borrador o volver al archivo para revisar el estado.'}
+        </DialogDescription>
         <div className="flex flex-wrap justify-end gap-2">
           <Button ref={cancelClose} type="button" variant="outline" disabled={closingSave} onClick={() => void decideClose('cancel')}>Cancelar</Button>
           <Button type="button" variant="outline" disabled={closingSave} onClick={() => void decideClose('keep')}>Conservar borrador</Button>
           <Button type="button" variant="ghost" disabled={closingSave} onClick={() => void decideClose('discard')}>Descartar</Button>
-          <Button type="button" disabled={closingSave} onClick={() => void decideClose('save')}>{closingSave ? 'Guardando…' : 'Guardar'}</Button>
+          <Button type="button" disabled={closingSave || !closeCanSave} onClick={() => void decideClose('save')}>{closingSave ? 'Guardando…' : 'Guardar'}</Button>
         </div>
       </DialogContent>
     </Dialog>
