@@ -177,8 +177,8 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
         </> : target && scope && <>
           <button type="button" ref={back} className="chat-composer-plus__row" onClick={goBack}>
             <ArrowLeft size={15} aria-hidden="true" /> Volver a Añadir</button>
-          <section key={`${view}:${version}`}>
-            {view === 'skills' && <SessionSkillsField target={target} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, skill, blocked) => {
+          <section key={view}>
+            {view === 'skills' && <SessionSkillsField key={version} target={target} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, skill, blocked) => {
               void actions.setSkillPolicy(session, skill, blocked, views.skills.label);
             }} />}
             <Link className="chat-composer-plus__row"
@@ -191,7 +191,7 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
                 state={{ fromChat: scope.conversationId }} onClick={() => setOpen(false)}>
                 <Plug size={15} aria-hidden="true" /><span>Conexiones MCP</span>
               </Link>
-              <SessionMcpField target={target} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, change) => {
+              <SessionMcpField target={target} revision={version} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, change) => {
                 void actions.setMcpPolicy(session, change, views.connectors.label);
               }} />
             </>}

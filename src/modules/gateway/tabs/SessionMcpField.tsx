@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
 import type { ObservedSession, SessionTarget } from '../lib/personal-sessions';
@@ -8,29 +8,46 @@ export type EditMcpPolicy = (target: ObservedSession, change: SessionMcpChange, 
 
 const selectClass = 'h-8 max-w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-sm';
 
-export function SessionMcpField({ target, disabled, writeDisabled = false, onChange }: {
+type SessionMcpFieldProps = {
   target: SessionTarget;
   disabled: boolean;
   writeDisabled?: boolean;
+  revision?: number;
   onChange: (target: ObservedSession, change: SessionMcpChange) => void;
-}) {
+};
+
+export function SessionMcpField(props: SessionMcpFieldProps) {
+  const { key, agentId, sessionId } = props.target;
+  return <ScopedMcpField key={JSON.stringify([key, agentId, sessionId])} {...props} />;
+}
+
+function ScopedMcpField({ target, disabled, writeDisabled = false, revision = 0, onChange }: SessionMcpFieldProps) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState({ id: 0, discover: false });
-  const [result, setResult] = useState<{ attempt: number; catalog?: SessionMcpCatalog }>();
+  const [result, setResult] = useState<{ attempt: number; revision: number; catalog?: SessionMcpCatalog }>();
   const [selected, setSelected] = useState({ server: '', tool: '' });
+  const lastDiscovery = useRef<number | undefined>(undefined);
   const { key, agentId, sessionId } = target;
   useEffect(() => {
     if (!attempt.id) return;
     const controller = new AbortController();
-    const read = attempt.discover ? rediscoverSessionMcpCatalog : readSessionMcpCatalog;
-    read({ key, agentId, sessionId }, controller.signal).then(catalog => {
-      if (!controller.signal.aborted) setResult({ attempt: attempt.id, catalog });
-    }, () => {
-      if (!controller.signal.aborted) setResult({ attempt: attempt.id });
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      const discover = attempt.discover && lastDiscovery.current !== attempt.id;
+      if (discover) lastDiscovery.current = attempt.id;
+      const read = discover ? rediscoverSessionMcpCatalog : readSessionMcpCatalog;
+      void read({ key, agentId, sessionId }, controller.signal).then(catalog => {
+        if (!controller.signal.aborted) setResult({ attempt: attempt.id, revision, catalog });
+      }, () => {
+        if (!controller.signal.aborted) {
+          if (discover) lastDiscovery.current = undefined;
+          setResult({ attempt: attempt.id, revision });
+        }
+      });
     });
     return () => controller.abort();
-  }, [attempt, key, agentId, sessionId]);
-  const current = result?.attempt === attempt.id ? result : undefined;
+  }, [attempt, key, agentId, sessionId, revision]);
+  const current = result?.attempt === attempt.id && result.revision === revision ? result : undefined;
   const catalog = current?.catalog;
   const server = catalog?.servers.find(entry => entry.server === selected.server);
   const tool = server?.tools.find(entry => entry.tool === selected.tool);
@@ -40,7 +57,7 @@ export function SessionMcpField({ target, disabled, writeDisabled = false, onCha
     <div className="flex flex-wrap items-center gap-2">
       <span>{t('gateway.sessionEdit.mcp')}</span>
       {catalog ? catalog.servers.length > 0
-        ? <select aria-label={t('gateway.sessionEdit.mcpServer')} className={selectClass} value={selected.server}
+        ? <select aria-label={t('gateway.sessionEdit.mcpServer')} className={selectClass} value={server?.server ?? ''}
           onChange={event => setSelected({ server: event.currentTarget.value, tool: '' })} disabled={disabled}>
           <option value="">{t('gateway.sessionEdit.mcpServer')}</option>
           {catalog.servers.map(entry => <option key={entry.server} value={entry.server}>{entry.server}</option>)}
@@ -72,7 +89,7 @@ export function SessionMcpField({ target, disabled, writeDisabled = false, onCha
       {server.catalogIssue && <span role={server.catalogIssue === 'error' ? 'alert' : 'status'}
         className="text-xs text-muted-foreground">{t(`gateway.sessionEdit.mcpCatalog.${server.catalogIssue}`)}</span>}
       {server.tools.length ? <select aria-label={t('gateway.sessionEdit.mcpTool')} className={selectClass}
-        value={selected.tool} disabled={disabled}
+        value={tool?.tool ?? ''} disabled={disabled}
         onChange={event => setSelected({ server: server.server, tool: event.currentTarget.value })}>
         <option value="">{t('gateway.sessionEdit.mcpTool')}</option>
         {server.tools.map(entry => <option key={entry.tool} value={entry.tool}>{entry.tool}</option>)}
