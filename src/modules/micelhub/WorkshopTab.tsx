@@ -1,6 +1,7 @@
+import './workshop-dividido.css';
 /** Native OpenClaw10.7: personal library and learned agent procedures are separate. */
 import { useCallback, useState } from 'react';
-import { BookOpen, Code2, Copy, GraduationCap, Hammer, Users } from 'lucide-react';
+import { BookOpen, Code2, Copy, GraduationCap,  Users } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { AppIcon, resolveManifestIcon } from '@/components/shared/AppIcon';
@@ -23,6 +24,7 @@ export function WorkshopTab({ adaptedApps = [], copyableApps = [], onEditApp, on
   const { t } = useI18n();
   const navigate = useNavigate();
   const [source, setSource] = useState<Source>('learned');
+  const [sourcesOpen,setSourcesOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState<Source | null>(null);
   const [pendingAction, setPendingAction] = useState<WorkshopAction | null>(null);
@@ -63,23 +65,22 @@ export function WorkshopTab({ adaptedApps = [], copyableApps = [], onEditApp, on
     if (action) void runAction(action);
   };
 
-  return <div className="space-y-5 p-4 text-[var(--text-dim)] sm:p-5" data-testid="workshop107">
-    <header className="flex items-start gap-3">
-      <span className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-2.5 text-[var(--amber)]"><Hammer size={20} /></span>
-      <div className="space-y-1"><h2 className="text-lg font-semibold text-[var(--text)]">{t('micelhub.workshop')}</h2><p className="max-w-2xl text-sm leading-relaxed">{t('micelhub.workshopDescription')}</p></div>
-    </header>
-    <section className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5">
-      <div className="flex flex-wrap gap-1 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-1" role="tablist" aria-label="Origen de habilidades">
-        {(['learned', 'mine', 'team'] as const).map((value) => {
+  return <div className="workshop-view" data-testid="workshop107"><div className="mw-app" data-layout="split"><main className="mw-main">
+    <header className="mw-heading"><div><h2>Taller de habilidades</h2><p>Lo que aprende tu agente, sus cambios y las versiones que puedes recuperar.</p></div>
+      <div className="mw-source-picker"><button type="button" className="mw-button small" aria-expanded={sourcesOpen} aria-controls="workshop-sources" onClick={()=>setSourcesOpen(value=>!value)}><BookOpen />{source === 'learned' ? 'Bibliotecas' : source === 'team' ? 'Equipo' : 'Mi biblioteca'}</button>
+      {sourcesOpen && <div id="workshop-sources" className="mw-sources" role="tablist" aria-label="Origen de habilidades">
+        {(['learned', 'mine', 'team'] as const).map(value => {
           const Icon = value === 'mine' ? BookOpen : value === 'team' ? Users : GraduationCap;
-          return <Button key={value} role="tab" aria-selected={source === value} variant={source === value ? 'secondary' : 'ghost'} className={source === value ? 'bg-[var(--surface-hover)] text-[var(--text)]' : 'text-[var(--text-dim)]'} onClick={() => choose(value)}><Icon size={15} />{value === 'mine' ? 'Mi biblioteca' : value === 'team' ? 'Equipo' : 'Aprendidas por agente'}</Button>;
+          return <button type="button" key={value} role="tab" aria-selected={source === value} className="mw-button small" onClick={() => {choose(value);setSourcesOpen(false)}}><Icon />{value === 'mine' ? 'Mi biblioteca' : value === 'team' ? 'Equipo' : 'Aprendidas por agente'}</button>;
         })}
-      </div>
+      </div>}</div>
+    </header><section>
       {(pending || pendingAction) && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm"><p>Hay una edición sin guardar. ¿Descartar el borrador para continuar?</p><Button variant="destructive" size="sm" onClick={discardAndContinue}>{pending ? 'Descartar y cambiar' : 'Descartar y continuar'}</Button><Button variant="outline" size="sm" onClick={() => { setPending(null); setPendingAction(null); }}>Seguir editando</Button></div>}
       {source === 'learned' ? <WorkshopLearnedPanel key={`learned-${mount}`} /> : <SkillLibraryPanel key={`${source}-${mount}`} scope={source} onDirty={onDirty} onTeach={teach} />}
       {dirty && <p role="status" className="rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-[var(--amber)]">Borrador sin guardar. Guarda o descarta antes de cambiar de origen o abrir un chat.</p>}
     </section>
-    {(onEditApp || onCreateCopy) && <section className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5" aria-label={t('micelhub.workshopApps')}>
+    </main>
+    {(onEditApp || onCreateCopy) && <details className="m-4 space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5" aria-label={t('micelhub.workshopApps')}><summary>{t('micelhub.workshopApps')}</summary>
       <div className="flex items-start gap-2.5"><Code2 size={18} className="mt-0.5 shrink-0 text-[var(--amber)]" /><div className="space-y-1"><h3 className="text-sm font-semibold text-[var(--text)]">{t('micelhub.workshopApps')}</h3><p className="text-xs leading-relaxed">{t('micelhub.workshopAppsDescription')}</p></div></div>
       <div className="grid gap-4 lg:grid-cols-2">
         {onEditApp && <div className="space-y-2">
@@ -94,6 +95,6 @@ export function WorkshopTab({ adaptedApps = [], copyableApps = [], onEditApp, on
           <Button variant="outline" size="sm" disabled={!copyApp || copyBusy} onClick={() => copyApp && chooseAction({ type: 'copy', app: copyApp })}><Copy size={13} />{t('micelhub.workshopCreateCopy')}</Button>
         </div></div>}
       </div>
-    </section>}
-  </div>;
+    </details>}
+  </div></div>;
 }

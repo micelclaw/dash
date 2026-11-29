@@ -1,0 +1,323 @@
+/* Dividido responsive, micelhub-taller-pantalla-completa.html */
+.workshop-view {container:workshop / inline-size}
+  .workshop-view .mw-app {
+    --mw-bg: light-dark(#f5f5f6, #111315);
+    --mw-panel: light-dark(#ffffff, #1b1d20);
+    --mw-raised: light-dark(#f2f3f5, #232529);
+    --mw-text: light-dark(#24272c, #ebedf1);
+    --mw-dim: light-dark(#626871, #abb0b9);
+    --mw-muted: light-dark(#717986, #929aa6);
+    --mw-border: light-dark(#dedfe3, #34373d);
+    --mw-hover: light-dark(#b7bcc6, #505560);
+    --mw-amber: light-dark(#8a570e, #e5b460);
+    --mw-amber-bg: light-dark(#fff2d9, #352c1c);
+    --mw-green: light-dark(#237346, #7bcb94);
+    --mw-green-bg: light-dark(#e9f5ed, #1b3025);
+    --mw-red: light-dark(#b13746, #f0939c);
+    --mw-red-bg: light-dark(#fcebed, #382229);
+    --mw-blue: light-dark(#2264ad, #89b5ef);
+    --mw-blue-bg: light-dark(#eaf2fe, #1c2b41);
+    color: var(--mw-text);
+    background: var(--mw-bg);
+    border: 1px solid var(--mw-border);
+    border-radius: 12px;
+    font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    box-sizing: border-box;
+    position: relative;
+    overflow: clip;
+  }
+  .workshop-view .mw-app * { box-sizing: border-box; min-width: 0; }
+  .workshop-view .mw-app h1,
+  .workshop-view .mw-app h2,
+  .workshop-view .mw-app h3,
+  .workshop-view .mw-app h4,
+  .workshop-view .mw-app p { margin: 0; }
+  .workshop-view .mw-app button,
+  .workshop-view .mw-app select,
+  .workshop-view .mw-app textarea { font: inherit; color: inherit; }
+  .workshop-view .mw-app button { -webkit-tap-highlight-color: transparent; }
+  .workshop-view .mw-app button:disabled { opacity: .55; }
+  .workshop-view .mw-app svg,
+  .workshop-view .mw-app i[data-lucide] { width: 15px; height: 15px; flex-shrink: 0; vertical-align: middle; }
+  .workshop-view .mw-shell { min-height: 52px; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--mw-border); }
+  .workshop-view .mw-app .mw-menu-toggle { display: none; }
+  .workshop-view .mw-brand { display: flex; align-items: center; gap: 9px; }
+  .workshop-view .mw-brand-mark { color: var(--mw-amber); display: inline-flex; }
+  .workshop-view .mw-brand-mark svg { width: 20px; height: 20px; }
+  .workshop-view .mw-brand strong { font-size: 14px; font-weight: 600; }
+  .workshop-view .mw-system { color: var(--mw-muted); font-size: 11px; }
+  .workshop-view .mw-demo { font-size: 11px; color: var(--mw-muted); white-space: nowrap; }
+  .workshop-view .mw-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 23px; padding: 0 20px; background: var(--mw-panel); border-bottom: 1px solid var(--mw-border); }
+  .workshop-view .mw-nav span { display: inline-flex; align-items: center; gap: 6px; padding: 11px 0; font-size: 12px; color: var(--mw-dim); border-bottom: 2px solid transparent; }
+  .workshop-view .mw-nav [aria-current="page"] { color: var(--mw-amber); border-bottom-color: var(--mw-amber); }
+  .workshop-view .mw-main { padding: 20px; }
+  .workshop-view .mw-heading h2 { font-size: 18px; font-weight: 600; line-height: 1.3; }
+  .workshop-view .mw-heading p { color: var(--mw-dim); font-size: 12px; margin-top: 4px; }
+  .workshop-view .mw-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 18px 0 20px; }
+  .workshop-view .mw-agent { display: flex; align-items: center; gap: 7px; }
+  .workshop-view .mw-avatar { width: 27px; height: 27px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border-radius: 50%; color: var(--mw-amber); background: var(--mw-amber-bg); font-size: 11px; font-weight: 600; }
+  .workshop-view .mw-select { border: 1px solid var(--mw-border); background: var(--mw-panel); border-radius: 6px; padding: 6px 26px 6px 9px; min-height: 31px; font-size: 12px !important; max-width: 100%; }
+  .workshop-view .mw-select option { background: var(--mw-panel); color: var(--mw-text); }
+  .workshop-view .mw-mode-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  .workshop-view .mw-mode-label { display: inline-flex; align-items: center; gap: 6px; color: var(--mw-dim); font-size: 11px; }
+  .workshop-view .mw-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--mw-green); flex-shrink: 0; }
+  .workshop-view .mw-dot.off { background: var(--mw-muted); }
+  .workshop-view .mw-dot.propose { background: var(--mw-amber); }
+  .workshop-view .mw-mode { display: inline-flex; flex-wrap: wrap; padding: 3px; gap: 2px; border-radius: 7px; background: var(--mw-panel); border: 1px solid var(--mw-border); }
+  .workshop-view .mw-mode button { background: transparent; border: 0; color: var(--mw-dim); border-radius: 4px; font-size: 11px; padding: 5px 9px; }
+  .workshop-view .mw-mode button[aria-pressed="true"] { color: var(--mw-amber); background: var(--mw-amber-bg); }
+  .workshop-view .mw-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--mw-raised); border: 1px solid var(--mw-border); border-radius: 6px; padding: 6px 9px; font-size: 12px !important; line-height: 1.45; text-decoration: none; }
+  .workshop-view .mw-button:hover { border-color: var(--mw-hover); }
+  .workshop-view .mw-button.primary { color: var(--mw-amber); background: var(--mw-amber-bg); border-color: color-mix(in srgb, var(--mw-amber) 30%, transparent); }
+  .workshop-view .mw-button.quiet { background: transparent; border-color: transparent; color: var(--mw-dim); }
+  .workshop-view .mw-button.small { padding: 3px 6px; font-size: 11px !important; }
+  .workshop-view .mw-button svg { width: 13px; height: 13px; }
+  .workshop-view .mw-button.icon { padding: 7px; }
+  .workshop-view .mw-button.active { color: var(--mw-amber); background: var(--mw-amber-bg); }
+  .workshop-view .mw-layout { display: grid; gap: 14px; align-items: start; }
+  .workshop-view .mw-mobile-back { display: none; }
+  .workshop-view .mw-app[data-layout="split"] .mw-layout { grid-template-columns: minmax(280px,320px) minmax(0,1fr); }
+  .workshop-view .mw-library { border: 1px solid var(--mw-border); background: var(--mw-panel); border-radius: 10px; }
+  .workshop-view .mw-library-head { padding: 12px 12px 10px; border-bottom: 1px solid var(--mw-border); }
+  .workshop-view .mw-collection-tabs { display: flex; gap: 3px; flex-wrap: wrap; }
+  .workshop-view .mw-collection-tab { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 5px; color: var(--mw-dim); background: transparent; padding: 5px 7px; font-size: 11px; }
+  .workshop-view .mw-collection-tab[aria-pressed="true"] { color: var(--mw-text); background: var(--mw-raised); }
+  .workshop-view .mw-count { color: var(--mw-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .workshop-view .mw-count.pending { color: var(--mw-amber); }
+  .workshop-view .mw-order { display: flex; justify-content: space-between; align-items: center; gap: 7px; margin-top: 10px; }
+  .workshop-view .mw-order .mw-select { flex: 1; width: 100%; }
+  .workshop-view .mw-history-label { color: var(--mw-dim); font-size: 11px; }
+  .workshop-view .mw-items { display: grid; gap: 0; }
+  .workshop-view .mw-items > .mw-empty { grid-column: 1 / -1; }
+  .workshop-view .mw-item { position: relative; padding: 13px 12px; border-bottom: 1px solid var(--mw-border); border-left: 2px solid transparent; }
+  .workshop-view .mw-item:last-child { border-bottom: 0; }
+  .workshop-view .mw-item.selected { background: var(--mw-raised); border-left-color: var(--mw-amber); }
+  .workshop-view .mw-item-select { display: block; width: 100%; background: transparent; border: 0; padding: 0; text-align: left; }
+  .workshop-view .mw-item-name { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+  .workshop-view .mw-item-name svg { width: 15px; height: 15px; color: var(--mw-muted); margin-top: 2px; }
+  .workshop-view .mw-item-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--mw-dim); font-size: 11px; margin-top: 6px; line-height: 1.55; }
+  .workshop-view .mw-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--mw-muted); font-size: 11px; margin-top: 9px; }
+  .workshop-view .mw-item-meta span { display: inline-flex; align-items: center; gap: 4px; }
+  .workshop-view .mw-item-meta svg { width: 12px; height: 12px; }
+  .workshop-view .mw-item-change { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-top: 1px solid var(--mw-border); margin-top: 10px; padding-top: 8px; }
+  .workshop-view .mw-item-change > span { color: var(--mw-muted); font-size: 11px; flex: 1; }
+  .workshop-view .mw-item-change .mw-button { flex-shrink: 0; }
+  .workshop-view .mw-list-footer { display: flex; align-items: center; gap: 6px; color: var(--mw-muted); font-size: 11px; padding: 10px 12px; border-top: 1px solid var(--mw-border); }
+  .workshop-view .mw-list-footer svg { width: 12px; height: 12px; }
+  .workshop-view .mw-detail { border: 1px solid var(--mw-border); border-radius: 10px; background: var(--mw-panel); overflow: clip; container-type: inline-size; container-name: skill-detail; }
+  .workshop-view .mw-detail-top { padding: 17px 17px 0; }
+  .workshop-view .mw-detail-title { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; }
+  .workshop-view .mw-detail-title h3 { font-size: 16px; font-weight: 600; line-height: 1.4; flex: 1; overflow-wrap: anywhere; }
+  .workshop-view .mw-detail-title .mw-button { flex-shrink: 0; }
+  .workshop-view .mw-detail-desc { color: var(--mw-dim); font-size: 12px; margin-top: 7px !important; }
+  .workshop-view .mw-detail-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 10px; color: var(--mw-muted); font-size: 11px; }
+  .workshop-view .mw-detail-meta span { display: inline-flex; align-items: center; gap: 4px; }
+  .workshop-view .mw-detail-meta svg { width: 12px; height: 12px; }
+  .workshop-view .mw-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; border-radius: 4px; padding: 2px 6px; background: var(--mw-raised); color: var(--mw-dim); }
+  .workshop-view .mw-badge.amber { color: var(--mw-amber); background: var(--mw-amber-bg); }
+  .workshop-view .mw-badge.green { color: var(--mw-green); background: var(--mw-green-bg); }
+  .workshop-view .mw-change { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; padding: 9px 11px; margin-top: 13px; background: var(--mw-raised); border-radius: 6px; }
+  .workshop-view .mw-change-text { flex: 1; font-size: 11px; color: var(--mw-dim); }
+  .workshop-view .mw-change-text strong { display: block; font-weight: 500; color: var(--mw-text); }
+  .workshop-view .mw-tabs { display: flex; gap: 19px; flex-wrap: wrap; margin-top: 17px; border-bottom: 1px solid var(--mw-border); }
+  .workshop-view .mw-tab { display: inline-flex; align-items: center; gap: 5px; padding: 0 0 10px; font-size: 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--mw-dim) !important; }
+  .workshop-view .mw-tab[aria-selected="true"] { border-bottom-color: var(--mw-amber); color: var(--mw-amber) !important; }
+  .workshop-view .mw-detail-body { padding: 19px 17px 20px; min-height: 250px; }
+  .workshop-view .mw-prose { max-width: 72ch; color: var(--mw-dim); font-size: 12px; line-height: 1.75; }
+  .workshop-view .mw-prose h4 { font-size: 15px; font-weight: 600; color: var(--mw-text); margin-bottom: 10px; }
+  .workshop-view .mw-prose h5 { font-size: 12px; font-weight: 600; color: var(--mw-text); margin: 17px 0 5px; }
+  .workshop-view .mw-prose p { margin-bottom: 10px; }
+  .workshop-view .mw-prose ol { margin: 7px 0 0; padding-left: 21px; }
+  .workshop-view .mw-prose li { padding-left: 3px; margin-bottom: 7px; }
+  .workshop-view .mw-prose code { background: var(--mw-raised); color: var(--mw-text); padding: 1px 4px; border-radius: 3px; font-size: 11px; overflow-wrap: anywhere; }
+  .workshop-view .mw-prose .mw-doc-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 17px; padding-top: 11px; border-top: 1px solid var(--mw-border); font-size: 11px; color: var(--mw-muted); }
+  .workshop-view .mw-prose .mw-doc-note svg { width: 13px; height: 13px; margin-top: 3px; }
+  .workshop-view .mw-file-layout { display: grid; grid-template-columns: minmax(135px, .7fr) minmax(0, 1.6fr); gap: 14px; align-items: start; }
+  .workshop-view .mw-file-list { display: flex; flex-direction: column; gap: 4px; }
+  .workshop-view .mw-file { display: flex; align-items: flex-start; gap: 5px; width: 100%; text-align: left; padding: 7px; border: 1px solid transparent; border-radius: 5px; color: var(--mw-dim); background: transparent; font-size: 11px; overflow-wrap: anywhere; }
+  .workshop-view .mw-file[aria-pressed="true"] { background: var(--mw-amber-bg); color: var(--mw-amber); }
+  .workshop-view .mw-file svg { width: 13px; height: 13px; margin-top: 2px; }
+  .workshop-view .mw-file-caption { color: var(--mw-muted); font-size: 11px; margin-bottom: 8px; overflow-wrap: anywhere; }
+  .workshop-view .mw-code { margin: 0; background: var(--mw-raised); border: 1px solid var(--mw-border); border-radius: 6px; padding: 12px; color: var(--mw-dim); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .workshop-view .mw-history-intro { font-size: 11px; color: var(--mw-muted); margin-bottom: 13px !important; }
+  .workshop-view .mw-version { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; padding: 11px 0; border-bottom: 1px solid var(--mw-border); }
+  .workshop-view .mw-version:first-of-type { padding-top: 0; }
+  .workshop-view .mw-version-info { flex: 1; }
+  .workshop-view .mw-version-info strong { font-size: 12px; font-weight: 500; }
+  .workshop-view .mw-version-info p { color: var(--mw-dim); font-size: 11px; margin-top: 3px; }
+  .workshop-view .mw-version-info small { color: var(--mw-muted); font-size: 11px; }
+  .workshop-view .mw-version-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+  .workshop-view .mw-diff { margin-top: 15px; }
+  .workshop-view .mw-diff-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 8px; }
+  .workshop-view .mw-diff-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .workshop-view .mw-diff-side { border: 1px solid var(--mw-border); background: var(--mw-raised); border-radius: 6px; padding: 10px; }
+  .workshop-view .mw-diff-side h5 { margin: 0 0 8px; font-size: 11px; font-weight: 500; color: var(--mw-dim); }
+  .workshop-view .mw-diff-side p { font-size: 11px; line-height: 1.7; }
+  .workshop-view .mw-diff-line { display: flex; align-items: flex-start; gap: 7px; padding: 7px; border-radius: 4px; }
+  .workshop-view .mw-diff-line.removed { background: var(--mw-red-bg); color: var(--mw-red); }
+  .workshop-view .mw-diff-line.added { background: var(--mw-green-bg); color: var(--mw-green); }
+  .workshop-view .mw-diff-symbol { font-family: ui-monospace, monospace; font-weight: 600; }
+  .workshop-view .mw-draft-info { font-size: 12px; color: var(--mw-dim); background: var(--mw-amber-bg); padding: 11px 12px; border-radius: 6px; margin-bottom: 17px; }
+  .workshop-view .mw-draft-info strong { color: var(--mw-amber); font-weight: 500; }
+  .workshop-view .mw-draft-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 17px; }
+  .workshop-view .mw-empty { padding: 35px 18px; text-align: center; color: var(--mw-dim); font-size: 12px; }
+  @container workshop (width < 1024px) {
+    .workshop-view .mw-main { padding: 18px 16px; }
+    .workshop-view .mw-app[data-layout="split"] .mw-layout { grid-template-columns: 240px minmax(0,1fr); gap: 12px; }
+    .workshop-view .mw-toolbar { gap: 10px; }
+    .workshop-view .mw-mode-wrap { gap: 7px; }
+    .workshop-view .mw-mode button { padding-inline: 8px; }
+  }
+  @container workshop (width < 840px) {
+    .workshop-view .mw-app[data-layout="split"] .mw-layout { grid-template-columns: 1fr; }
+    .workshop-view .mw-layout.mw-focused .mw-library { display: none; }
+    .workshop-view .mw-layout.mw-focused .mw-mobile-back { display: block; }
+    .workshop-view .mw-layout:not(.mw-focused) > .mw-detail { display: none; }
+    .workshop-view .mw-toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
+    .workshop-view .mw-agent { grid-column: 1; grid-row: 1; }
+    .workshop-view .mw-toolbar > [data-action="learn"] { grid-column: 2; grid-row: 1; }
+    .workshop-view .mw-mode-wrap { grid-column: 1 / -1; grid-row: 2; margin-left: 0; }
+    .workshop-view .mw-mode { flex: 1; }
+    .workshop-view .mw-mode button { flex: 1; }
+    .workshop-view .mw-library-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .workshop-view .mw-order { margin-top: 0; }
+    .workshop-view .mw-order .mw-select { width: auto; }
+    .workshop-view .mw-item { padding: 15px 16px; }
+    .workshop-view .mw-item-name { font-size: 14px; }
+    .workshop-view .mw-item-description { font-size: 12px; }
+    .workshop-view .mw-prose { font-size: 14px; }
+    .workshop-view .mw-prose h5 { font-size: 14px; }
+    .workshop-view .mw-detail-top { padding: 18px 20px 0; }
+    .workshop-view .mw-detail-body { padding: 20px; }
+    .workshop-view .mw-tab { font-size: 13px; }
+    .workshop-view .mw-mobile-back .mw-button { padding-left: 0; }
+  }
+  @container workshop (width < 560px) {
+    .workshop-view .mw-shell { padding: 8px 12px; gap: 5px; }
+    .workshop-view .mw-system { display: none; }
+    .workshop-view .mw-app .mw-menu-toggle { display: inline-flex; }
+    .workshop-view .mw-brand-mark { display: none; }
+    .workshop-view .mw-nav { display: none; padding: 0 12px; gap: 14px; }
+    .workshop-view .mw-app[data-nav-open="true"] .mw-nav { display: flex; }
+    .workshop-view .mw-nav span { min-height: 44px; align-items: center; }
+    .workshop-view .mw-main { padding: 17px 12px; }
+    .workshop-view .mw-heading h2 { font-size: 18px; }
+    .workshop-view .mw-heading p { font-size: 12px; }
+    .workshop-view .mw-toolbar { grid-template-columns: 1fr; margin-block: 17px; gap: 12px; }
+    .workshop-view .mw-agent { grid-column: 1; grid-row: 1; }
+    .workshop-view .mw-agent .mw-select { flex: 1; }
+    .workshop-view .mw-mode-wrap { grid-column: 1; grid-row: 2; gap: 6px; }
+    .workshop-view .mw-mode-label { flex-basis: 100%; font-size: 12px; }
+    .workshop-view .mw-mode { width: 100%; }
+    .workshop-view .mw-mode button { padding-inline: 7px; font-size: 12px; }
+    .workshop-view .mw-toolbar > [data-action="learn"] { grid-column: 1; grid-row: 3; }
+    .workshop-view .mw-select { font-size: 16px !important; }
+    .workshop-view .mw-library-head { padding: 10px; display: block; }
+    .workshop-view .mw-collection-tabs { gap: 2px; }
+    .workshop-view .mw-collection-tab { flex: 1; justify-content: center; padding-inline: 6px; font-size: 12px; }
+    .workshop-view .mw-order { margin-top: 10px; }
+    .workshop-view .mw-order .mw-select { flex: 1; width: 100%; }
+    .workshop-view .mw-item { padding: 14px 12px; }
+    .workshop-view .mw-item-meta { font-size: 12px; }
+    .workshop-view .mw-detail-top { padding: 15px 13px 0; }
+    .workshop-view .mw-detail-body { padding: 17px 13px; }
+    .workshop-view .mw-detail-title h3 { flex-basis: 100%; font-size: 16px; }
+    .workshop-view .mw-detail-desc { font-size: 13px; }
+    .workshop-view .mw-change-text { font-size: 12px; }
+    .workshop-view .mw-tabs { gap: 13px; }
+    .workshop-view .mw-tab { font-size: 13px; }
+    .workshop-view .mw-version { align-items: flex-start; }
+    .workshop-view .mw-version-info { flex-basis: 100%; }
+    .workshop-view .mw-version-info p,
+    .workshop-view .mw-version-info small,
+    .workshop-view .mw-history-intro { font-size: 12px; }
+    .workshop-view .mw-version-actions { width: 100%; }
+    .workshop-view .mw-draft-actions .mw-button { flex: 1; }
+    .workshop-view .mw-chat-head { padding: 12px; align-items: flex-start; flex-wrap: wrap; }
+    .workshop-view .mw-chat-body { padding: 16px 12px; }
+    .workshop-view .mw-chat-body textarea { font-size: 16px; }
+    .workshop-view .mw-chat-actions .mw-button { min-width: 88px; }
+  }
+  @container skill-detail (max-width: 520px) {
+    .workshop-view .mw-file-layout,
+    .workshop-view .mw-diff-grid { grid-template-columns: 1fr; }
+    .workshop-view .mw-file-list { gap: 5px; }
+    .workshop-view .mw-file { font-size: 12px; }
+    .workshop-view .mw-code { font-size: 12px; }
+    .workshop-view .mw-diff-side p { font-size: 12px; }
+  }
+  @media (pointer: coarse) {
+    .workshop-view .mw-button,
+    .workshop-view .mw-mode button,
+    .workshop-view .mw-select,
+    .workshop-view .mw-tab,
+    .workshop-view .mw-collection-tab,
+    .workshop-view .mw-file { min-height: 44px; }
+    .workshop-view .mw-button.icon { min-width: 44px; }
+    .workshop-view .mw-chat-body textarea { font-size: 16px; }
+  }
+.workshop-view .mw-app {border:0;border-radius:0}
+.workshop-view .mw-heading {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.workshop-view .mw-sources {display:flex;gap:4px;flex-wrap:wrap}
+.workshop-view .mw-button[aria-selected=true] {color:var(--mw-amber);background:var(--mw-amber-bg)}
+.workshop-view .mw-prose :is(h1,h2,h3) {color:var(--mw-text);font-weight:600;margin:12px 0 5px;font-size:13px}
+.workshop-view .mw-prose :first-child {margin-top:0}
+.workshop-view .mw-diff-line {white-space:pre-wrap;overflow-wrap:anywhere}
+.dark .workshop-view {color-scheme:dark}
+.light .workshop-view {color-scheme:light}
+.workshop-view .mw-detail > .mw-tabs {margin-inline:17px}
+.workshop-view .mw-detail > .mw-draft-info {margin:19px 17px 0}
+.workshop-view .mw-detail > .mw-draft-actions {margin:0 17px 20px}
+.workshop-view .mw-detail:has(.mw-draft-info) .mw-detail-body {min-height:0;padding-top:0}
+.workshop-view .mw-prose ol {list-style:decimal}
+.workshop-view .mw-prose h1 {font-size:15px;margin:0 0 10px}
+.workshop-view .mw-prose h2 {font-size:12px;margin:17px 0 5px}
+.workshop-view .mw-item-description {-webkit-box-orient:vertical}
+.workshop-view .mw-empty strong {display:block}
+.workshop-view .mw-app button:focus-visible {outline:2px solid var(--mw-amber);outline-offset:2px}
+:root[data-theme=light] .workshop-view {color-scheme:light}
+:root:not([data-theme=light]) .workshop-view {color-scheme:dark}
+.workshop-view .mw-prose ol > li {display:list-item}
+.workshop-view .mw-app .mw-prose ol + p {display:flex;align-items:start;gap:8px;margin-top:17px;padding-top:11px;border-top:1px solid var(--mw-border);color:var(--mw-muted);font-size:11px}
+.workshop-view .mw-app .mw-prose h1 {font-size:15px;line-height:1.5;margin:0 0 10px}
+.workshop-view .mw-app .mw-prose h2 {font-size:12px;line-height:1.75;margin:17px 0 5px}
+.workshop-view .mw-app .mw-prose p {margin-bottom:10px}
+.workshop-view .mw-empty strong {margin:5px 0}
+.workshop-view .mw-notice {display:flex;align-items:center;gap:8px;border:1px solid var(--mw-border);padding:9px 12px;border-radius:6px;margin-bottom:14px}
+.workshop-view .mw-notice span {flex:1}
+@container workshop (width < 560px) {
+ .workshop-view .mw-mode button,.workshop-view .mw-button,.workshop-view .mw-select,.workshop-view .mw-collection-tab,.workshop-view .mw-tab,.workshop-view .mw-file {min-height:44px}
+}
+
+.workshop-view .mw-source-picker {position:absolute;right:0;top:0}
+.workshop-view .mw-heading {position:relative}
+.workshop-view .mw-heading h2 {padding-right:90px}
+.workshop-view .mw-source-picker .mw-sources {position:absolute;right:0;top:100%;z-index:3;display:grid;padding:5px;min-width:160px;background:var(--mw-panel);border:1px solid var(--mw-border);border-radius:6px}
+@container workshop (width < 840px) {
+  .workshop-view .mw-app .mw-prose h2 {font-size:14px}
+  .workshop-view .mw-app .mw-prose h1 {font-size:15px}
+}
+/* The preview's 72ch reading column is 481px at its 12px document size. */
+.workshop-view .mw-prose {max-width:40.1em}
+.workshop-view .mw-prose :is(p,li,h1,h2),.workshop-view .mw-detail-desc {
+  font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,Arial,sans-serif;
+}
+.workshop-view .mw-app .mw-prose h2 {line-height:26px}
+
+.workshop-view .mw-app .mw-prose > p:last-child {margin-bottom:0}
+@container workshop (width < 840px) {
+  .workshop-view .mw-detail > .mw-tabs {margin-inline:20px}
+}
+@container workshop (width < 560px) {
+  .workshop-view .mw-detail > .mw-tabs {margin-inline:13px}
+  .workshop-view .mw-change {gap:6px}
+}
+.workshop-view .mw-version-info .mw-badge {margin-inline-start:4px}
+.workshop-view .mw-diff > .mw-history-intro {margin-top:9px}
+.workshop-view .mw-app .mw-draft-footnote {margin:-10px 17px 20px;font-size:11px;color:var(--mw-muted)}
+.workshop-view .mw-detail:has(.mw-draft-info) .mw-detail-body {padding-top:17px}
+.workshop-view .mw-detail .mw-diff > .mw-history-intro {margin:9px 0 13px}
+.workshop-view .mw-detail:has(.mw-draft-actions) .mw-draft-actions {margin-bottom:0}
+.workshop-view .mw-detail .mw-draft-footnote {margin:13px 17px 20px}
