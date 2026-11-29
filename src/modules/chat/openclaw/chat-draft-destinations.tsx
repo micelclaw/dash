@@ -32,7 +32,9 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
     void readNewChatDestinations(agent, view, request.signal).then(options => {
       if (request.signal.aborted) return;
       const confirmed = options.find(row => row.kind === defaultKind);
-      setConfirmedLabel(confirmed ? confirmed.label : unknownDestination);
+      setConfirmedLabel(confirmed
+        ? confirmed.label + (confirmed.available === false ? ' · No disponible' : '')
+        : unknownDestination);
       setState({ options });
     }).catch(() => {
       if (request.signal.aborted) return;
@@ -45,6 +47,11 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
   const defaultOption = state.options?.find(row => row.kind === defaultKind);
   const current = confirmedLabel ?? initial;
   const other = state.options?.filter(row => row.kind !== 'gateway' && row.kind !== 'workspace') ?? [];
+  const unavailable = defaultOption?.available === false;
+  const issue = state.failed ? 'No se pudieron consultar los destinos.'
+    : unavailable ? (view === 'machines' ? 'La máquina predeterminada no está disponible.' : 'El espacio del agente no está disponible.')
+    : state.options && !defaultOption ? (view === 'machines'
+      ? 'El catálogo no confirmó la máquina predeterminada.' : 'El catálogo no confirmó el espacio del agente.') : undefined;
   return <Popover open={open && !disabled} onOpenChange={value => {
     setOpen(value);
     if (value) setState({});
@@ -56,13 +63,12 @@ function DraftDestinationChip({ agent, disabled, view }: { agent: string; disabl
     <PopoverContent ref={picker} aria-label={name} align="start" side="bottom" collisionPadding={12}
       className="chat-session-picker chat-new-session__destination-popover">
       {defaultOption && <button type="button" className="btn btn--ghost chat-new-session__destination-current"
-        aria-pressed="true" disabled={defaultOption.available === false} onClick={() => setOpen(false)}>
-        <Check size={14} aria-hidden="true" />{defaultOption.label}{defaultOption.available === false && <small>No disponible</small>}
+        aria-pressed="true" disabled={unavailable} onClick={() => setOpen(false)}>
+        <Check size={14} aria-hidden="true" />{defaultOption.label}
       </button>}
       {!state.options && !state.failed && <p role="status">Consultando destinos…</p>}
-      {(state.failed || state.options && !defaultOption) && <p role="alert">
-        <span>{state.failed ? 'No se pudieron consultar los destinos.' : view === 'machines'
-          ? 'El catálogo no confirmó la máquina predeterminada.' : 'El catálogo no confirmó el espacio del agente.'}</span>
+      {issue && <p role="alert">
+        <span>{issue}</span>
         <button type="button" className="btn btn--ghost" onClick={() => {
           picker.current?.focus({ preventScroll: true });
           setState({});
