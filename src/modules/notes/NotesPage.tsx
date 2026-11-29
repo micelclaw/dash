@@ -28,10 +28,12 @@ export function Component() {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMediaQuery('(max-width: 768px)');
+  const linkedNoteId = searchParams.get('id');
 
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(
-    searchParams.get('id'),
+    linkedNoteId,
   );
+  const [selectedFromList, setSelectedFromList] = useState(false);
   const [filters, setFilters] = useState<NoteFilters>({
     search: searchParams.get('q') || '',
     archived: false,
@@ -40,8 +42,18 @@ export function Component() {
   const [deletePending,setDeletePending]=useState(false);
   const [deleteConnected,setDeleteConnected]=useState(false);
 
-  // Móvil: el botón atrás cierra el editor (sub-vista) antes de salir del módulo.
-  useBackGuard(!!selectedNoteId, () => setSelectedNoteId(null), isMobile);
+  // Un enlace directo ya tiene su entrada de historial. Una selección en la
+  // lista móvil añade la capa de navegación habitual de Notas.
+  useBackGuard(!!selectedNoteId && selectedFromList, () => setSelectedNoteId(null), isMobile);
+
+  const closeNote = () => {
+    setSelectedNoteId(null);
+    if (!selectedFromList && linkedNoteId) setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('id');
+      return next;
+    }, { replace: true });
+  };
 
   const {
     notes, loading, error,
@@ -51,7 +63,10 @@ export function Component() {
   // Sync URL params
   useEffect(() => {
     const id = searchParams.get('id');
-    if (id && id !== selectedNoteId) setSelectedNoteId(id);
+    if (id && id !== selectedNoteId) {
+      setSelectedFromList(false);
+      setSelectedNoteId(id);
+    }
 
     // Handle ?action=new
     if (searchParams.get('action') === 'new') {
@@ -61,6 +76,7 @@ export function Component() {
   }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSelect = useCallback((id: string) => {
+    setSelectedFromList(true);
     setSelectedNoteId(id);
     setSearchParams({ id }, { replace: true });
   }, [setSearchParams]);
@@ -142,7 +158,7 @@ export function Component() {
   return (
     <>
       {isMobile ? (selectedNoteId
-        ? <NoteEditor noteId={selectedNoteId} onBack={()=>setSelectedNoteId(null)} onSaved={patchLocalNote}/>
+        ? <NoteEditor noteId={selectedNoteId} onBack={closeNote} onSaved={patchLocalNote}/>
         : listPanel) : <SplitPane defaultSizes={[35, 65]} minSizes={[260, 400]} id="notes-split">
         {listPanel}
         {editorPanel}

@@ -1,5 +1,8 @@
 export const notesMessages = {
   en: {
+    'notes.openUnavailable': 'Note unavailable',
+    'notes.openUnavailableDescription': 'The note could not be opened. It may have been deleted or you may no longer have access.',
+    'notes.backToList': 'Back to list',
     'notes.new': 'New note', 'notes.newLocal': 'New local note', 'notes.createNotion': 'Create in Notion…', 'notes.createNextcloud': 'Create in Nextcloud…',
     'notes.search': 'Search notes…', 'notes.sources.all': 'All sources', 'notes.sources.local': 'Local', 'notes.sources.googleKeep': 'Google Keep', 'notes.sources.appleNotes': 'Apple Notes', 'notes.sources.synology': 'Synology', 'notes.allTags': 'All tags',
     'notes.retry': 'Retry', 'notes.none.title': 'No notes yet', 'notes.none.description': 'Create your first note or connect a sync provider to import existing notes.', 'notes.newAction': '+ New note', 'notes.pinned': 'Pinned', 'notes.all': 'All notes',
@@ -11,6 +14,9 @@ export const notesMessages = {
     'notes.toolbar.bold': 'Bold', 'notes.toolbar.italic': 'Italic', 'notes.toolbar.underline': 'Underline', 'notes.toolbar.strike': 'Strikethrough', 'notes.toolbar.highlight': 'Highlight', 'notes.toolbar.subscript': 'Subscript', 'notes.toolbar.superscript': 'Superscript', 'notes.toolbar.heading': 'Heading {level}', 'notes.toolbar.bullets': 'Bullet list', 'notes.toolbar.ordered': 'Ordered list', 'notes.toolbar.tasks': 'Task list', 'notes.toolbar.quote': 'Blockquote', 'notes.toolbar.rule': 'Horizontal rule', 'notes.toolbar.code': 'Code block', 'notes.toolbar.details': 'Details (collapsible)', 'notes.toolbar.link': 'Link', 'notes.toolbar.image': 'Insert image', 'notes.toolbar.table': 'Insert table', 'notes.toolbar.youtube': 'YouTube', 'notes.toolbar.alignLeft': 'Align left', 'notes.toolbar.alignCenter': 'Align center', 'notes.toolbar.alignRight': 'Align right', 'notes.toolbar.color': 'Text color', 'notes.toolbar.addRow': 'Add row below', 'notes.toolbar.addColumn': 'Add column after', 'notes.toolbar.deleteRow': 'Delete row', 'notes.toolbar.deleteTable': 'Delete table', 'notes.toolbar.toc': 'Table of contents', 'notes.toolbar.url': 'URL:', 'notes.toolbar.imageUrl': 'Image URL:', 'notes.toolbar.youtubeUrl': 'YouTube URL:', 'notes.mentions.none': 'No results…', 'notes.domain.notes': 'Notes',
   },
   es: {
+    'notes.openUnavailable': 'Nota no disponible',
+    'notes.openUnavailableDescription': 'No se pudo abrir la nota. Puede que se haya eliminado o que ya no tengas acceso.',
+    'notes.backToList': 'Volver a la lista',
     'notes.new': 'Nueva nota', 'notes.newLocal': 'Nueva nota local', 'notes.createNotion': 'Crear en Notion…', 'notes.createNextcloud': 'Crear en Nextcloud…',
     'notes.search': 'Buscar notas…', 'notes.sources.all': 'Todos los orígenes', 'notes.sources.local': 'Local', 'notes.sources.googleKeep': 'Google Keep', 'notes.sources.appleNotes': 'Apple Notes', 'notes.sources.synology': 'Synology', 'notes.allTags': 'Todas las etiquetas',
     'notes.retry': 'Reintentar', 'notes.none.title': 'Todavía no hay notas', 'notes.none.description': 'Crea tu primera nota o conecta un proveedor de sincronización para importar notas existentes.', 'notes.newAction': '+ Nueva nota', 'notes.pinned': 'Fijadas', 'notes.all': 'Todas las notas',

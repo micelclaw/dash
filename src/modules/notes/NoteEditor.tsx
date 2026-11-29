@@ -13,6 +13,7 @@ import {useAuthStore} from '@/stores/auth.store';
  */
 
 import { useOriginRefresh } from '@/hooks/use-origin-refresh';
+import { useI18n } from '@/i18n';
 import { NoteAttachments } from './NoteAttachments';
 import { NoteNativeView } from './NoteNativeView';
 import { NoteNativeExport } from './NoteNativeExport';
@@ -139,9 +140,11 @@ async function insertImages(ed: TiptapEditor, files: File[], pos?: number): Prom
 }
 
 export function NoteEditor({ noteId, onBack, onSaved }: NoteEditorProps) {
+  const { t } = useI18n();
   useCoNavigation('note', noteId);
   const navigate = useNavigate();
   const welcomeOwner=useAuthStore(s=>s.user?.role==='owner');
+  const generation = useAuthStore(s => s.sessionGeneration);
   const [note, setNote] = useState<Note | null>(null);
   const visibleNoteTitle = note?.id === noteId ? note.title : undefined;
   useLayoutEffect(() => {
@@ -202,18 +205,24 @@ export function NoteEditor({ noteId, onBack, onSaved }: NoteEditorProps) {
 
   // Fetch note
   useEffect(() => {
-    let active = true;
+    const request = new AbortController();
+    const current = () => !request.signal.aborted && useAuthStore.getState().sessionGeneration === generation;
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    setNote(null);
-    setLoading(true);
-    setIsDirty(false);
-    setSourceMode(false);
-    api.get<ApiResponse<Note>>(`/notes/${noteId}`)
-      .then(res => { if (active) setNote(res.data); })
-      .catch(() => { if (active) toast.error('Failed to load note'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [noteId]);
+    void Promise.resolve().then(async () => {
+      if (!current()) return;
+      setNote(null);
+      setLoading(true);
+      setIsDirty(false);
+      setSourceMode(false);
+      const { data } = await api.get<ApiResponse<Note>>(
+        `/notes/${encodeURIComponent(noteId)}`, undefined, { signal: request.signal },
+      );
+      if (current() && data?.id === noteId) setNote(data);
+    }).catch(() => {
+      // The editor presents an unavailable state for failed or mismatched reads.
+    }).finally(() => { if (current()) setLoading(false); });
+    return () => request.abort();
+  }, [generation, noteId]);
 
   useOriginRefresh('notes', async () => {
     const { data } = await api.get<ApiResponse<Note>>(`/notes/${noteId}`);
@@ -534,13 +543,14 @@ export function NoteEditor({ noteId, onBack, onSaved }: NoteEditorProps) {
     }
   }, [note, noteId, onSaved]);
 
-  if (loading) return <EditorSkeleton />;
+  if (loading || note && note.id !== noteId) return <EditorSkeleton />;
   if (!note) {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Note not found"
-        description="The note may have been deleted or you don't have access."
+        title={t('notes.openUnavailable')}
+        description={t('notes.openUnavailableDescription')}
+        actions={onBack ? [{ label: t('notes.backToList'), onClick: onBack, variant: 'secondary' }] : undefined}
       />
     );
   }
@@ -595,7 +605,7 @@ export function NoteEditor({ noteId, onBack, onSaved }: NoteEditorProps) {
                 fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
               }}
             >
-              ← Back to list
+              ← {t('notes.backToList')}
             </button>
           )}
         </div>
