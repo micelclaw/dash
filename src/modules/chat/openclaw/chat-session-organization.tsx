@@ -28,22 +28,28 @@ export function useChatSessionOrganization({ scope, canMove, trigger, onPlacemen
   const [check, setCheck] = useState<
     { mode: 'group'; placement: ChatSessionPlacement } | { mode: 'collection'; id: string; include: boolean }
   >();
-  const request = useRef<AbortController | undefined>(undefined);
+  const request = useRef<{ controller: AbortController; mode: Mode; menuObservation: boolean }>(undefined);
   const transferringFocus = useRef(false);
   const draftInput = useRef<HTMLInputElement>(null);
   const target = { key: scope.sessionKey, sessionId: scope.sessionId, agentId: scope.sessionKey.split(':')[1] };
-  useLayoutEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => () => request.current?.controller.abort(), []);
 
-  async function run(mode: Mode, action: (signal: AbortSignal, current: () => boolean) => Promise<unknown>) {
+  async function run(mode: Mode, action: (signal: AbortSignal, current: () => boolean) => Promise<unknown>, menuObservation = false) {
     if (request.current || !ownsChatSessionAction(scope)) return;
     const owner = new AbortController();
-    const current = () => !owner.signal.aborted && ownsChatSessionAction(scope);
-    request.current = owner;
+    const pending = { controller: owner, mode, menuObservation };
+    const current = () => request.current === pending && !owner.signal.aborted && ownsChatSessionAction(scope);
+    request.current = pending;
     setBusy(true);
     setStatus(undefined);
     try { await action(owner.signal, current); }
     catch { if (current()) setStatus({ mode, text: 'No se pudo comprobar el estado con Gateway.' }); }
-    finally { request.current = undefined; if (current()) setBusy(false); }
+    finally {
+      if (request.current === pending) {
+        if (current()) setBusy(false);
+        request.current = undefined;
+      }
+    }
   }
 
   async function loadGroups(signal: AbortSignal, current: () => boolean) {
@@ -60,6 +66,23 @@ export function useChatSessionOrganization({ scope, canMove, trigger, onPlacemen
     if (!current()) return;
     setCollections(values);
     return values;
+  }
+
+  function stopMenuObservation(mode?: Mode) {
+    const pending = request.current;
+    if (!pending?.menuObservation || (mode !== undefined && mode !== pending.mode)) return;
+    pending.controller.abort();
+    request.current = undefined;
+    setBusy(false);
+  }
+
+  function observeMenu(mode: Mode, open: boolean) {
+    if (!open) { stopMenuObservation(mode); return; }
+    stopMenuObservation();
+    if (request.current || !ownsChatSessionAction(scope)) return;
+    if (mode === 'group') setGroups(undefined);
+    else setCollections(undefined);
+    void run(mode, mode === 'group' ? loadGroups : loadCollections, true);
   }
 
   function move(category: string | null) {
@@ -122,7 +145,7 @@ export function useChatSessionOrganization({ scope, canMove, trigger, onPlacemen
       const after = check.mode === 'group' ? await loadGroups(signal, current) : undefined;
       const matched = check.mode === 'group'
         ? after?.category === check.placement.category && after?.topLevel === check.placement.topLevel
-        : (await loadCollections(signal, current))?.find(section => section.id === check.id)?.includesSession === check.include;
+        : ((await loadCollections(signal, current))?.find(section => section.id === check.id)?.includesSession ?? false) === check.include;
       if (!current()) return;
       if (matched) {
         setCheck(undefined); setDraft(undefined);
@@ -147,11 +170,13 @@ export function useChatSessionOrganization({ scope, canMove, trigger, onPlacemen
     }}>Comprobar organización</DropdownMenuItem>}
   </>;
   return { onMenuCloseFocus, menu: <>
-    {canMove && <DropdownMenuSub onOpenChange={open => { if (open) void run('group', loadGroups); }}>
+    {canMove && <DropdownMenuSub onOpenChange={open => observeMenu('group', open)}>
       <DropdownMenuSubTrigger><Folder size={15} aria-hidden="true" /> Mover a grupo</DropdownMenuSubTrigger>
       <DropdownMenuSubContent aria-label="Mover a grupo">
         {feedback('group')}
-        {!groups && <DropdownMenuItem disabled>{busy ? 'Cargando grupos…' : 'Grupos sin confirmar'}</DropdownMenuItem>}
+        {!groups && <DropdownMenuItem disabled={busy} onSelect={event => {
+          event.preventDefault(); observeMenu('group', true);
+        }}>{busy ? 'Cargando grupos…' : 'Reintentar lectura'}</DropdownMenuItem>}
         {groups?.names.map(name => <DropdownMenuItem key={name} disabled={busy || Boolean(check) || groups.category === name}
           onSelect={event => { event.preventDefault(); move(name); }}>{groups.category === name && <Check size={14} />}{name}</DropdownMenuItem>)}
         {groups?.category && <DropdownMenuItem disabled={busy || Boolean(check)} onSelect={event => {
@@ -160,11 +185,13 @@ export function useChatSessionOrganization({ scope, canMove, trigger, onPlacemen
         {groups && <DropdownMenuItem disabled={busy || Boolean(check)} onSelect={() => startDraft('group')}><Plus size={14} /> Nuevo grupo</DropdownMenuItem>}
       </DropdownMenuSubContent>
     </DropdownMenuSub>}
-    <DropdownMenuSub onOpenChange={open => { if (open) void run('collection', loadCollections); }}>
+    <DropdownMenuSub onOpenChange={open => observeMenu('collection', open)}>
       <DropdownMenuSubTrigger><Layers size={15} aria-hidden="true" /> Añadir a colección</DropdownMenuSubTrigger>
       <DropdownMenuSubContent aria-label="Añadir a colección">
         {feedback('collection')}
-        {!collections && <DropdownMenuItem disabled>{busy ? 'Cargando colecciones…' : 'Colecciones sin confirmar'}</DropdownMenuItem>}
+        {!collections && <DropdownMenuItem disabled={busy} onSelect={event => {
+          event.preventDefault(); observeMenu('collection', true);
+        }}>{busy ? 'Cargando colecciones…' : 'Reintentar lectura'}</DropdownMenuItem>}
         {collections?.map(section => <DropdownMenuItem key={section.id} disabled={busy || Boolean(check)}
           onSelect={event => { event.preventDefault(); changeCollection(section.id, !section.includesSession); }}>
           {section.includesSession ? <><Minus size={14} /> Quitar de {section.label}</> : section.label}
