@@ -15,6 +15,7 @@ import {
   ChevronLeft, ChevronRight, Download, Trash2,
 } from 'lucide-react';
 import { useState, useRef, useCallback } from 'react';
+import { useI18n } from '@/i18n';
 import type { BrowserSessionState } from '@/stores/canvas.store';
 import { BrowserStatusBar } from './BrowserStatusBar';
 import { BrowserActionLog } from './BrowserActionLog';
@@ -70,6 +71,7 @@ export function BrowserSessionView({
   onDelete,
   onDownload,
 }: BrowserSessionViewProps) {
+  const { t } = useI18n();
   const isActive = session.status === 'active';
   const [zoom, setZoom] = useState(1);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -129,7 +131,7 @@ export function BrowserSessionView({
         {snapshotBase64 ? (
           <img
             src={`data:${snapshotMime};base64,${snapshotBase64}`}
-            alt="Browser screenshot"
+            alt={t('chat.browserCapture.image')}
             draggable={false}
             style={{
               width: `${100 * zoom}%`,
@@ -176,13 +178,13 @@ export function BrowserSessionView({
             {/* Navigation arrows */}
             {hasPersisted && (
               <>
-                <button onClick={goPrev} title="Previous screenshot" style={canPrev ? btnStyle : btnStyleDisabled} disabled={!canPrev}>
+                <button type="button" onClick={goPrev} title={t('chat.browserCapture.previous')} style={canPrev ? btnStyle : btnStyleDisabled} disabled={!canPrev}>
                   <ChevronLeft size={14} />
                 </button>
                 <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 10, lineHeight: '24px', padding: '0 2px', minWidth: 30, textAlign: 'center' }}>
                   {currentIndex + 1}/{totalScreenshots}
                 </span>
-                <button onClick={goNext} title="Next screenshot" style={canNext ? btnStyle : btnStyleDisabled} disabled={!canNext}>
+                <button type="button" onClick={goNext} title={t('chat.browserCapture.next')} style={canNext ? btnStyle : btnStyleDisabled} disabled={!canNext}>
                   <ChevronRight size={14} />
                 </button>
                 <div style={{ width: 1, background: 'rgba(255,255,255,0.15)', margin: '4px 2px' }} />
@@ -190,29 +192,29 @@ export function BrowserSessionView({
             )}
 
             {/* Zoom controls */}
-            <button onClick={zoomOut} title="Zoom out" style={btnStyle}>
+            <button type="button" onClick={zoomOut} title={t('chat.browserCapture.zoomOut')} style={btnStyle}>
               <ZoomOut size={14} />
             </button>
-            <button onClick={zoomReset} title="Reset zoom" style={btnStyle}>
+            <button type="button" onClick={zoomReset} title={t('chat.browserCapture.zoomReset')} style={btnStyle}>
               <RotateCcw size={14} />
             </button>
             <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 10, lineHeight: '24px', padding: '0 2px' }}>
               {Math.round(zoom * 100)}%
             </span>
-            <button onClick={zoomIn} title="Zoom in" style={btnStyle}>
+            <button type="button" onClick={zoomIn} title={t('chat.browserCapture.zoomIn')} style={btnStyle}>
               <ZoomIn size={14} />
             </button>
 
             {/* Download & Delete */}
-            {currentScreenshot && (
+            {currentScreenshot && (onDownload || onDelete) && (
               <>
                 <div style={{ width: 1, background: 'rgba(255,255,255,0.15)', margin: '4px 2px' }} />
-                <button onClick={handleDownload} title="Download" style={btnStyle}>
+                {onDownload && <button type="button" onClick={handleDownload} title={t('chat.browserCapture.download')} style={btnStyle}>
                   <Download size={14} />
-                </button>
-                <button onClick={handleDelete} title="Delete" style={{ ...btnStyle, color: 'rgba(239,68,68,0.7)' }}>
+                </button>}
+                {onDelete && <button type="button" onClick={handleDelete} title={t('chat.browserCapture.remove')} style={{ ...btnStyle, color: 'rgba(239,68,68,0.7)' }}>
                   <Trash2 size={14} />
-                </button>
+                </button>}
               </>
             )}
           </div>
