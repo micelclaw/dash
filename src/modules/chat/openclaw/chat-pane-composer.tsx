@@ -289,17 +289,18 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
       : draft.text.trim() === '/' ? 'Elige un comando de la lista.' : 'Este comando no está disponible en esta sesión.'
     : undefined;
   const workSurface = getDashWorkContext();
+  const goalRequested = draft.text === '/goal' && Boolean(commands?.some(command => command.name === 'goal' && command.source === 'native'));
   return <ChatComposerView {...props} scopeKey={scope ? JSON.stringify(scope) : 'unbound'}
     draft={draft.text} setDraft={(value, editor) => {
       if (!publishedCommands && !prepared && commandKey && commandIntent?.key !== commandKey &&
         (findSlashCompletion(value, editor.selectionStart) || /^\/\S+\s/u.test(value))) setCommandIntent({ key: commandKey });
       slash.onDraftChange(value, editor);
     }}
-    menu={props.menu ?? slash.menu}
+    menu={props.menu ?? (goalRequested ? undefined : slash.menu)}
     onEditorSelect={slash.onEditorSelect}
     onEditorKeyDown={event => {
       props.onEditorKeyDown?.(event);
-      if (!event.defaultPrevented && !props.menu) slash.onKeyDown(event);
+      if (!event.defaultPrevented && !props.menu && !goalRequested) slash.onKeyDown(event);
       if (event.defaultPrevented || props.menu || event.key !== 'ArrowUp' && event.key !== 'ArrowDown' ||
           !scope || !draftKey || !commandKey || !historyReady || nativeHistory?.session_id !== scope.sessionId ||
           nativeHistory.session_key !== scope.sessionKey || !ownsScope()) return;
@@ -337,10 +338,10 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
     disabledReason={reason} sending={delivery?.state === 'waiting-ack'} preparingAttachments={uploading}
     goal={allowed && scope && <ChatComposerGoal scope={scope} presented={presented} connected={connected} readOnly={props.readOnly}
       canBegin={!pending && !queued.length && !uploading && !commandNotice?.busy}
-      creationRequested={draft.text === '/goal' && Boolean(commands?.some(command => command.name === 'goal' &&
-        command.source === 'native'))}
+      creationRequested={goalRequested}
       closeCreation={() => {
-        if (draftKey && readChatDraft(draftKey).text === '/goal') setDraft('');
+        if (!draftKey || readChatDraft(draftKey).text !== '/goal') return;
+        setDraft('');
         if (props.editorRef && typeof props.editorRef !== 'function') props.editorRef.current?.focus();
       }}
       getWorkContext={getWorkContext ?? getDashWorkContext} />}
@@ -433,7 +434,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
       {!!commandNotice.lines?.length && <ul>{commandNotice.lines.map((line,index) => <li key={index}>{line}</li>)}</ul>}
     </section>}
     {delivery?.state === 'rejected' && delivery.item.goalIssuedAt === undefined && delivery.detail && <p role="alert">{delivery.detail}</p>}
-    {scope && (delivery?.state === 'unconfirmed' || !delivery && draft.submission ||
+    {scope && (delivery?.state === 'unconfirmed' && delivery.item.goalIssuedAt === undefined || !delivery && draft.submission ||
       delivery?.state === 'admitted' && !delivery.terminal && !activeRun) && <div role="status">
       {delivery?.state === 'admitted' ? 'Gateway admitió el envío. Falta confirmar el resultado.' : 'Aún no se pudo confirmar el envío.'}
       {' '}<button type="button" className="btn" disabled={!connected}

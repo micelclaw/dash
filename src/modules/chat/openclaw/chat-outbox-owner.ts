@@ -21,12 +21,18 @@ const pendingKey = (scope: ChatSendScope) => `${pendingPrefix}${JSON.stringify([
   scope.principal, scope.conversationId, scope.sessionKey, scope.sessionId,
 ])}`;
 
-function readPending(scope: ChatSendScope): { id: string; status: boolean } | undefined {
+type PendingSubmission = { id: string; status: boolean; goal?: { objective: string; issuedAt: number } };
+function readPending(scope: ChatSendScope): PendingSubmission | undefined {
   try {
     const saved: unknown = JSON.parse(sessionStorage.getItem(pendingKey(scope)) ?? 'null');
     if (saved && typeof saved === 'object' && 'id' in saved && typeof saved.id === 'string' &&
         /^[0-9a-f-]{36}$/iu.test(saved.id) && 'status' in saved && typeof saved.status === 'boolean') {
-      return { id: saved.id, status: saved.status };
+      const goal = 'goal' in saved ? saved.goal as Partial<NonNullable<PendingSubmission['goal']>> | null : null;
+      return { id: saved.id, status: saved.status,
+        ...(!saved.status && goal && typeof goal.objective === 'string' && goal.objective.trim() && goal.objective.length <= 16000 &&
+          typeof goal.issuedAt === 'number' && Number.isSafeInteger(goal.issuedAt) && goal.issuedAt > 0 && { goal: {
+            objective: goal.objective, issuedAt: goal.issuedAt,
+          } }) };
     }
   } catch { /* Session storage can be unavailable. */ }
 }
@@ -86,7 +92,7 @@ export const nativeChatOutbox = createChatOutboxAdmissions({
       `/conversations/threads/${encodeURIComponent(item.scope.conversationId)}`,
       { limit: 12, submission: item.id }, { signal, timeout: 8000 },
     );
-    const statusCompleted = item.text.trim() === '/status' && result.data?.some(row =>
+    const statusCompleted = item.goalIssuedAt === undefined && item.text.trim() === '/status' && result.data?.some(row =>
       row.role === 'assistant' && row.metadata?.native_command === 'status' &&
       row.metadata.native_context_free_submission_id === item.id) === true;
     return projectChatReceipt(item, result.meta?.submission, statusCompleted);
@@ -108,7 +114,9 @@ function submitItem(item: ChatQueueItem, scope: ChatSendScope) {
   scopes.set(item.id, scope);
   if (nativeChatOutbox.begin(item, scope)) {
     try {
-      sessionStorage.setItem(pendingKey(scope), JSON.stringify({ id: item.id, status: item.text.trim() === '/status' }));
+      const pending: PendingSubmission = { id: item.id, status: item.goalIssuedAt === undefined && item.text.trim() === '/status',
+        ...(item.goalIssuedAt !== undefined && { goal: { objective: item.text, issuedAt: item.goalIssuedAt } }) };
+      sessionStorage.setItem(pendingKey(scope), JSON.stringify(pending));
     } catch { /* Safe read-only recovery is still available while mounted. */ }
     if (previous) scopes.delete(previous.item.id);
     return true;
@@ -193,8 +201,9 @@ export function observePendingNativeTurn(scope: ChatSendScope) {
   const pending = readPending(scope);
   if (!pending) return;
   const row = nativeChatQueue.read(scope).find(row => row.state === 'pending' && row.item.id === pending.id);
-  const item = row?.item ?? captureOrdinaryChatSend({}, scope, { id: pending.id, text: pending.status ? '/status' : '',
-    action: 'send', createdAt: 0, ordinary: false });
+  const recovered = captureOrdinaryChatSend({}, scope, { id: pending.id, text: pending.goal?.objective ?? (pending.status ? '/status' : ''),
+    action: 'send', createdAt: pending.goal?.issuedAt ?? 0, ordinary: false });
+  const item = row?.item ?? (recovered && pending.goal ? { ...recovered, goalIssuedAt: pending.goal.issuedAt } : recovered);
   if (item && nativeChatOutbox.restore(item, scope)) {
     scopes.set(item.id, scope);
     void nativeChatOutbox.reconcile(scope);

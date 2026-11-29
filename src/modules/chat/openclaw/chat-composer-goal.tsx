@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · chat-composer-goal.tsx, chat-composer-goal-mode-view.tsx and details-goal.css.
  */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Flag, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import { ApiError, api } from '@/services/api';
 import { useAuthStore } from '@/stores/auth.store';
@@ -37,7 +37,7 @@ export function ChatComposerGoal(props: { scope: ChatSendScope; presented: boole
 }
 
 function GoalForScope({ scope, presented, connected, readOnly, canBegin, creationRequested, closeCreation, getWorkContext }: Parameters<typeof ChatComposerGoal>[0]) {
-  const { conversationId, sessionId } = scope;
+  const { conversationId, sessionId, sessionKey, principal } = scope;
   const route = `/conversations/threads/${encodeURIComponent(conversationId)}/native-goal`;
   const key = JSON.stringify(scope);
   const [epoch, setEpoch] = useState(0);
@@ -48,40 +48,52 @@ function GoalForScope({ scope, presented, connected, readOnly, canBegin, creatio
   const [starting, setStarting] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string>();
+  const handled = useRef<string | undefined>(undefined);
   const offer = presented && connected && observed?.epoch === epoch ? observed.data : undefined;
   const goal = offer?.goal;
   const delivery = useSyncExternalStore(nativeChatOutbox.subscribe, () => nativeChatOutbox.snapshot(scope));
+  const goalDelivery = delivery?.item.goalIssuedAt !== undefined ? delivery : undefined;
+  const pendingGoal = goalDelivery?.state === 'unconfirmed' || goalDelivery?.state === 'waiting-ack';
+  const pendingId = starting ?? (pendingGoal ? goalDelivery?.item.id : undefined);
+  const objectiveText = objective ?? (pendingGoal ? goalDelivery?.item.text : '');
 
   useEffect(() => {
-    if (!starting || delivery?.item.id !== starting) return;
-    if (delivery.state === 'admitted') {
+    if (!presented || readOnly || !goalDelivery || handled.current === goalDelivery.item.id ||
+        starting && goalDelivery.item.id !== starting) return;
+    if (goalDelivery.state === 'admitted') {
+      handled.current = goalDelivery.item.id;
       setStarting(undefined);
       setObjective(undefined);
       setEpoch(value => value + 1);
       closeCreation();
-    } else if (delivery.state === 'rejected') {
+    } else if (goalDelivery.state === 'rejected') {
+      handled.current = goalDelivery.item.id;
       setStarting(undefined);
-      setNotice(delivery.detail ?? 'Gateway rechazó el inicio. Se conserva el objetivo para que puedas revisarlo.');
+      setObjective(previous => previous ?? goalDelivery.item.text);
+      setNotice(goalDelivery.detail ?? 'Gateway rechazó el inicio. Se conserva el objetivo para que puedas revisarlo.');
       setEpoch(value => value + 1);
     }
-  }, [closeCreation, delivery, starting]);
+  }, [closeCreation, goalDelivery, presented, readOnly, starting]);
 
   useEffect(() => {
     if (!presented || !connected) return;
     const request = new AbortController();
-    void api.get<{ data: Offer }>(route, undefined, { signal: request.signal }).then(({ data }) => {
-      if (!request.signal.aborted && ownsScope(scope)) {
-        setObserved(data?.session_id === sessionId ? { epoch, data } : { epoch, unavailable: true });
-      }
-    }).catch(() => {
-      if (!request.signal.aborted) setObserved({ epoch, unavailable: true });
+    queueMicrotask(() => {
+      if (request.signal.aborted) return;
+      void api.get<{ data: Offer }>(route, undefined, { signal: request.signal }).then(({ data }) => {
+        if (!request.signal.aborted && ownsScope({ principal, conversationId, sessionId, sessionKey })) {
+          setObserved(data?.session_id === sessionId ? { epoch, data } : { epoch, unavailable: true });
+        }
+      }).catch(() => {
+        if (!request.signal.aborted) setObserved({ epoch, unavailable: true });
+      });
     });
     return () => request.abort();
-  }, [route, sessionId, key, presented, connected, epoch, scope]);
+  }, [route, sessionId, sessionKey, principal, conversationId, presented, connected, epoch]);
 
   function start() {
-    if (!offer?.can_start || !canBegin || readOnly || starting || !objective?.trim() || !ownsScope(scope)) return;
-    const submitted = submitNativeGoal(scope, objective, getWorkContext);
+    if (!offer?.can_start || !canBegin || readOnly || pendingId || !objectiveText?.trim() || !ownsScope(scope)) return;
+    const submitted = submitNativeGoal(scope, objectiveText, getWorkContext);
     if ('id' in submitted) { setStarting(submitted.id); setNotice(undefined); }
     else setNotice(submitted.reason === 'context' ? 'Esta versión de Gateway todavía no admite iniciar objetivos con el contexto de esta pantalla.'
       : 'No se pudo iniciar el objetivo. Comprueba el estado de la conversación.');
@@ -133,19 +145,22 @@ function GoalForScope({ scope, presented, connected, readOnly, canBegin, creatio
   };
   const canAct = !readOnly && connected && !saving;
   return <>
-    {(creationRequested || starting) && (!goal || starting) && !readOnly && <section className="agent-chat__goal" aria-label="Nuevo objetivo">
+    {(creationRequested || pendingId) && (!goal || pendingId) && !readOnly && <section className="agent-chat__goal" aria-label="Nuevo objetivo">
         <form className="agent-chat__goal-detail" onSubmit={event => { event.preventDefault(); start(); }}>
-          <label>Objetivo<textarea autoFocus maxLength={16000} readOnly={Boolean(starting)} value={objective ?? ''}
+          <label>Objetivo<textarea autoFocus maxLength={16000} readOnly={Boolean(pendingId)} value={objectiveText ?? ''}
             onChange={event => setObjective(event.currentTarget.value)} /></label>
-          <button type="button" className="btn" disabled={Boolean(starting)} onClick={() => {
+          <button type="button" className="btn" disabled={Boolean(pendingId)} onClick={() => {
             setObjective(undefined);
             setNotice(undefined);
             closeCreation();
           }}>Cancelar</button>
-          <button type="submit" className="btn" disabled={Boolean(starting) || !offer?.can_start || !canBegin || !objective?.trim()}>
+          <button type="submit" className="btn" disabled={Boolean(pendingId) || !offer?.can_start || !canBegin || !objectiveText?.trim()}>
             Iniciar objetivo</button>
-          {starting && <p role="status">Esperando confirmación del objetivo…</p>}
-          {!starting && offer && !offer.can_start && <p role="status">Esta sesión no permite iniciar un objetivo.</p>}
+          {goalDelivery?.state === 'unconfirmed' ? <p role="status">Aún no se pudo confirmar el inicio del objetivo.{' '}
+            <button type="button" className="btn" disabled={!connected}
+              onClick={() => void nativeChatOutbox.reconcile(scope)}>Comprobar inicio</button>
+          </p> : pendingId && <p role="status">Esperando confirmación del objetivo…</p>}
+          {!pendingId && offer && !offer.can_start && <p role="status">Esta sesión no permite iniciar un objetivo.</p>}
         </form>
     </section>}
     {goal && <section className="agent-chat__goal" data-expanded={expanded} aria-label="Objetivo de la sesión" aria-busy={saving}>
