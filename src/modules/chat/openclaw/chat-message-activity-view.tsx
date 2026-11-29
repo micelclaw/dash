@@ -5,7 +5,7 @@ import { Activity, AlertCircle, ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
 import { EntityRefChips } from '@/components/chat/tool-renderers/EntityRefChips';
 import { ChatToolCardRow, type OpenToolOutput } from './chat-tool-card-row';
-import { shouldRenderPresentedTool, type ToolVisibility } from '@/config/tool-rendering';
+import { presentedToolNeedsAttention, presentedToolState, shouldRenderPresentedTool, type ToolVisibility } from '@/config/tool-rendering';
 import type { ToolCallRecord } from '@/types/chat';
 
 export function ChatActivityGroup({ tools, visibility, showTools, completedWork, openOutput }: {
@@ -18,11 +18,10 @@ export function ChatActivityGroup({ tools, visibility, showTools, completedWork,
     for (const reference of tool.entity_refs ?? []) refs.set(JSON.stringify([reference.type, reference.id]), reference);
   }
   const visible = tools.filter(tool => shouldRenderPresentedTool(tool, visibility, showTools));
-  const actionable = visible.filter(tool => tool.status === 'approval' ||
-    tool.status === 'error' && (tool.presentation?.technical.error != null || tool.metadata?.error_available === true));
-  const attention = actionable.length ? JSON.stringify(actionable.map(tool => [tool.id, tool.status])) : undefined;
-  const hasApproval = actionable.some(tool => tool.status === 'approval');
-  const failures = visible.filter(tool => tool.status === 'error').length;
+  const actionable = visible.filter(presentedToolNeedsAttention);
+  const attention = actionable.length ? JSON.stringify(actionable.map(tool => [tool.id, presentedToolState(tool)])) : undefined;
+  const hasApproval = actionable.some(tool => presentedToolState(tool) === 'approval');
+  const failures = visible.filter(tool => presentedToolState(tool) === 'error').length;
   const [manual, setManual] = useState<{ attention?: string; open: boolean }>();
   const open = manual?.attention === attention ? manual?.open ?? hasApproval : hasApproval;
   const summary = visible.length < tools.length ? `${visible.length} de ${tools.length} operaciones visibles`

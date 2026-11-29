@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import { AppIcon } from '@/components/shared/AppIcon';
 import { ToolDomainIcon } from '@/components/chat/tool-renderers/ToolDomainIcon';
 import { getToolPresentation } from '@/components/chat/tool-renderers/tool-presentation';
-import { shouldRenderPresentedTool } from '@/config/tool-rendering';
+import { presentedToolState, shouldRenderPresentedTool } from '@/config/tool-rendering';
 import { useToolVisibility } from '@/hooks/use-tool-visibility';
 import type { ToolCallRecord } from '@/types/chat';
 import { ChatToolInput, toolOutputText, type ChatToolOutput } from './chat-tool-output-view';
@@ -18,7 +18,7 @@ export function ChatToolCardRow({ tool, openOutput }: { tool: ToolCallRecord; op
   const id = useId();
   const presentation = getToolPresentation(tool);
   const { technical } = presentation;
-  const state = presentation.state === 'error' || presentation.dispatched_tool?.state === 'error' ? 'error' : tool.status ?? presentation.state;
+  const state = presentedToolState(tool);
   const [expanded, setExpanded] = useState(false);
   const { toggleTool } = useToolVisibility();
   const canonical = presentation.dispatched_tool?.canonical_name ?? presentation.canonical_name;

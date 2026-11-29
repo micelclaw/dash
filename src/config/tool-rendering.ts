@@ -15,7 +15,7 @@
 // call. The user can override visibility per tool from Settings →
 // Chat → Tool visibility.
 
-import type { ToolCallRecord } from '@/types/chat';
+import type { ToolCallRecord, ToolRunState } from '@/types/chat';
 
 export type Tier = 1 | 2 | 3 | 4;
 
@@ -162,12 +162,21 @@ export function shouldRenderTool(toolName: string, visibility: ToolVisibility, p
   }
 }
 
+export function presentedToolState(tool: Pick<ToolCallRecord, 'status' | 'presentation'>): ToolRunState {
+  if (tool.status === 'approval' || tool.presentation?.state === 'approval') return 'approval';
+  if (tool.presentation?.state === 'error' || tool.presentation?.dispatched_tool?.state === 'error') return 'error';
+  return tool.status ?? tool.presentation?.state ?? 'success';
+}
+
+export function presentedToolNeedsAttention(tool: Pick<ToolCallRecord, 'status' | 'presentation' | 'metadata'>): boolean {
+  const state = presentedToolState(tool);
+  return state === 'approval' || state === 'error' &&
+    (tool.presentation?.technical.error != null || tool.metadata?.error_available === true);
+}
+
 export function shouldRenderPresentedTool(tool: Pick<ToolCallRecord, 'tool' | 'status' | 'presentation' | 'metadata'>,
   visibility: ToolVisibility, showTools = true): boolean {
-  const state = tool.status ?? tool.presentation?.state;
-  if (state === 'approval') return true;
-  if (state === 'error' && (tool.presentation?.technical.error != null || tool.metadata?.error_available === true)) return true;
-  return showTools && shouldRenderTool(tool.tool, visibility, tool.presentation);
+  return presentedToolNeedsAttention(tool) || showTools && shouldRenderTool(tool.tool, visibility, tool.presentation);
 }
 
 type ToolEmojiIdentity = Pick<NonNullable<ToolCallRecord['presentation']>, 'canonical_name' | 'origin'>
