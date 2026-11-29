@@ -56,6 +56,7 @@ type SessionDiff = {
 type ReviewSelection = { scope: 'all' | 'uncommitted'; commit?: undefined } | { scope: 'commit'; commit: string };
 type Observed<T> = Readonly<{
   key: string; source?: string; data?: T; failure?: 'denied' | 'unavailable'; resetRevision?: number; refreshing?: true;
+  revision?: number;
 }>;
 const panelRoute = (id: string, name: string) => `/conversations/threads/${encodeURIComponent(id)}/${name}`;
 
@@ -95,17 +96,17 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
         const calculating = !denied && resource === 'native-files' && (data as { result?: SessionDiff }).result?.computing;
         if (calculating) interval = 1500;
         setValue(previous => {
-          if (denied) return { key, failure: 'denied', resetRevision };
+          if (denied) return { key, failure: 'denied', resetRevision, revision };
           const priorDiff = (previous?.data as { result?: SessionDiff } | undefined)?.result;
           if (calculating && previous?.source === source && priorDiff && !priorDiff.computing && !priorDiff.unavailableReason) {
-            return { ...previous, key, refreshing: true };
+            return { ...previous, key, revision, refreshing: true };
           }
-          return { key, source, data, resetRevision };
+          return { key, source, data, resetRevision, revision };
         });
       } catch (error) {
         if (request.signal.aborted) return;
         denied = error instanceof ApiError && [401, 403, 404, 409].includes(error.status ?? 0);
-        setValue({ key, failure: denied ? 'denied' : 'unavailable', resetRevision });
+        setValue({ key, failure: denied ? 'denied' : 'unavailable', resetRevision, revision });
       } finally {
         if (interval && !denied && !request.signal.aborted) timer = setTimeout(() => void read(), interval);
       }
@@ -118,7 +119,8 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
     ? { ...value, refreshing: true as const } : undefined;
   const observed: false | Observed<T> | undefined = presented &&
     (poll && !connected ? { key, failure: 'unavailable' } : value?.key === key ? value : retained);
-  return { observed: observed || undefined, refresh: () => setRevision(value => value + 1) };
+  const reading = connected && presented && (!observed || observed.revision !== revision);
+  return { observed: observed || undefined, reading, connected, refresh: () => setRevision(value => value + 1) };
 }
 
 export function ChatTerminalView(props: PanelProps) {
@@ -785,7 +787,7 @@ export function ChatProcessesView(props: PanelProps) {
 }
 
 function ProcessesForSession(props: PanelProps) {
-  const { observed, refresh } = usePersonalPanelRead<{ session_id: string; processes: Process[]; truncated: boolean }>(props, 'processes');
+  const { observed, refresh, connected, reading } = usePersonalPanelRead<{ session_id: string; processes: Process[]; truncated: boolean }>(props, 'processes');
   const { pending, stop, inFlight } = usePanelStop(props, 'processes', refresh);
   const [selected, setSelected] = useState<string>();
   const [finishedOpen, setFinishedOpen] = useState(false);
@@ -795,6 +797,8 @@ function ProcessesForSession(props: PanelProps) {
   const returnFocus = useRef<HTMLButtonElement>(null);
   const listTop = useRef(0);
   const output = useRef<HTMLPreElement>(null);
+  const retryButton = useRef<HTMLButtonElement | null>(null);
+  const failure = useRef<HTMLDivElement>(null);
   const outputPositions = useRef(new Map<string, { left: number; top: number }>());
   const rows = observed?.data?.processes ?? [];
   const active = rows.find(row => row.instance_id === selected);
@@ -812,6 +816,14 @@ function ProcessesForSession(props: PanelProps) {
     const position = outputPositions.current.get(activeInstance);
     if (position) output.current.scrollTo(position.left, position.top);
   }, [activeInstance, props.presented]);
+  useLayoutEffect(() => {
+    const source = retryButton.current;
+    if (!source || reading) return;
+    retryButton.current = null;
+    if (!props.presented || source.isConnected || document.activeElement !== document.body) return;
+    const destination = observed?.data ? (selected ? back.current : list.current) : failure.current;
+    destination?.focus({ preventScroll: true });
+  }, [observed, props.presented, reading, selected]);
   const labels: Record<Process['status'], string> = { running: 'En ejecución', completed: 'Terminado', failed: 'Falló', killed: 'Detenido' };
   const action = (row: Process) => row.can_stop && !props.readOnly && row.status === 'running' &&
     <button type="button" className="btn btn--ghost chat-processes__stop" disabled={inFlight || pending.has(row.instance_id)}
@@ -850,9 +862,16 @@ function ProcessesForSession(props: PanelProps) {
   </div>;
   return <section className="chat-processes" aria-label="Procesos">
     {!observed && <div className="chat-processes__message" role="status">Cargando procesos…</div>}
-    {observed?.failure && <div className="chat-processes__message" role="alert">
-      {observed.failure === 'denied' ? 'La sesión ya no permite consultar estos procesos.' : 'No se pudieron consultar los procesos de esta sesión.'}
-      {observed.failure === 'unavailable' && <button className="btn" type="button" onClick={refresh}>Reintentar</button>}
+    {observed?.failure && <div ref={failure} tabIndex={-1} className="chat-processes__message" role="alert">
+      {observed.failure === 'denied' ? 'La sesión ya no permite consultar estos procesos.'
+        : !connected ? 'Esperando conexión con Core para consultar los procesos.'
+          : reading ? 'Volviendo a consultar los procesos…' : 'No se pudieron consultar los procesos de esta sesión.'}
+      {observed.failure === 'unavailable' && connected && <button className="btn" type="button" aria-disabled={reading}
+        onClick={event => {
+          if (reading || retryButton.current) return;
+          retryButton.current = event.currentTarget;
+          refresh();
+        }}>Reintentar</button>}
     </div>}
     {observed?.data && <>
       <div className="chat-processes__list" hidden={Boolean(selected)} tabIndex={-1} ref={list}>
