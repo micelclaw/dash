@@ -38,6 +38,7 @@ type StartControl = ComposerControl | 'editor' | 'send';
 const composerControl = (control: StartControl): ComposerControl | undefined =>
   control === 'add' || control === 'permissions' || control === 'model' ? control : undefined;
 const isDraftCommand = (command: NativeChatCommand) => command.name === 'status' && command.source === 'native';
+const archivedPreparation = 'La sesión preparada está archivada. El borrador se conserva.';
 const validModel = (value: unknown): value is string => typeof value === 'string' && value.length <= 512 && /^[\w.-]+\/[\w.:/-]+$/u.test(value);
 type PreparationRecord = {
   principal: string; conversationId: string; initialAgent: string; control?: StartControl;
@@ -291,6 +292,10 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       return readPreparedChatConfiguration(target, abort.signal);
     }).then(config => {
       if (!abort.signal.aborted) {
+        if (config.archived === true) {
+          setNotice(archivedPreparation);
+          return;
+        }
         setPreparedConfiguration(config);
         setScope(target);
       }
@@ -406,6 +411,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         setThinkingUnconfirmed(effort);
         setNotice(absent ? 'Gateway todavía no muestra la sesión. Tu mensaje sigue en el borrador.'
           : effort ? 'El nivel de razonamiento no se confirmó. Puedes consultarlo o abrir el borrador para ajustarlo.'
+          : error instanceof ApiError && error.code === 'CORE_CHAT_PREPARATION_SESSION_ARCHIVED' ? archivedPreparation
           : error instanceof ApiError && error.code === 'CORE_CHAT_PREPARATION_READ_TIMEOUT'
             ? 'Gateway no respondió al consultar la conversación. Puedes volver a comprobarla. El borrador se conserva.'
           : error instanceof ApiError && error.code === 'CORE_CHAT_INITIAL_MODEL_UNCONFIRMED'
