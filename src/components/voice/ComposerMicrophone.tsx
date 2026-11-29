@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Mic, SendHorizontal, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useChatStore, type ChatSendResult } from '@/stores/chat.store';
 import { useWebSocketStore } from '@/stores/websocket.store';
 import { nativeManagementHref } from '@/services/native-shell-contract';
-import { readVoiceHoldToDictate, readVoiceInput, rememberVoiceHoldToDictate, voiceInputConstraints } from '@/lib/voice-input';
+import { readVoiceHoldToDictate, readVoiceInput, rememberVoiceHoldToDictate, subscribeVoiceHoldToDictate, voiceInputConstraints } from '@/lib/voice-input';
 import { floatToG711Ulaw, RealtimeTalkPcmInputPump } from '@/lib/openclaw-chat/composer-dictation';
 import { startTalkTurn } from '@/lib/openclaw-chat/talk-turn';
 import { startRealtimeTalk } from '@/lib/openclaw-chat/realtime-talk';
@@ -66,7 +66,8 @@ export function ComposerMicrophone(props: MicrophoneProps) {
 function SessionMicrophone({ actorId, generation, conversationId, nativeSessionId, ownsPresentation, submitTurn,
   draftAgent, draftRouteAgent, onFinal, onStart, onDictationPhase, canDictate, onConversationVoice, directDictation, nativePicker }: MicrophoneProps) {
   const [menu, setMenu] = useState(false);
-  const [holdEnabled, setHoldEnabled] = useState(() => readVoiceHoldToDictate(actorId));
+  const subscribeHold = useCallback((notify: () => void) => subscribeVoiceHoldToDictate(actorId, notify), [actorId]);
+  const holdEnabled = useSyncExternalStore(subscribeHold, () => readVoiceHoldToDictate(actorId), () => true);
   const [holding, setHolding] = useState(false);
   const navigate = useNavigate();
   const [phase, setPhase] = useState<DictationPhase>('idle');
@@ -107,7 +108,7 @@ function SessionMicrophone({ actorId, generation, conversationId, nativeSessionI
     record.current?.cancel();
     turn.current?.();
     turn.current = undefined;
-    const reset = setTimeout(() => { setTalkStatus(undefined); setRealtimeStatus(undefined); }, 0);
+    const reset = setTimeout(() => { setHolding(false); setTalkStatus(undefined); setRealtimeStatus(undefined); }, 0);
     return () => clearTimeout(reset);
   }, [disabled]);
   useEffect(() => {
@@ -374,8 +375,14 @@ function SessionMicrophone({ actorId, generation, conversationId, nativeSessionI
     if (phase !== 'idle' || talkStatus || realtimeStatus || disabled || nativePicker && !holdEnabled) return;
     stopHold();
     if (nativePicker) setHolding(true);
+    const connection = useWebSocketStore.getState().connectionGeneration;
     hold.current = setTimeout(() => {
       ignoreClick.current = true;
+      if (useWebSocketStore.getState().connectionGeneration !== connection ||
+          nativePicker && !readVoiceHoldToDictate(actorId)) {
+        stopHold();
+        return;
+      }
       start('draft');
     }, nativePicker ? 500 : 350);
   };
@@ -439,8 +446,7 @@ function SessionMicrophone({ actorId, generation, conversationId, nativeSessionI
       <ChatComposerMicrophoneMenu open={menu} setOpen={setMenu} actorId={actorId} conversationId={conversationId}
         sessionId={nativeSessionId} draftAgent={draftAgent} disabled={disabled} active={phase !== 'idle' || Boolean(talkStatus || realtimeStatus)}
         holdEnabled={holdEnabled} toggleHold={!directDictation ? () => {
-          if (rememberVoiceHoldToDictate(actorId, !holdEnabled)) setHoldEnabled(!holdEnabled);
-          else setMessage('El navegador no pudo guardar la preferencia del micrófono.');
+          if (!rememberVoiceHoldToDictate(actorId, !readVoiceHoldToDictate(actorId))) setMessage('El navegador no pudo guardar la preferencia del micrófono.');
         } : undefined}
         dictation={() => start('draft')} talk={!directDictation && conversationId ? () => start('talk') : undefined}
         realtime={!directDictation && conversationId ? startRealtime : undefined} classicVoice={onConversationVoice}
