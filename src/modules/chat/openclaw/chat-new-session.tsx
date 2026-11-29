@@ -394,11 +394,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
         );
         const sameProfile = useProfileStore.getState().activeProfileId === confirmedProfile;
         const id = prompt !== undefined && draftRevision.current === confirmedRevision && sameAttachments && sameProfile
-          ? submitNativeTurn(prepared, prompt, () => workContext, sourceDraft.files) : undefined;
-        const delivery = id && nativeChatOutbox.snapshot(prepared)?.item;
-        const savedDraft = writeChatDraft(draftKey, delivery && delivery.id === id ? { ...latest, submission: {
-          id, text: latest.text, files: latest.files.map(file => file.id), startedAt: delivery.createdAt, nativeSessionId: next.session_id,
-        } } : latest);
+          ? submitNativeTurn(prepared, prompt, () => workContext, latest) : undefined;
+        const savedDraft = id !== undefined || writeChatDraft(draftKey, latest);
         if (stagedDraftKey && savedDraft) writeChatDraft(stagedDraftKey, { text: '', files: [] });
       }
       setInitialControl(composerControl(control));

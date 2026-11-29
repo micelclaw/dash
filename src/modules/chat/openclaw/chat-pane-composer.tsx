@@ -275,9 +275,7 @@ export function ChatPaneComposer({ scope, getWorkContext, commands: nativeComman
       return;
     }
     if (!canStartTurn || queued.length) return;
-    const id = submitNativeTurn(scope, prompt, getWorkContext ?? getDashWorkContext, files);
-    if (id) writeChatDraft(draftKey, { text, files, reply: currentReply,
-      submission: { id, text, files: files.map(file => file.id), startedAt: Date.now(), nativeSessionId: scope.sessionId } });
+    submitNativeTurn(scope, prompt, getWorkContext ?? getDashWorkContext, { text, files, reply: currentReply });
   };
   const slash = useChatComposerSlashMenu({ commands, draft: draft.text, setDraft, run: () => submit('send'),
     runInline: (invocation, previousText, onSuccess) => {

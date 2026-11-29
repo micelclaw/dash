@@ -126,12 +126,17 @@ export function createChatOutboxAdmissions(deps: AdmissionDeps) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    begin(item: ChatQueueItem, scope: ChatSendScope) {
+    begin(item: ChatQueueItem, scope: ChatSendScope, persistDraft?: (item: ChatQueueItem) => boolean) {
       const key = scopeKey(scope);
       const existing = deliveries.get(key);
       if (!sameChatSendScope(item.scope, scope) || existing && existing.state !== 'rejected' &&
         !(existing.state === 'admitted' && existing.terminal)) return false;
       if (deps.reserve && !deps.reserve(item)) return false;
+      // The composer must be able to clear the exact draft on acknowledgement.
+      if (persistDraft && !persistDraft(item)) {
+        deps.onSettled?.(item);
+        return false;
+      }
       const pending = { item, state: 'waiting-ack' } as const;
       set(key, pending);
       if (!deps.send(item)) {

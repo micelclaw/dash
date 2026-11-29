@@ -94,7 +94,7 @@ test('a lost terminal frame is settled only by a matching durable Gateway result
   owner.clear();
 });
 
-test('transport starts only after the receipt identity is reserved and clears it on local refusal', () => {
+test('transport requires a reserved identity and, for a composer, a persisted draft marker', () => {
   const item = captureOrdinaryChatSend({}, scope, input)!;
   const events: string[] = [];
   let writable = false;
@@ -121,8 +121,21 @@ test('transport starts only after the receipt identity is reserved and clears it
   assert.deepEqual(events, ['reserve']);
   assert.equal(owner.snapshot(scope), undefined);
   writable = true;
-  assert.equal(owner.begin(item, scope), false);
-  assert.deepEqual(events, ['reserve', 'reserve', 'transport', 'release']);
+  events.length = 0;
+  assert.equal(owner.begin(item, scope, () => {
+    events.push('draft');
+    return false;
+  }), false);
+  assert.deepEqual(events, ['reserve', 'draft', 'release']);
+  assert.equal(owner.snapshot(scope), undefined);
+  assert.equal(reserved, undefined);
+  events.length = 0;
+  assert.equal(owner.begin(item, scope, candidate => {
+    assert.equal(candidate.id, reserved);
+    events.push('draft');
+    return true;
+  }), false);
+  assert.deepEqual(events, ['reserve', 'draft', 'transport', 'release']);
   assert.equal(owner.snapshot(scope)?.state, 'rejected');
   assert.equal(reserved, undefined);
 });

@@ -3,7 +3,8 @@
  */
 import { api } from '@/services/api';
 import { toast } from 'sonner';
-import { confirmChatDraft, restoreRejectedChatDraft, type ChatDraftSubmission } from '@/lib/chat-composer-draft';
+import { chatDraftKey, confirmChatDraft, restoreRejectedChatDraft, writeChatDraft,
+  type ChatDraft, type ChatDraftSubmission } from '@/lib/chat-composer-draft';
 import { useAuthStore } from '@/stores/auth.store';
 import { useChatWorkspaceStore } from '@/stores/chat-workspace.store';
 import { useWebSocketStore } from '@/stores/websocket.store';
@@ -129,24 +130,36 @@ function authorizedScope(scope: ChatSendScope) {
     permitsChatSendAfterAccessChange(scope);
 }
 
-function submitItem(item: ChatQueueItem, scope: ChatSendScope) {
+function submitItem(item: ChatQueueItem, scope: ChatSendScope, draft?: ChatDraft) {
   if (!nativeChatQueue.isReadable(scope)) {
     toast.error('No se pudo consultar la cola de mensajes. El borrador se conserva.');
     return false;
   }
   const previous = nativeChatOutbox.snapshot(scope);
+  const actorId = useAuthStore.getState().user?.id;
+  const draftKey = draft && actorId ? chatDraftKey(actorId, scope.conversationId, '') : undefined;
+  let persisted = false;
+  const persistDraft = draft && draftKey ? ({ id, createdAt }: ChatQueueItem) => {
+    persisted = writeChatDraft(draftKey, { ...draft, submission: {
+      id, text: draft.text, files: draft.files.map(file => file.id), startedAt: createdAt, nativeSessionId: scope.sessionId,
+    } });
+    if (!persisted) toast.error('No se pudo guardar el intento de envío. El borrador se conserva.');
+    return persisted;
+  } : undefined;
   scopes.set(item.id, scope);
-  if (nativeChatOutbox.begin(item, scope)) {
+  if (nativeChatOutbox.begin(item, scope, persistDraft)) {
     if (previous && previous.item.id !== item.id) scopes.delete(previous.item.id);
     return true;
   }
+  if (persisted && actorId) restoreRejectedChatDraft(actorId, scope.conversationId, item.id);
   scopes.delete(item.id);
   return false;
 }
 
 export function submitNativeTurn(scope: ChatSendScope, text: string, getWorkContext?: () => ChatWorkContext | undefined,
-  attachments?: readonly ChatAttachment[]) {
+  draft?: ChatDraft) {
   if (!authorizedScope(scope)) return;
+  const attachments = draft?.files;
   if ((!text.trim() && !attachments?.length) || /^\s*\//u.test(text) && (text.trim() !== '/status' || attachments?.length)) return;
   const item = captureOrdinaryChatSend({ getWorkContext }, scope, {
     id: crypto.randomUUID(), text, action: 'send', createdAt: Date.now(), ordinary: text.trim() !== '/status',
@@ -154,7 +167,7 @@ export function submitNativeTurn(scope: ChatSendScope, text: string, getWorkCont
     attachments,
   });
   if (!item) return;
-  if (submitItem(item, scope)) return item.id;
+  if (submitItem(item, scope, draft)) return item.id;
 }
 
 export function queueNativeTurn(scope: ChatSendScope, text: string, getWorkContext?: () => ChatWorkContext | undefined,
