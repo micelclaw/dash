@@ -31,6 +31,11 @@ of npm dependencies or a particular distribution: their own licenses apply, and
 - `composer-dictation.ts` adapts audio encoding/capture and draft selection
   insertion from `ui/src/pages/chat/talk/audio.ts` and
   `ui/src/pages/chat/composer-dictation-session.ts` at the same commit.
+- `native-reasoning-tags.ts` reuses the tag lexer and reducer from
+  `packages/markdown-core/src/reasoning-tag-syntax.ts`. The display
+  adapter `assistant-reply-text.ts` ports the final-marker handling from
+  `src/shared/text/final-tags.ts` and uses Dash's existing Markdown parser
+  for source offsets.
 
 ## TanStack Virtual — MIT
 

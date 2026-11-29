@@ -5,6 +5,7 @@ import { coalesceChatActivity, groupChatHistory } from './chat-thread-grouping.t
 import { coalesceAgentRunFrames, splitActiveRunActivity } from './chat-agent-run-grouping.ts';
 import { projectNativeHistoryActivity } from './chat-history-activity.ts';
 import { stripInternalRuntimeContext } from './chat-display-text.ts';
+import { splitAssistantReply } from '../../../lib/openclaw-chat/assistant-reply-text.ts';
 import type { NativeChatPendingInput, NativeChatStartup } from '../../../services/openclaw-react-chat.service';
 
 const route = { principal: 'qa-ordinary', conversationId: 'conversation' };
@@ -209,6 +210,25 @@ test('retains a readable assistant disclosure without a visible preview', () => 
     { sourceMessageId: 'limited', text: '', truncated: true },
     { sourceMessageId: 'oversized', text: '', truncated: true },
   ]);
+});
+
+test('historical and expanded replies partition provider markers outside Markdown code', () => {
+  const code = '`<think>Ejemplo</think><final>Código</final>`';
+  const input = `Antes ${code}<thinking provider="demo">Razonamiento visible</thinking><internal>Traza privada</internal><final> Después</final>`;
+  const reply = splitAssistantReply(input);
+  assert.equal(reply.text, `Antes ${code} Después`);
+  assert.equal(reply.thinking, 'Razonamiento visible');
+  assert.deepEqual(splitAssistantReply('Respuesta<internal>Traza incompleta'), { text: 'Respuesta' });
+  assert.deepEqual(splitAssistantReply('<think>Plan<final>Respuesta</final>'), { text: 'Respuesta', thinking: 'Plan' });
+  assert.deepEqual(splitAssistantReply('<think><internal>Privado<final>Contenido interno</final>'), { text: '' });
+  assert.deepEqual(splitAssistantReply('~~~txt\n<think>Ejemplo</think>\n~~~'), { text: '~~~txt\n<think>Ejemplo</think>\n~~~' });
+  for (const fragment of ['<in', '<internal>Oculto en curso', '<internal>Oculto</internal><fin']) {
+    assert.deepEqual(splitAssistantReply('Respuesta' + fragment, { streaming: true }), { text: 'Respuesta' });
+  }
+  assert.deepEqual(splitAssistantReply('Ejemplo `<in`', { streaming: true }), { text: 'Ejemplo `<in`' });
+  const [group] = groupChatHistory([{ role: 'assistant', content: input }], undefined, undefined, undefined, false);
+  assert.equal(group?.messages[0]?.text, reply.text);
+  assert.equal(group?.messages[0]?.thinking, undefined);
 });
 
 test('media-only turns and delivery failures survive grouping without retaining attachment URLs or bytes', () => {

@@ -18,6 +18,7 @@ import type { MessageActionTarget } from './chat-message-actions';
 import { coalesceChatActivity, groupChatHistory, type ThreadGroup } from './chat-thread-grouping';
 import { coalesceAgentRunFrames, splitActiveRunActivity } from './chat-agent-run-grouping';
 import { stripInternalRuntimeContext } from './chat-display-text';
+import { splitAssistantReply } from '@/lib/openclaw-chat/assistant-reply-text';
 import { projectNativeHistoryActivity } from './chat-history-activity';
 import { ChatThread } from './chat-thread-view';
 import { ChatPositionRail } from './chat-position-rail';
@@ -298,12 +299,14 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
     activeTools.set(tool.id, previous ? mergeLedgerToolRecord(previous, tool) : tool);
   }
   const liveTools = streamKey && activeTools.size > 0 ? new Map([[streamKey, [...activeTools.values()]]]) : undefined;
-  const streamingGroup: ThreadGroup | undefined = live && streamKey ? {
+  const liveReply = live && splitAssistantReply(stripInternalRuntimeContext(live.tokens, { streaming: true }), { streaming: true });
+  const streamingGroup: ThreadGroup | undefined = live && liveReply && streamKey ? {
     key: streamKey, role: 'assistant', runId: live.runId, senderLabel: sessionAgent?.display_name,
     speaker: sessionAgent ? { kind: 'agent', agent: sessionAgent } : undefined, timestamp: undefined,
-    messages: [{ key: streamKey, text: stripInternalRuntimeContext(live.tokens, { streaming: true }), sourceMessageId: undefined, timestamp: undefined,
-      error: undefined, thinking: transcript.reasoning && (reasoning === 'on' || reasoning === 'stream') && live.thinking
-        ? stripInternalRuntimeContext(live.thinking, { streaming: true }) : undefined, activitySourceId: streamKey }],
+    messages: [{ key: streamKey, text: liveReply.text, sourceMessageId: undefined, timestamp: undefined,
+      error: undefined, thinking: transcript.reasoning && (reasoning === 'on' || reasoning === 'stream')
+        ? (live.thinking && stripInternalRuntimeContext(live.thinking, { streaming: true })) || liveReply.thinking : undefined,
+      activitySourceId: streamKey }],
   } : undefined;
   const streaming = streamingGroup && <FramedMessageGroup streaming key={streamKey}
     openToolOutput={presented ? openToolOutput : undefined} toolsBySource={liveTools} visibility={visibility} showTools={transcript.tools} group={streamingGroup} />;

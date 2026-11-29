@@ -3,6 +3,7 @@ import { readWorkshopReviewNotice, type WorkshopReviewNotice } from './chat-work
  * e31bbf0 · chat-thread-grouping.ts, message-extract.ts and message-visibility.ts.
  */
 
+import { splitAssistantReply } from '../../../lib/openclaw-chat/assistant-reply-text.ts';
 import { stripInternalRuntimeContext } from './chat-display-text.ts';
 import { chatInlineAppReferences, type ChatInlineAppReference } from './chat-inline-app-reference.ts';
 import { readMessageAttachments, type MessageAttachment } from './chat-message-attachment-content.ts';
@@ -112,18 +113,6 @@ function readThinking(message: NativeRecord) {
     return block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim() ? [block.thinking.trim()] : [];
   });
   return parts.length ? parts.join('\n') : undefined;
-}
-
-/** Legacy model wrappers only apply to assistant output, outside the quoted message. */
-export function splitAssistantReply(text: string) {
-  const opening = /^\s*<think>/iu.exec(text);
-  if (!opening) return { text: text.replace(/^\s*<final>([\s\S]*)<\/final>\s*$/iu, '$1') };
-  const raw = text.slice(opening[0].length);
-  const boundary = /<\/think>|<final>/iu.exec(raw);
-  if (!boundary) return { text: '', thinking: raw.trim() };
-  const thinking = raw.slice(0, boundary.index).trim();
-  const answer = raw.slice(boundary.index + boundary[0].length);
-  return { text: answer.replace(/^\s*<final>/iu, '').replace(/<\/final>\s*$/iu, '').trim(), thinking };
 }
 
 /** Keep source boundaries even when activity is projected separately from the bubbles. */
