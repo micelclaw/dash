@@ -165,6 +165,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
   const [notice, setNotice] = useState<string | undefined>(saved && !saved.sessionId
     ? saved.modelRejected ? rejectedDraftNotice : 'La preparación anterior sigue sin confirmarse.' : undefined);
   const [storageFailed, setStorageFailed] = useState(false);
+  const [draftWriteFailed, setDraftWriteFailed] = useState(false);
   const rejectedDraftRecovery = attempt?.modelRejected === true;
   const [preparationAbsent, setPreparationAbsent] = useState(false);
   const welcomeDraftKey = attempt && userId ? chatDraftKey(userId, attempt.conversationId, '') : stagedDraftKey;
@@ -263,21 +264,27 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     return () => request.abort();
   }, [choice, commandOwner, readingCommands]);
 
+  const persistPreview = (value: string): boolean => {
+    const prepared = attemptRef.current;
+    const key = prepared && userId ? chatDraftKey(userId, prepared.conversationId, '') : stagedDraftKey;
+    if (!key) return false;
+    const draft = readAvailableChatDraft(key);
+    if (!draft || !sameDraftAttachments(draft.files, files)) {
+      setAttachmentNotice(attachmentReadNotice);
+      return false;
+    }
+    const saved = writeChatDraft(key, { ...draft, text: value });
+    setDraftWriteFailed(!saved);
+    if (saved) {
+      setAttachmentNotice(current => current === attachmentReadNotice ? undefined : current);
+    }
+    return saved;
+  };
   const updatePreview = (value: string) => {
     if (previewText.current !== value) draftRevision.current++;
     previewText.current = value;
     setPreview(value);
-    const prepared = attemptRef.current;
-    const key = prepared && userId ? chatDraftKey(userId, prepared.conversationId, '') : stagedDraftKey;
-    if (!key) return;
-    const draft = readAvailableChatDraft(key);
-    if (!draft || !sameDraftAttachments(draft.files, files)) {
-      setAttachmentNotice(attachmentReadNotice);
-      return;
-    }
-    if (writeChatDraft(key, { ...draft, text: value })) {
-      setAttachmentNotice(current => current === attachmentReadNotice ? undefined : current);
-    }
+    persistPreview(value);
   };
   const attach = async (add: File[]) => {
     if (!stagedDraftKey || !choice || preparationControlsLocked || attachmentUpload.current || attemptRef.current || !add.length) return;
@@ -600,6 +607,10 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
           notices={<>{waiting && <p role="status">Preparando conversación…</p>}
             {!connected && !notice && <p role="status">{disconnectedDraft}</p>}
             {storageFailed && <p role="alert">No se pudo guardar el borrador para preparar la sesión. Vuelve a intentarlo.</p>}
+            {draftWriteFailed && <p role="alert">El navegador no pudo guardar los cambios del borrador.{' '}
+              <button type="button" className="btn" onClick={() => {
+                if (persistPreview(previewText.current)) editor.current?.focus({ preventScroll: true });
+              }}>Reintentar guardado</button></p>}
             {attachmentNotice && <p role="alert">{attachmentNotice}</p>}{notice ? <p role="alert">{notice} <button type="button" className="btn"
             aria-disabled={waiting} onClick={() => {
               if (waiting) return;
