@@ -178,7 +178,7 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
           <button type="button" ref={back} className="chat-composer-plus__row" onClick={goBack}>
             <ArrowLeft size={15} aria-hidden="true" /> Volver a Añadir</button>
           <section key={view}>
-            {view === 'skills' && <SessionSkillsField key={version} target={target} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, skill, blocked) => {
+            {view === 'skills' && <SessionSkillsField target={target} revision={version} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, skill, blocked) => {
               void actions.setSkillPolicy(session, skill, blocked, views.skills.label);
             }} />}
             <Link className="chat-composer-plus__row"
