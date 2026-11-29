@@ -1,4 +1,4 @@
-import { api } from './api';
+import { ApiError, api } from './api';
 import type { Card } from '@/modules/projects/types';
 
 export interface DetachedTaskBoard {
@@ -17,5 +17,10 @@ export async function loadProjectCard(boardId: string, cardId: string, signal?: 
   const { data } = await api.get<{ data: Card }>(
     `/projects/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}`, undefined, { signal },
   );
+  signal?.throwIfAborted();
+  if (typeof data?.id !== 'string' || typeof data.board_id !== 'string' ||
+      data.id.toLowerCase() !== cardId.toLowerCase() || data.board_id.toLowerCase() !== boardId.toLowerCase()) {
+    throw new ApiError('PROJECT_CARD_TARGET_CHANGED', 'La lectura devolvió otra tarjeta o tablero.');
+  }
   return data;
 }
