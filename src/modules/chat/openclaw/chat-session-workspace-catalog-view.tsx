@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · components/chat-session-workspace-catalog.ts and chat-session-workspace-desktop.tsx.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, FileText, Folder, Image, Paperclip, Search, X } from 'lucide-react';
 import { formatFileSize } from '@/lib/file-utils';
 import { ApiError } from '@/services/api';
@@ -12,7 +12,9 @@ import { WorkspaceBreadcrumb } from './chat-session-workspace-breadcrumb';
 import './chat-session-workspace.css';
 
 type ReadState = { key: string; list?: ChatFileList; error?: 'denied' | 'failed' };
-const matchesActivity = (activity: ChatFileActivity, filter: 'modified' | 'read' | 'all' | 'artifact') =>
+export type WorkspaceCatalogView = { text: string; searchOpen: boolean; filter: 'modified' | 'read' | 'all' | 'artifact' };
+export const defaultWorkspaceCatalog: WorkspaceCatalogView = { text: '', searchOpen: false, filter: 'all' };
+const matchesActivity = (activity: ChatFileActivity, filter: WorkspaceCatalogView['filter']) =>
   (filter === 'modified' || filter === 'read') && (activity === filter || activity === 'mixed');
 
 async function readCatalog(scope: ChatFileScope, path: string, search: string, reveal: string | undefined, signal: AbortSignal) {
@@ -39,16 +41,19 @@ type Props = {
   revealArtifact?: string;
   narrow?: boolean;
   searchRequest?: number;
+  view: WorkspaceCatalogView;
+  onViewChange: (view: WorkspaceCatalogView) => void;
 };
 
-export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowsePath, openFile, openArtifact, selected, reveal, revealArtifact, narrow, searchRequest }: Props) {
+export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowsePath, openFile, openArtifact,
+  selected, reveal, revealArtifact, narrow, searchRequest, view, onViewChange }: Props) {
   const { conversationId, sessionId } = scope;
   const fileToReveal = reveal?.split('/').slice(0, -1).join('/') === path ? reveal : undefined;
-  const [text, setText] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
+  const { text, searchOpen, filter } = view;
+  const setText = (next: string) => onViewChange({ ...view, text: next });
+  const setFilter = (next: WorkspaceCatalogView['filter']) => onViewChange({ ...view, filter: next });
   const searchVisible = searchOpen || narrow;
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'all' | 'modified' | 'read' | 'artifact'>(revealArtifact ? 'artifact' : 'all');
+  const [search, setSearch] = useState(() => text.trim());
   const [revision, setRevision] = useState(0);
   const [artifactRevision, setArtifactRevision] = useState(0);
   const [data, setData] = useState<ReadState>();
@@ -63,6 +68,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
   const key = JSON.stringify([conversationId, sessionId, path, search, revision, accessEpoch]);
   const catalogKey = JSON.stringify([conversationId, sessionId, revision, accessEpoch, artifactRevision]);
   const showArtifactCatalog = presented && !path;
+  const showSearchFromReader = useEffectEvent(() => onViewChange({ ...view, searchOpen: true }));
   useEffect(() => {
     if (!searchVisible || !presented) return;
     const schedule = window.setTimeout(() => setSearch(text.trim()), 220);
@@ -75,7 +81,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
       if (searchInput.current) searchInput.current.focus({ preventScroll: true });
       else {
         focusSearchOnMount.current = true;
-        setSearchOpen(true);
+        showSearchFromReader();
       }
     });
     return () => cancelAnimationFrame(open);
@@ -146,14 +152,11 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
     }
   }, [attachmentCatalog, current, fileToReveal, revealArtifact, revealMissing]);
   const browse = (folder: string) => {
-    setText('');
     setSearch('');
-    setFilter('all');
     onBrowsePath(folder);
   };
   const closeSearch = () => {
-    setSearchOpen(false);
-    setText('');
+    onViewChange({ ...view, searchOpen: false, text: '' });
     setSearch('');
     requestAnimationFrame(() => (narrow ? searchInput.current : searchButton.current)?.focus({ preventScroll: true }));
   };
@@ -164,7 +167,7 @@ export function WorkspaceCatalog({ scope, presented, accessEpoch, path, onBrowse
         <button ref={searchButton} type="button" className="btn" aria-label="Buscar archivos" title="Buscar archivos"
           onClick={() => {
             focusSearchOnMount.current = true;
-            setSearchOpen(true);
+            onViewChange({ ...view, searchOpen: true });
           }}><Search aria-hidden="true" size={16} /></button>
         {path && <WorkspaceBreadcrumb path={path} rootLabel="Archivos" onBrowsePath={browse} />}
       </> : <form role="search" className="chat-workspace-search" onSubmit={event => { event.preventDefault(); setSearch(text.trim()); }}

@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import type { ChatArtifactReference, ChatFileEntry, ChatFilePreview, ChatFileScope } from '@/services/openclaw-chat-files.service';
 import { isChatArtifactId } from '@/lib/openclaw-chat-artifact';
 import { ChatSidebarFileView, type ChatFileCloseHandle, type ChatFileReaderMode } from './chat-sidebar-file-view';
-import { WorkspaceCatalog } from './chat-session-workspace-catalog-view';
+import { defaultWorkspaceCatalog, WorkspaceCatalog, type WorkspaceCatalogView } from './chat-session-workspace-catalog-view';
 import type { HostedPanelHeader } from './panel-tab-strip';
 import { chatFileDraftKey, readChatFileDraft, retainChatFileDraft } from './chat-file-drafts';
 import { loadChatFileWrap, saveChatFileWrap } from './chat-file-reader';
@@ -46,9 +46,11 @@ type Props = {
 
 type FileTab = { id: string } & ({ entry: ChatFileEntry; location?: WorkspaceFileLocation;
   requestedMode?: { mode: ChatFileReaderMode } } | { artifact: ChatArtifactReference });
-type WorkspaceView = { folder: string; tabs: FileTab[]; activeId: string | null; treeVisible: boolean };
+type WorkspaceNavigation = { folder: string; treeVisible: boolean; catalog: WorkspaceCatalogView };
+type WorkspaceView = WorkspaceNavigation & { tabs: FileTab[]; activeId: string | null; previousNavigation: Record<string, WorkspaceNavigation> };
 type CloseRequest = { tab: FileTab; resolve: (closed: boolean) => void; saving: boolean };
-const empty: WorkspaceView = { folder: '', tabs: [], activeId: null, treeVisible: true };
+const empty: WorkspaceView = { folder: '', tabs: [], activeId: null, treeVisible: true,
+  catalog: defaultWorkspaceCatalog, previousNavigation: {} };
 const fileTabName = (tab: FileTab) => 'entry' in tab ? tab.entry.name : tab.artifact.name;
 
 function focusCatalogToolbar(catalog: HTMLElement | null) {
@@ -70,6 +72,33 @@ function openFileTab(tabs: FileTab[], next: FileTab) {
   });
 }
 
+const navigationKey = (id: string | null) => JSON.stringify(id);
+
+function readNavigation(value: Partial<WorkspaceNavigation> | undefined): WorkspaceNavigation {
+  const candidate = value?.catalog;
+  const filter = candidate?.filter;
+  return {
+    folder: relativePath(value?.folder, true) ? value.folder : '',
+    treeVisible: value?.treeVisible === true,
+    catalog: { text: typeof candidate?.text === 'string' ? candidate.text.slice(0, 120) : '',
+      searchOpen: candidate?.searchOpen === true, filter: filter === 'modified' || filter === 'read' || filter === 'artifact' ? filter : 'all' },
+  };
+}
+
+/** e31bbf0 · capture and restore catalog navigation when selecting a preview. */
+function changeWorkspaceNavigation(current: WorkspaceView, next: WorkspaceView, restore: boolean): WorkspaceView {
+  if (current.activeId === next.activeId) return next;
+  const previousNavigation = Object.fromEntries([null, ...next.tabs.map(tab => tab.id)].flatMap(id => {
+    const key = navigationKey(id);
+    const saved = id === current.activeId
+      ? { folder: current.folder, treeVisible: current.treeVisible, catalog: current.catalog }
+      : current.previousNavigation[key];
+    return saved ? [[key, saved]] : [];
+  }));
+  const saved = restore ? previousNavigation[navigationKey(next.activeId)] : undefined;
+  return { ...next, ...saved, treeVisible: next.activeId === null || (saved?.treeVisible ?? next.treeVisible), previousNavigation };
+}
+
 function readWorkspace(key: string): WorkspaceView {
   try {
     const raw = sessionStorage.getItem(key);
@@ -82,8 +111,12 @@ function readWorkspace(key: string): WorkspaceView {
       return tab.id === tab.entry?.path && relativePath(tab.entry.path) && typeof tab.entry.name === 'string' && tab.entry.kind === 'file';
     }) : [];
     const activeId = tabs.some(tab => tab.id === value.activeId) ? value.activeId! : null;
-    return { folder: relativePath(value.folder, true) ? value.folder : '', tabs, activeId,
-      treeVisible: activeId === null || value.treeVisible === true };
+    const previousNavigation = Object.fromEntries([null, ...tabs.map(tab => tab.id)].flatMap(id => {
+      const key = navigationKey(id);
+      const saved = value.previousNavigation?.[key];
+      return saved && typeof saved === 'object' ? [[key, readNavigation(saved)]] : [];
+    }));
+    return { ...readNavigation(value), tabs, activeId, previousNavigation, treeVisible: activeId === null || value.treeVisible === true };
   } catch { return empty; }
 }
 
@@ -179,10 +212,13 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       setHandledRequest(incomingRequest);
       setEditRequest(tab && typeof requestedAction === 'object' ? { path: tab.id, identity: requestedAction.editIdentity } : undefined);
       const current = liveWorkspace.current;
-      const next = reveal ? { ...current, folder: reveal.split('/').slice(0, -1).join('/'), activeId: null, treeVisible: true }
+      const target = reveal ? { ...current, folder: reveal.split('/').slice(0, -1).join('/'), activeId: null, treeVisible: true,
+        catalog: defaultWorkspaceCatalog }
         : tab ? { ...current, tabs: openFileTab(current.tabs, tab), activeId: tab.id,
           treeVisible: !narrow && current.activeId !== null && current.treeVisible }
-        : { ...current, folder: '', activeId: null, treeVisible: true };
+        : { ...current, folder: '', activeId: null, treeVisible: true, catalog: defaultWorkspaceCatalog };
+      const restored = changeWorkspaceNavigation(current, target, Boolean(tab));
+      const next = narrow && tab ? { ...restored, treeVisible: false } : restored;
       if (tab) focusRequestedFile.current = tab.id;
       else if (!reveal) focusCatalog.current = true;
       setWorkspace(next);
@@ -193,19 +229,24 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     return () => cancelAnimationFrame(frame);
   }, [applyingRequest, incomingArtifact, incomingFile, incomingRequest, layoutKey, narrow, presented, requestedAction, requestedLine]);
   const domId = (tab: FileTab) => `${dom}-${encodeURIComponent(tab.id)}`;
-  const update = (next: WorkspaceView) => {
-    if (next.activeId !== liveWorkspace.current.activeId) setSelectionEpoch(value => value + 1);
+  const update = (target: WorkspaceView, restore = true) => {
+    const current = liveWorkspace.current;
+    const restored = changeWorkspaceNavigation(current, target, restore);
+    const next = narrow && target.activeId !== null && target.activeId !== current.activeId
+      ? { ...restored, treeVisible: false } : restored;
+    if (next.activeId !== current.activeId) setSelectionEpoch(value => value + 1);
     liveWorkspace.current = next;
     setWorkspace(next);
     storeWorkspace(layoutKey, next);
   };
 
   function browse(path: string) {
-    update({ ...workspace, folder: path, treeVisible: true });
+    update({ ...workspace, folder: path, treeVisible: true, catalog: defaultWorkspaceCatalog });
   }
   function revealFile(path: string) {
     if (!relativePath(path)) return;
-    update({ ...workspace, folder: path.split('/').slice(0, -1).join('/'), activeId: null, treeVisible: true });
+    update({ ...workspace, folder: path.split('/').slice(0, -1).join('/'), activeId: null, treeVisible: true,
+      catalog: defaultWorkspaceCatalog }, false);
     setRevealed(previous => ({ path, version: previous.version + 1 }));
   }
   function openFile(entry: ChatFileEntry) {
@@ -231,7 +272,8 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
     update({ ...workspace, tabs, activeId: id, treeVisible });
   }
   function revealArtifact(artifactId: string) {
-    browse('');
+    update({ ...workspace, folder: '', activeId: null, treeVisible: true,
+      catalog: { ...defaultWorkspaceCatalog, filter: 'artifact' } }, false);
     setRevealed(previous => ({ artifactId, version: previous.version + 1 }));
   }
   function removeFile(id: string, keepDraft = false) {
@@ -348,8 +390,10 @@ function FilesForScope({ layoutKey, scope, principal, instance, presented, prese
       <div ref={catalog} hidden={!tree} className="chat-session-workspace__catalog" id={`${dom}-browse`}
         role={header.activeId === workspaceBrowseId ? 'tabpanel' : undefined}
         aria-labelledby={header.activeId === workspaceBrowseId ? `${dom}-browse-tab` : undefined}>
-        <WorkspaceCatalog narrow={narrow} key={revealed.version} scope={scope} presented={presented && tree && !applyingRequest} accessEpoch={presentationEpoch}
+        <WorkspaceCatalog narrow={narrow} key={JSON.stringify([revealed.version, workspace.activeId])}
+          scope={scope} presented={presented && tree && !applyingRequest} accessEpoch={presentationEpoch}
           path={workspace.folder} reveal={revealed.path} revealArtifact={revealed.artifactId} onBrowsePath={browse}
+          view={workspace.catalog} onViewChange={catalog => update({ ...liveWorkspace.current, catalog })}
           openFile={openFile} openArtifact={openArtifact} selected={workspace.activeId ?? revealed.path} searchRequest={searchRequest} />
       </div>
       {workspace.tabs.map(tab => {
