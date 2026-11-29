@@ -71,7 +71,7 @@ export function ChatLinkReader({ scope, presented, accessEpoch, intent, tabHost,
   const resolvingLink = intentSequence !== undefined && queued?.sequence !== intentSequence;
 
   useEffect(() => {
-    if (!current || !intentUrl || intentSequence === undefined || consumed.current === intentSequence) return;
+    if (!current || current.failed || !intentUrl || intentSequence === undefined || consumed.current === intentSequence) return;
     const frame = requestAnimationFrame(() => {
       consumed.current = intentSequence;
       const target = resolveReaderTarget(intentUrl, current.readers);
