@@ -86,8 +86,18 @@ export type SessionMcpCatalog = {
 export type SessionMcpChange =
   ({ kind: 'server'; server: string; expected: boolean | null } |
    { kind: 'tool'; server: string; tool: string; expected: boolean }) & { blocked: boolean };
-export const readSessionMcpCatalog = (target: SessionTarget, signal: AbortSignal) =>
-  post<SessionMcpCatalog>('/tool-policy/mcp', target, { signal, timeout: 40000 });
+export async function readSessionMcpCatalog(target: SessionTarget, signal: AbortSignal) {
+  const catalog = await post<SessionMcpCatalog>('/tool-policy/mcp', target, { signal, timeout: 40000 });
+  signal.throwIfAborted();
+  const observed = catalog?.target;
+  if (!observed || observed.key !== target.key || observed.sessionId !== target.sessionId ||
+      typeof observed.agentId !== 'string' || !observed.agentId || target.agentId && observed.agentId !== target.agentId ||
+      typeof observed.lifecycleRevision !== 'string' || !observed.lifecycleRevision || typeof observed.archived !== 'boolean' ||
+      !Array.isArray(catalog.servers)) {
+    throw new Error('SESSION_TARGET_CHANGED');
+  }
+  return catalog;
+}
 export type SessionMcpDiscovery = { catalog: SessionMcpCatalog; discoveryIssue?: 'unconfirmed' | 'runtime-unavailable' };
 export async function rediscoverSessionMcpCatalog(target: SessionTarget, signal: AbortSignal): Promise<SessionMcpDiscovery> {
   const destination = await readSession(target.key, target.sessionId, signal);
