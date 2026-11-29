@@ -19,6 +19,7 @@ const stubs = {
   '@/stores/auth.store': `export const useAuthStore = selector => selector({ user: { id: 'paco-fixture', role: 'user' } });`,
   '@/hooks/useVisibleSecurityPolling': `export const useVisibleSecurityPolling = () => {};`,
   './AgentSandboxConfig': `export const AgentSandboxConfig = () => null;`,
+  './AgentDataScope': `export const AgentDataScope = () => null;`,
   './security/SecurityUi': `import React from 'react';
     export const SecurityHelpProvider = ({children}) => <>{children}</>;
     export const SecurityHelp = () => null;
@@ -56,7 +57,7 @@ const stubs = {
     }; }
     export const listCommandProfiles = async () => [{ id: 'profile-1', name: 'Auto', status: 'published', published_version: 1, max_exec_mode: 'auto', extension_policy: 'block_only', updated_at: '2026-11-17' }];
     export const listProtectedCategories = async () => [];
-    export const getSecuritySettings = async () => ({ max_user_exec_mode: 'auto', break_glass_max_minutes: 60, allow_admin_break_glass: false });
+    export const getSecuritySettings = async () => ({ max_user_exec_mode: 'auto' });
     export async function reconcileAgentSecurity(id, expectation) {
       f().writes.push({ id, expectation });
       f().beforeWrite?.(id);
@@ -69,9 +70,7 @@ const stubs = {
     export const previewAgentSecurity = async () => { throw Error('not expected'); };
     export const updateAgentSecurity = async () => { throw Error('not expected'); };
     export const addAgentSecurityRule = async () => { throw Error('not expected'); };
-    export const revokeAgentSecurityRule = async () => { throw Error('not expected'); };
-    export const revokeAgentBreakGlass = async () => { throw Error('not expected'); };
-    export const requestAgentBreakGlass = async () => { throw Error('not expected'); };`,
+    export const revokeAgentSecurityRule = async () => { throw Error('not expected'); };`,
 };
 
 before(async () => {
@@ -86,7 +85,7 @@ before(async () => {
     bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"' },
     plugins: [{ name: 'fixture', setup(builder) {
-      builder.onResolve({ filter: /^@\/|^\.\/AgentSandboxConfig$|^\.\/security\/SecurityUi$|^sonner$/ }, arg => {
+      builder.onResolve({ filter: /^@\/|^\.\/Agent(?:SandboxConfig|DataScope)$|^\.\/security\/SecurityUi$|^sonner$/ }, arg => {
         const key = arg.path;
         return stubs[key] ? { path: key, namespace: 'stub' } : undefined;
       });

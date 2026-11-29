@@ -26,22 +26,6 @@ export function commandStatus(security: AgentSecurity, runtime: AgentSecurityRun
   if (runtime?.requested_mode !== security.desired.mode) return { color: 'orange', text: 'Aplicado con límites', detail: `Guardado: ${modeCopy[security.desired.mode]}; compilado: ${isExecMode(runtime?.requested_mode) ? modeCopy[runtime.requested_mode] : 'sin dato'}.` };
   return { color: 'green', text: `Aplicados · ${shortModeCopy[runtime!.effective_mode as SecurityExecMode]} (equipo)` };
 }
-export function effectiveLease(lease: AgentSecurity['break_glass'][number], runtime: AgentSecurityRuntime | null, fresh: boolean, now: number) {
-  // A Core boolean is necessary. A clock/status alone can only invalidate it.
-  return fresh && runtime?.guard.health === 'healthy' && lease.status === 'active' && lease.effective === true
-    && runtime.guard.loaded === true && Array.isArray(runtime.guard.active_lease_ids) && runtime.guard.active_lease_ids.includes(lease.id)
-    && lease.guard_policy_version !== null && runtime.guard.policy_version !== undefined
-    && String(lease.guard_policy_version) === String(runtime.guard.policy_version)
-    && Date.parse(lease.starts_at) <= now && Date.parse(lease.expires_at) > now;
-}
-export const leaseOpen = (lease: AgentSecurity['break_glass'][number]) => ['active', 'pending_application', 'application_failed'].includes(lease.status);
-export function leaseStatus(security: AgentSecurity, fresh: boolean, error?: string | null): AspectStatus {
-  const open = security.break_glass.filter(leaseOpen);
-  if (error || open.some(lease => lease.status === 'application_failed')) return { color: 'red', text: 'Acceso temporal con fallo', detail: error || 'No se pudo aplicar la excepción.' };
-  if (!fresh) return { color: 'orange', text: 'Acceso temporal sin comprobar', detail: 'No se puede confirmar su efectividad ni su cierre.' };
-  if (open.length) return { color: 'orange', text: `${open.length} acceso${open.length === 1 ? '' : 's'} abierto${open.length === 1 ? '' : 's'}`, detail: open.map(lease => `${lease.adapter_id} · ${lease.status === 'active' ? 'amplía permisos si está aplicado' : 'aplicación pendiente'} · vence ${displayTime(lease.expires_at)}`).join('; ') };
-  return { color: 'orange', text: 'Sin accesos registrados · en uso sin comprobar', detail: 'No se ha podido verificar que no quede una excepción aplicada.' };
-}
 export function displayTime(value: string | null | undefined) {
   if (!value || !Number.isFinite(Date.parse(value))) return 'sin dato';
   return new Date(value).toLocaleString('es-ES');
