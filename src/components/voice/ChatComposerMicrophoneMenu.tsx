@@ -5,11 +5,20 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Mic, Settings, Waves } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { readVoiceInput, rememberVoiceInput } from '@/lib/voice-input';
-import { readDraftDictationStatus, readLocalRealtimeStatus, readPersonalDictationStatus } from '@/services/voice.service';
+import { readDraftDictationStatus, readLocalRealtimeStatus, readPersonalDictationStatus, type LocalRealtimeStatus } from '@/services/voice.service';
 
 type Device = { deviceId: string; label: string };
 type Devices = { items: Device[]; loading?: boolean; issue?: string; denied?: boolean };
 type Capability = 'checking' | 'unknown' | 'unavailable' | 'ready';
+type RealtimeCapability = LocalRealtimeStatus | 'checking';
+const realtimeLabels: Record<RealtimeCapability, string> = {
+  checking: 'Comprobando el perfil de voz…',
+  configured: 'Perfil configurado. Al iniciar se comprobarán el acceso y el modelo de esta conversación.',
+  not_configured: 'El perfil local de voz todavía no está configurado.',
+  not_applied: 'La configuración de voz aún no está aplicada en Gateway.',
+  relay_unreachable: 'El servicio de voz local no responde.',
+  unavailable: 'No se pudo comprobar el servicio de voz.',
+};
 const initialDevices: Devices = { items: [], loading: true };
 
 function useMicrophoneDevices(open: boolean) {
@@ -101,30 +110,34 @@ function MicrophoneMenuEntries({ actorId, conversationId, sessionId, draftAgent,
   const [selected, setSelected] = useState(() => readVoiceInput(actorId));
   const [problem, setProblem] = useState<string>();
   const supportsRealtime = Boolean(realtime);
-  const [voice, setVoice] = useState<Capability>(() => supportsRealtime ? 'checking' : 'unknown');
+  const [voice, setVoice] = useState<RealtimeCapability>('checking');
   const [transcription, setTranscription] = useState<Capability>(() => draftAgent || conversationId && sessionId ? 'checking' : 'unknown');
   useEffect(() => {
     const controller = new AbortController();
-    const record = (fn: (status: Capability) => void, status: Capability) => {
+    const record = <T,>(fn: (status: T) => void, status: T) => {
       if (!controller.signal.aborted) fn(status);
     };
-    if (draftAgent) {
-      void readDraftDictationStatus(draftAgent, controller.signal)
-        .then(state => record(setTranscription, state)).catch(() => record(setTranscription, 'unknown'));
-    } else if (conversationId && sessionId) {
-      void readPersonalDictationStatus(conversationId, sessionId, controller.signal)
-        .then(state => record(setTranscription, state)).catch(() => record(setTranscription, 'unknown'));
-    }
-    if (supportsRealtime) {
-      void readLocalRealtimeStatus(controller.signal).then(state => record(setVoice, state === 'configured' ? 'ready'
-        : state === 'unavailable' ? 'unknown' : 'unavailable')).catch(() => record(setVoice, 'unknown'));
-    }
+    void Promise.resolve().then(() => {
+      if (controller.signal.aborted) return;
+      if (draftAgent) {
+        void readDraftDictationStatus(draftAgent, controller.signal)
+          .then(state => record(setTranscription, state)).catch(() => record(setTranscription, 'unknown'));
+      } else if (conversationId && sessionId) {
+        void readPersonalDictationStatus(conversationId, sessionId, controller.signal)
+          .then(state => record(setTranscription, state)).catch(() => record(setTranscription, 'unknown'));
+      }
+      if (supportsRealtime) {
+        void readLocalRealtimeStatus(controller.signal).then(state => record(setVoice, state))
+          .catch(() => record(setVoice, 'unavailable'));
+      }
+    });
     return () => controller.abort();
   }, [conversationId, sessionId, draftAgent, supportsRealtime]);
   const options = [{ deviceId: '', label: 'Predeterminada del sistema' }, ...items];
   const capabilityLabel = (state: Capability) => state === 'checking' ? 'Comprobando disponibilidad…'
     : state === 'unavailable' ? (draftAgent ? 'Aún no disponible en un borrador nuevo.' : 'El perfil local aún no está preparado.')
       : 'No se pudo comprobar la disponibilidad.';
+  const realtimeUnavailable = voice === 'not_configured' || voice === 'not_applied' || voice === 'relay_unreachable';
   return <>
     <div className="chat-talk-input-picker__heading">Entrada de micrófono</div>
     {!denied && options.map(option => <DropdownMenuItem key={option.deviceId} className="chat-talk-input-picker__item"
@@ -146,15 +159,18 @@ function MicrophoneMenuEntries({ actorId, conversationId, sessionId, draftAgent,
       issue ?? 'La entrada elegida se usará en la próxima sesión.'}</p>}
     {problem && <p className="chat-talk-input-picker__notice" role="alert">{problem}</p>}
     <DropdownMenuSeparator />
-    {([...(realtime ? [['Toca para hablar', voice] as const] : []), ['Dictado', transcription]] as const)
-      .filter(([, state]) => state !== 'ready').map(([label, state]) =>
-      <DropdownMenuItem key={label} className="chat-talk-input-picker__capability" onSelect={configure}>
-        <span><strong>{state === 'unavailable' && <AlertTriangle size={12} aria-hidden="true" />}{label}</strong>
-          <small>{capabilityLabel(state)}</small></span><span className="chat-talk-input-picker__settings"><Settings size={12} aria-hidden="true" /> Configurar</span>
+    {realtime && (voice === 'configured' ? <p role="status" className="chat-talk-input-picker__notice">{realtimeLabels.configured}</p>
+      : <DropdownMenuItem className="chat-talk-input-picker__capability" onSelect={configure}>
+        <span><strong>{realtimeUnavailable && <AlertTriangle size={12} aria-hidden="true" />}Toca para hablar</strong>
+          <small>{realtimeLabels[voice]}</small></span><span className="chat-talk-input-picker__settings"><Settings size={12} aria-hidden="true" /> Configurar</span>
       </DropdownMenuItem>)}
+    {transcription !== 'ready' && <DropdownMenuItem className="chat-talk-input-picker__capability" onSelect={configure}>
+      <span><strong>{transcription === 'unavailable' && <AlertTriangle size={12} aria-hidden="true" />}Dictado</strong>
+        <small>{capabilityLabel(transcription)}</small></span><span className="chat-talk-input-picker__settings"><Settings size={12} aria-hidden="true" /> Configurar</span>
+    </DropdownMenuItem>}
     <DropdownMenuItem disabled={disabled || active} onSelect={dictation}><Mic size={14} aria-hidden="true" />Dictar al borrador</DropdownMenuItem>
     {talk && <DropdownMenuItem disabled={disabled || active} onSelect={talk}><Waves size={14} aria-hidden="true" />Conversación por turnos</DropdownMenuItem>}
-    {realtime && <DropdownMenuItem disabled={disabled || active} onSelect={realtime}><Waves size={14} aria-hidden="true" />En tiempo real</DropdownMenuItem>}
+    {realtime && <DropdownMenuItem disabled={disabled || active || realtimeUnavailable} onSelect={realtime}><Waves size={14} aria-hidden="true" />En tiempo real</DropdownMenuItem>}
     {classicVoice && <DropdownMenuItem onSelect={classicVoice}>Conversación por voz clásica</DropdownMenuItem>}
     <DropdownMenuItem onSelect={configure}><Settings size={14} aria-hidden="true" />Configurar voz</DropdownMenuItem>
     {toggleHold && <DropdownMenuItem role="menuitemcheckbox" aria-checked={holdEnabled} className="chat-talk-input-picker__preference"
