@@ -26,7 +26,6 @@ import { reviewFileStatus, reviewTree, type ReviewNode, type SessionDiffFile } f
 import { SessionDiffFileView } from './review-diff/session-diff-file-view';
 import type { ReviewFileAction } from './chat-files-panel';
 import { readReviewPreferences, storeReviewPreferences, type ReviewMode } from './review-diff/session-diff-preferences';
-import { PanelTabStrip } from './panel-tab-strip';
 import { ChatComposerView } from './chat-composer-view';
 import { ChatComposerPlusMenu } from './chat-composer-plus-menu';
 import { CompanionImagePreview, encodeCompanionImage, prepareCompanionImage, reserveCompanionImages,
@@ -63,7 +62,7 @@ type Observed<T> = Readonly<{
 const panelRoute = (id: string, name: string) => `/conversations/threads/${encodeURIComponent(id)}/${name}`;
 
 function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProps,
-  resource: 'companion' | 'processes' | 'subagents' | 'native-files' | 'terminal-capability', revisionSelection?: ReviewSelection,
+  resource: 'companion' | 'processes' | 'subagents' | 'native-files', revisionSelection?: ReviewSelection,
   resetRevision?: number) {
   const { scope, presented } = props;
   const { principal, conversationId, sessionId } = scope;
@@ -79,7 +78,7 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
   const [value, setValue] = useState<Observed<T>>();
   const source = JSON.stringify([principal, conversationId, sessionId, props.accessEpoch, resource, reviewScope, reviewCommit,
     resource === 'native-files' ? connectionGeneration : undefined]);
-  const key = JSON.stringify([source, connectionGeneration, resource === 'native-files' || resource === 'terminal-capability' ? revision : null]);
+  const key = JSON.stringify([source, connectionGeneration, resource === 'native-files' ? revision : null]);
   useEffect(() => {
     if (!client || !connected || !presented) return;
     return retainChatWorkspaceWatch(client, { principal, conversationId, sessionId }, 'processes', () => setRevision(value => value + 1));
@@ -127,49 +126,6 @@ function usePersonalPanelRead<T extends { session_id: string }>(props: PanelProp
     (connectionRequired && !connected ? { key, failure: 'unavailable' } : value?.key === key ? value : retained);
   const reading = connected && presented && (!observed || observed.revision !== revision);
   return { observed: observed || undefined, reading, connected, connectionGeneration, revision, refresh: () => setRevision(value => value + 1) };
-}
-
-export function ChatTerminalView(props: PanelProps) {
-  const connected = useWebSocketStore(state => state.status === 'connected');
-  const [selected, setSelected] = useState<string>();
-  if (!props.presented) return null;
-  if (!connected) return <section className="chat-side-data-panel" aria-label="Terminal">
-    <p role="status">Esperando conexión para consultar los terminales de esta conversación.</p>
-  </section>;
-  return <ChatTerminalInventory {...props} selected={selected} onSelect={setSelected} />;
-}
-
-function ChatTerminalInventory({ selected, onSelect, ...props }: PanelProps & {
-  selected?: string; onSelect: (id: string | undefined) => void;
-}) {
-  const { observed, refresh } = usePersonalPanelRead<{
-    session_id: string; terminals: { id: string; attached: boolean }[];
-  }>(props, 'terminal-capability');
-  const domId = useId();
-  const terminals = observed?.data?.terminals ?? [];
-  const active = terminals.find(row => row.id === selected) ?? terminals[0];
-  const activeId = active?.id;
-  const inventoryConfirmed = Boolean(observed?.data);
-  useEffect(() => {
-    if (inventoryConfirmed && selected !== activeId) onSelect(activeId);
-  }, [activeId, inventoryConfirmed, onSelect, selected]);
-  const tabs = terminals.map((row, index) => ({
-    id: row.id, domId: `${domId}-tty-${index}`, contentId: `${domId}-tty-view`,
-    label: `Terminal ${index + 1}`, statusLabel: row.attached ? 'Con visor' : 'Sin visor',
-    icon: <Terminal size={13} aria-hidden="true" />, closable: false, closeLabel: 'Cerrar terminal',
-  }));
-  const selectedTab = tabs.find(row => row.id === active?.id);
-  return <DataPanel title="Terminal" observed={observed} refresh={refresh}
-    deniedMessage="Terminal requiere acceso de administración en Gateway y acceso a esta conversación.">
-    {!selectedTab && <p role="status">Gateway no ofrece terminales para esta conversación.</p>}
-    {selectedTab && <>
-      <PanelTabStrip tabs={tabs} activeId={selectedTab.id} label="Terminales de la conversación"
-        onSelect={onSelect} onClose={() => false} />
-      <div id={selectedTab.contentId} role="tabpanel" aria-labelledby={selectedTab.domId}>
-        <p role="status">Terminal activo en Gateway. Conexión interactiva pendiente.</p>
-      </div>
-    </>}
-  </DataPanel>;
 }
 
 // e31bbf0 · ChatSessionRail renders the same groups as the main transcript,
@@ -563,20 +519,6 @@ export function ChatCompanionView(props: PanelProps & { narrow: boolean; assista
           onStart={captureSelection} onFinal={insertDictation}
           directDictation={{ ref: microphone, onPhase: setDictationPhase, onSend: () => void ask() }} />} />
     </div>}
-  </section>;
-}
-
-function DataPanel({ title, observed, refresh, deniedMessage, children }: {
-  title: string; observed?: Observed<unknown>; refresh: () => void; deniedMessage?: string; children: ReactNode;
-}) {
-  return <section className="chat-side-data-panel" aria-label={title}>
-    <div className="chat-side-data-panel__heading"><h3>{title}</h3>
-      <button type="button" className="btn btn--ghost" onClick={refresh}>Actualizar</button>
-    </div>
-    {!observed && <p role="status">Cargando…</p>}
-    {observed?.failure === 'denied' && <p role="alert">{deniedMessage ?? 'La sesión ya no permite consultar estos datos.'}</p>}
-    {observed?.failure === 'unavailable' && <p role="alert">No se pudieron consultar los datos de la sesión.</p>}
-    {observed?.data != null && children}
   </section>;
 }
 

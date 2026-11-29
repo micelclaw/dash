@@ -171,6 +171,9 @@ export default defineConfig({
     // Photos is lazy-loaded. Prebundle its selection dependency before the
     // first navigation so Vite can serve one consistent dependency graph.
     include: ['react-selecto'],
+    // The terminal packages ship ESM. Serve it directly so opening either
+    // lazy terminal does not invalidate the running development graph.
+    exclude: ['@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-web-links', '@xterm/addon-webgl'],
   },
   build: {
     rollupOptions: {

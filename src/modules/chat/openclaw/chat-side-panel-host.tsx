@@ -7,7 +7,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { useAuthStore } from '@/stores/auth.store';
 import type { ChatArtifactReference, ChatFileEntry, ChatFilePreview } from '@/services/openclaw-chat-files.service';
 import { ChatFilesPanel, type ReviewFileAction, type WorkspaceCloseRequest, type WorkspaceHeaderActions } from './chat-files-panel';
-import { ChatCompanionView, ChatProcessesView, ChatReviewView, ChatSubagentsView, ChatTerminalView } from './chat-sidebar-session-views';
+import { ChatCompanionView, ChatProcessesView, ChatReviewView, ChatSubagentsView } from './chat-sidebar-session-views';
+import type { TerminalHeaderActions } from './chat-terminal-panel';
 import { PanelTabStrip, type HostedPanelHeader } from './panel-tab-strip';
 import { submitNativeTurn } from './chat-outbox-owner';
 import type { ChatSendScope } from './chat-send-contract';
@@ -22,6 +23,7 @@ const ChatDashboardPanel = lazy(async () => ({
   default: (await import('./chat-dashboard-panel')).ChatDashboardPanel,
 }));
 const ChatBrowserPanel = lazy(() => import('./chat-browser-panel'));
+const ChatTerminalView = lazy(async () => ({ default: (await import('./chat-terminal-panel')).ChatTerminalView }));
 
 const panelDefinitions = {
   companion: { label: 'Chat lateral', icon: MessageCircle },
@@ -39,8 +41,9 @@ export type SessionPanelSlot = keyof typeof panelDefinitions;
 type Slot = SessionPanelSlot;
 const workspaceTabPrefix = 'hosted:workspace:';
 const readerTabPrefix = 'hosted:link-reader:';
+const terminalTabPrefix = 'hosted:terminal:';
 const tabSlot = (tabId: string) => tabId.startsWith(workspaceTabPrefix) ? 'workspace'
-  : tabId.startsWith(readerTabPrefix) ? 'link-reader' : tabId;
+  : tabId.startsWith(readerTabPrefix) ? 'link-reader' : tabId.startsWith(terminalTabPrefix) ? 'terminal' : tabId;
 // e31bbf0 · chat-pane-panel-shortcuts and keyboard-shortcut-contract.
 const panelShortcuts = {
   workspace: { key: 'B', alt: false },
@@ -133,6 +136,8 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
   const [newTab, setNewTab] = useState(false);
   const [readerHeader, setReaderHeader] = useState<HostedPanelHeader>();
   const readerHeaderActions = useRef<ReaderHeaderActions>(null);
+  const [terminalHeader, setTerminalHeader] = useState<HostedPanelHeader>();
+  const terminalHeaderActions = useRef<TerminalHeaderActions>(null);
   const [filesHeader, setFilesHeader] = useState<HostedPanelHeader>();
   const filesHeaderActions = useRef<WorkspaceHeaderActions>(null);
   const hostedFiles = filesHeader?.tabs.length ? filesHeader : undefined;
@@ -355,6 +360,9 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
     if (slot === 'link-reader' && readerHeader?.tabs.length) {
       return readerHeader.tabs.map(tab => ({ ...tab, id: readerTabPrefix + tab.id }));
     }
+    if (slot === 'terminal' && terminalHeader?.tabs.length) {
+      return terminalHeader.tabs.map(tab => ({ ...tab, id: terminalTabPrefix + tab.id }));
+    }
     const { label: slotLabel, icon: Icon } = panelDefinitions[slot];
     const label = slot === 'detail' && output ? 'Salida de herramienta' : slotLabel;
     return [{ id: slot as string, domId: `${id}-tab-${slot}`, contentId: `${id}-pane-${slot}`, label, closeLabel: `Cerrar ${label}`,
@@ -362,7 +370,8 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       icon: <Icon size={14} aria-hidden="true" /> }];
   });
   const activeTab = state.active === 'workspace' && hostedFiles?.activeId != null ? workspaceTabPrefix + hostedFiles.activeId
-    : state.active === 'link-reader' && readerHeader?.activeId != null ? readerTabPrefix + readerHeader.activeId : state.active;
+    : state.active === 'link-reader' && readerHeader?.activeId != null ? readerTabPrefix + readerHeader.activeId
+      : state.active === 'terminal' && terminalHeader?.activeId != null ? terminalTabPrefix + terminalHeader.activeId : state.active;
   return <div className="chat-side-panel-host" data-narrow={narrow || undefined} onKeyDown={event => {
     if (event.key !== 'Escape' || event.defaultPrevented || !launcher) return;
     event.preventDefault();
@@ -379,12 +388,16 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
           } else if (slot.startsWith(readerTabPrefix)) {
             if (state.active !== 'link-reader' || launcher) openPanel('link-reader');
             readerHeaderActions.current?.select(slot.slice(readerTabPrefix.length));
+          } else if (slot.startsWith(terminalTabPrefix)) {
+            if (state.active !== 'terminal' || launcher) openPanel('terminal');
+            terminalHeaderActions.current?.select(slot.slice(terminalTabPrefix.length));
           } else if (valid(slot)) openPanel(slot);
           else if (slot === launcherId) temporarilyLaunch();
         }}
         onClose={slot => slot.startsWith(workspaceTabPrefix) ? closeHostedWorkspaceTab(slot.slice(workspaceTabPrefix.length))
           : slot.startsWith(readerTabPrefix) ? readerHeaderActions.current?.close(slot.slice(readerTabPrefix.length)) ?? false
-            : closePanelTab(slot)}
+            : slot.startsWith(terminalTabPrefix) ? terminalHeaderActions.current?.close(slot.slice(terminalTabPrefix.length)) ?? false
+              : closePanelTab(slot)}
         canReorder={(source, target) => source.startsWith(workspaceTabPrefix)
           ? target.startsWith(workspaceTabPrefix) && target !== workspaceTabPrefix
           : valid(source) && valid(tabSlot(target)) && source !== tabSlot(target)}
@@ -449,7 +462,8 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
       {state.slots.map(slot => {
         const active = presented && !launcher && slot === state.active;
         const key = `${epoch}:${epochView}`;
-        const hostsTabs = slot === 'workspace' && hostedFiles || slot === 'link-reader' && readerHeader?.tabs.length;
+        const hostsTabs = slot === 'workspace' && hostedFiles || slot === 'link-reader' && readerHeader?.tabs.length ||
+          slot === 'terminal' && terminalHeader?.tabs.length;
         return <div key={slot} className="chat-side-panel-host__page" id={`${id}-pane-${slot}`} role={hostsTabs ? undefined : 'tabpanel'}
           aria-labelledby={hostsTabs ? undefined : `${id}-tab-${slot}`} hidden={!active} inert={!active}>
           {slot === 'workspace' && <ChatFilesPanel principal={scope.principal} scope={scope} instance={instance} presented={active}
@@ -471,7 +485,10 @@ function PanelsForScope({ storageKey, scope, instance, presented, narrow, assist
               if (!narrow) void closePanelTab('processes', false);
               onBackToProcessDetails(processInstanceId, state.slots.length === 1);
             } : undefined} />}
-          {slot === 'terminal' && <ChatTerminalView accessEpoch={key} scope={scope} presented={active} />}
+          {slot === 'terminal' && <Suspense fallback={<p role="status">Cargando Terminal…</p>}>
+            <ChatTerminalView accessEpoch={epoch} presentationEpoch={epochView} scope={scope} presented={active} readOnly={readOnly} fallbackTabId={`${id}-tab-terminal`}
+              headerActions={terminalHeaderActions} onHeaderChange={setTerminalHeader} onClose={() => closePanelTab('terminal')} />
+          </Suspense>}
           {slot === 'detail' && (output ? active && <ChatToolOutputView key={output.sequence} content={output.content} scope={readOnly ? undefined : scope} /> : <ChatReviewView narrow={narrow} accessEpoch={key} scope={scope} presented={active} readOnly={readOnly} openFile={(file, action) => {
             if (!active) return;
             setReviewFile({ file, action, before: request });

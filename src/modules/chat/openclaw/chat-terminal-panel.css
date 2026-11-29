@@ -1,0 +1,40 @@
+.chat-session-terminal {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.chat-session-terminal--empty {
+  align-items: start;
+  gap: .375rem;
+  overflow: auto;
+  padding: .625rem;
+}
+
+.chat-session-terminal__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .375rem .625rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.chat-session-terminal__viewport {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
+
+.chat-session-terminal__viewport[hidden] {
+  display: none;
+}
+
+.chat-session-terminal__viewport > .xterm {
+  height: 100%;
+  padding: .25rem .5rem;
+}
