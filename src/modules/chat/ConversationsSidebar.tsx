@@ -98,6 +98,7 @@ interface ConversationsSidebarProps {
   chatPage?: { selected?: string; pinned?: readonly string[]; archived?: ReadonlySet<string>; unread?: ReadonlySet<string>;
     placements?: ReadonlyMap<string, ChatSessionPlacement>; collections?: ChatCollection[]; appearance?: ReadonlyMap<string, ChatSessionDisplay>;
     involvement?: { enabled: boolean; ids?: ReadonlySet<string> | null; choose: (value: boolean) => void; retry: () => void };
+    search?: { text: string; change: (text: string) => void };
     attention?: Readonly<Record<string, NativeSessionAttention>>; dragSessions?: boolean; onSelect: (id: string) => void; onRename?: (id: string) => void; onNew: () => void };
 }
 
@@ -119,7 +120,9 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse, chatPage, he
   const legacyAgents = useChatStore((s) => s.agents);
   const personalRoster = useChatAgentRoster(Boolean(chatPage));
   const agents = chatPage ? personalRoster.agents : legacyAgents;
-  const [searchQuery, setSearchQuery] = useState('');
+  const [localSearch, setLocalSearch] = useState('');
+  const searchQuery = chatPage?.search?.text ?? localSearch;
+  const setSearchQuery = chatPage?.search?.change ?? setLocalSearch;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const editInputRef = useRef<HTMLInputElement>(null);
@@ -290,6 +293,7 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse, chatPage, he
           />
           <Input
             placeholder={chatPage ? 'Buscar conversaciones…' : 'Search conversations...'}
+            aria-label={chatPage ? 'Buscar conversaciones' : undefined}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             style={{ paddingLeft: 28, height: 28, fontSize: '0.75rem' }}
@@ -334,6 +338,8 @@ export function ConversationsSidebar({ collapsed, onToggleCollapse, chatPage, he
       {/* Conversation list */}
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
         <div style={{ padding: '0 8px 4px' }}>
+          {chatPage && !involvingOnly && searchQuery.trim() && !filtered.length &&
+            <p role="status" className="px-1 py-2 text-xs">No hay conversaciones que coincidan.</p>}
           {involvingOnly && (involvedIds === null
             ? <p role="alert" className="px-1 py-2 text-xs">No se pudo comprobar qué conversaciones te involucran.{' '}
                 <button type="button" className="underline" onClick={involvement.retry}>Reintentar</button></p>

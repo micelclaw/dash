@@ -85,6 +85,9 @@ function ChatForPrincipal({ principal }: { principal: string }) {
   const [drawer, setDrawer] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const chatMain = useRef<HTMLElement>(null);
+  const focusChatOnClose = useRef(false);
+  const [conversationSearch, setConversationSearch] = useState('');
   const [insights, setInsights] = useState(false);
   const [routeIntent, setRouteIntent] = useState<{ from: string; conversation: string }>();
   const [renameIntent, setRenameIntent] = useState<{ conversation: string; token: number }>();
@@ -349,7 +352,10 @@ function ChatForPrincipal({ principal }: { principal: string }) {
       },
       retry: refreshInvolvement,
     } : undefined,
-    dragSessions: !narrow && Boolean(target), onSelect: choose, onNew: () => startNew(),
+    search: { text: conversationSearch, change: setConversationSearch },
+    dragSessions: !narrow && Boolean(target),
+    onSelect: (id: string) => { focusChatOnClose.current = narrow && drawer; choose(id); },
+    onNew: () => { focusChatOnClose.current = narrow && drawer; startNew(); },
     onRename: (id: string) => { choose(id); setRenameIntent({ conversation: id, token: ++renameSequence.current }); } };
   const toggleDrawer = (button: HTMLButtonElement) => {
     trigger.current = button;
@@ -374,7 +380,10 @@ function ChatForPrincipal({ principal }: { principal: string }) {
       <DialogContent className="micelclaw-openclaw-chat__drawer" style={{ inset: '0 auto 0 0', translate: 'none', borderRadius: 0,
         width: 'min(300px, 92vw)', maxHeight: '100dvh' }} onCloseAutoFocus={event => {
         event.preventDefault();
-        trigger.current?.focus();
+        if (focusChatOnClose.current) {
+          focusChatOnClose.current = false;
+          chatMain.current?.focus({ preventScroll: true });
+        } else trigger.current?.focus();
       }}>
         <DialogTitle>Conversaciones</DialogTitle>
         <DialogDescription className="sr-only">Elige una conversación o abre un borrador nuevo.</DialogDescription>
@@ -382,7 +391,7 @@ function ChatForPrincipal({ principal }: { principal: string }) {
       </DialogContent>
     </Dialog> : !collapsed && <ConversationsSidebar chatPage={sidebar} headerAccessory={insightsControl}
       onToggleCollapse={() => setCollapsed(true)} />}
-    <main className="micelclaw-openclaw-chat__main" aria-label="Chat">
+    <main ref={chatMain} tabIndex={-1} className="micelclaw-openclaw-chat__main" aria-label="Chat">
       {selecting && openListControl && <div className="micelclaw-openclaw-chat__controls">{openListControl}</div>}
       {selected && !selectedId ? <p role="alert">El enlace de esta conversación no es válido.</p>
         : !target && <ChatNewSession key={nativeNewAgent ?? 'default'} principal={principal} narrow={narrow} archived={archived}
