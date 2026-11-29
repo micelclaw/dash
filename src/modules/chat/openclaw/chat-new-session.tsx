@@ -392,7 +392,8 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
     const nativeAgentId = visibleRoster.find(row => row.name === target.initialAgent)?.native_agent_id;
     if (!nativeAgentId || preparation.current || scope || !userId) return;
     const expectedSessionKey = `agent:${nativeAgentId}:webchat:${target.conversationId}`;
-    const prompt = control === 'send' ? previewText.current.trim() : undefined;
+    const confirmedText = previewText.current;
+    const prompt = control === 'send' ? confirmedText.trim() : undefined;
     const confirmedRevision = draftRevision.current;
     const confirmedProfile = useProfileStore.getState().activeProfileId;
     const context = control === 'send' ? getWorkContext() : undefined;
@@ -404,7 +405,7 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       return;
     }
     setAttachmentNotice(current => current === attachmentReadNotice ? undefined : current);
-    const storedDraft = writeChatDraft(draftKey, { ...sourceDraft, text: previewText.current });
+    const storedDraft = writeChatDraft(draftKey, { ...sourceDraft, text: confirmedText });
     if (!storedDraft || !rememberPreparation(storageKey, target)) {
       if (storedDraft && !existing) writeChatDraft(draftKey, { text: '', files: [] });
       setStorageFailed(true);
@@ -437,10 +438,12 @@ export function ChatNewSession({ principal, narrow, archived, onCreated, nativeA
       }
       if (reviewThinking) chooseDraftThinking();
       if (actor.user) {
-        const latest = { ...preparedDraft, text: previewText.current };
+        const locallyChanged = draftRevision.current !== confirmedRevision;
+        const latest = locallyChanged ? { ...preparedDraft, text: previewText.current } : preparedDraft;
+        const sameText = !locallyChanged && preparedDraft.text === confirmedText;
         const sameAttachments = sameDraftAttachments(latest.files, sourceDraft.files);
         const sameProfile = useProfileStore.getState().activeProfileId === confirmedProfile;
-        const id = prompt !== undefined && draftRevision.current === confirmedRevision && sameAttachments && sameProfile
+        const id = prompt !== undefined && sameText && sameAttachments && sameProfile
           ? submitNativeTurn(prepared, prompt, () => workContext, latest) : undefined;
         const savedDraft = id !== undefined || writeChatDraft(draftKey, latest);
         if (stagedDraftKey && savedDraft) writeChatDraft(stagedDraftKey, { text: '', files: [] });
