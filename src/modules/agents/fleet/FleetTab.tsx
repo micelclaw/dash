@@ -11,7 +11,8 @@
  */
 
 import { useState } from 'react';
-import { Table2, LineChart, Users } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Table2, LineChart } from 'lucide-react';
 import { AgentSelect } from '../AgentSelect';
 import { FleetTable } from './FleetTable';
 import { FleetAnalytics } from './FleetAnalytics';
@@ -20,6 +21,7 @@ import type { ManagedAgent } from '../types';
 
 interface FleetTabProps {
   agents: ManagedAgent[];
+  headerActions: HTMLDivElement | null;
   onSelectAgent?: (agentId: string) => void;
 }
 
@@ -28,20 +30,15 @@ const RANGE_OPTIONS = [
   { value: '30d', label: 'Últimos 30 días' },
 ];
 
-export function FleetTab({ agents, onSelectAgent }: FleetTabProps) {
+export function FleetTab({ agents, headerActions, onSelectAgent }: FleetTabProps) {
   const [view, setView] = useState<'table' | 'analytics'>('table');
   const [range, setRange] = useState<'7d' | '30d'>('30d');
   const { analytics, loading, error } = useAgentAnalytics(range);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 16, overflowY: 'auto', height: '100%', boxSizing: 'border-box' }}>
-      {/* Toolbar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text)' }}>
-          <Users size={15} style={{ color: 'var(--mod-agents, var(--amber))' }} />
-          Flota · {agents.length} agente{agents.length !== 1 ? 's' : ''}
-        </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      {headerActions && createPortal(
+        <div className="flex flex-wrap items-center gap-2">
           {view === 'analytics' && (
             <AgentSelect value={range} options={RANGE_OPTIONS} onChange={(v) => setRange(v as '7d' | '30d')} minWidth={150} />
           )}
@@ -49,8 +46,8 @@ export function FleetTab({ agents, onSelectAgent }: FleetTabProps) {
             <ViewToggle active={view === 'table'} onClick={() => setView('table')} icon={<Table2 size={13} />} label="Tabla" />
             <ViewToggle active={view === 'analytics'} onClick={() => setView('analytics')} icon={<LineChart size={13} />} label="Analítica" />
           </div>
-        </div>
-      </div>
+        </div>, headerActions,
+      )}
 
       {agents.length === 0 ? (
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '24px 4px' }}>

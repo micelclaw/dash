@@ -31,6 +31,9 @@ import type { useChatPaneHistory } from './use-chat-pane-history';
 import type { MessageAttachments } from './chat-message-attachments';
 import type { OpenWorkspaceFileLink } from './chat-workspace-markdown-link';
 import { findNativeChatAgent, useChatAgentRoster } from './use-chat-agent-roster';
+import { matchesTranscriptQuery, normalizeTranscriptQuery, visibleTranscriptGroups } from './chat-transcript-query';
+
+const emptyRecovered = new Map<string, string>();
 
 export function ChatHistoryPlaceholder({ phase, retry }: Pick<ReturnType<typeof useChatPaneHistory>, 'phase' | 'retry'>) {
   if (phase === 'denied') return <p className="agent-chat__empty" role="alert">No tienes acceso a esta conversación.</p>;
@@ -44,6 +47,7 @@ type Props = {
   presented: boolean;
   conversationId?: string;
   readOnly?: boolean;
+  searchQuery?: string;
   onReply?: (target: MessageActionTarget) => void;
   onTailVisibility?: (atTail: boolean) => void;
   tailJumpRef?: RefObject<((smooth: boolean) => void) | null>;
@@ -70,7 +74,8 @@ function measureMountedRows(virtualizer: ReturnType<typeof useChatTranscriptVirt
   }
 }
 
-export function ChatPaneTranscript({ history, presented, conversationId, readOnly, onReply, onTailVisibility, tailJumpRef, openAttachment, openFileLink, openToolOutput }: Props) {
+export function ChatPaneTranscript({ history, presented, conversationId, readOnly, searchQuery, onReply, onTailVisibility, tailJumpRef,
+  openAttachment, openFileLink, openToolOutput }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const lastSession = useRef<string | undefined>(undefined);
   const followTail = useRef(true);
@@ -94,6 +99,19 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
       accessEpoch ?? 0, connectionGeneration]),
     ready: history.phase === 'committed',
   } : undefined;
+  const [recoveredText, setRecoveredText] = useState<{ authority: string; messages: ReadonlyMap<string, string> }>();
+  const recoveredHere = recoveredText?.authority === recoveryAuthority?.key ? recoveredText?.messages : undefined;
+  if (recoveredText && !recoveredHere) setRecoveredText(undefined);
+  const rememberExpandedText = (message: string, text: string | undefined) => {
+    if (!recoveryAuthority?.ready) return;
+    const authority = recoveryAuthority.key;
+    setRecoveredText(current => {
+      const messages = new Map(current?.authority === authority ? current.messages : undefined);
+      if (text === undefined) messages.delete(message);
+      else messages.set(message, text);
+      return { authority, messages };
+    });
+  };
   const reasoning = snapshot?.session_composer?.reasoning;
   const rows = useChatStore(state => conversationId && state.messages.get(conversationId));
   const stream = useChatStore(state => conversationId ? state.streams.get(conversationId) : undefined);
@@ -154,13 +172,15 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   const duration = !live && tail?.role === 'assistant' && reply?.text && !reply.error && !reply.command &&
     completed && reply.runId === completed.runId ? turnDuration(completed.runtimeMs) : undefined;
   const streamKey = live?.runId ? `stream:${live.runId}` : undefined;
+  const query = normalizeTranscriptQuery(searchQuery ?? '');
+  const displayGroups = useMemo(() => visibleTranscriptGroups(groups, query, recoveredHere ?? emptyRecovered), [groups, query, recoveredHere]);
   const entries = useMemo(() => {
-    const custody = projectPendingInputs(snapshot).filter(item => !item.queued);
+    const custody = projectPendingInputs(snapshot).filter(item => !item.queued && matchesTranscriptQuery(item.text, query, false));
     const cancelled = custody.filter(item => item.state === 'cancelled');
     const rows: Array<{ key: string; group: (typeof groups)[number] } |
       { key: string; pending: (typeof custody)[number] } | { key: string }> = [];
     let next = 0;
-    for (const group of groups) {
+    for (const group of displayGroups) {
       while (group.timestamp !== undefined) {
         const pending = cancelled[next];
         if (!pending || pending.accepted_at > group.timestamp) break;
@@ -172,9 +192,9 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
     for (const pending of [...cancelled.slice(next), ...custody.filter(item => item.state === 'queued')]) {
       rows.push({ key: `custody:${pending.id}`, pending });
     }
-    if (streamKey) rows.push({ key: streamKey });
+    if (streamKey && !query) rows.push({ key: streamKey });
     return rows;
-  }, [groups, snapshot, streamKey]);
+  }, [displayGroups, query, snapshot, streamKey]);
   const keys = useMemo(() => entries.map(row => row.key), [entries]);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [focusedRow, setFocusedRow] = useState<string>();
@@ -186,10 +206,25 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   const totalSize = virtualizer.getTotalSize();
   const mountedRows = rowsInView.map(row => row.key).join('\n');
   const hasRows = keys.length > 0;
+  const lastQuery = useRef('');
+  const browseOffset = useRef(0);
+  const searchOriginOffset = useRef(0);
 
   useLayoutEffect(() => {
     if (presented && sizer.current) measureMountedRows(virtualizer, sizer.current);
   }, [mountedRows, presented, virtualizer]);
+
+  useLayoutEffect(() => {
+    if (!presented || lastQuery.current === query) return;
+    if (query && !lastQuery.current) searchOriginOffset.current = browseOffset.current;
+    lastQuery.current = query;
+    const frame = requestAnimationFrame(() => {
+      if (query) virtualizer.scrollToOffset(0);
+      else if (followTail.current) virtualizer.scrollToEnd();
+      else virtualizer.scrollToOffset(searchOriginOffset.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [presented, query, virtualizer]);
 
   useImperativeHandle(tailJumpRef, () => (smooth: boolean) => {
     const viewport = scroll.current;
@@ -307,17 +342,17 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
         setPrependAnchor(current => current === pinned ? undefined : current);
       });
       return () => cancelAnimationFrame(frame);
-    } else if (followTail.current && !manualTailJump.current) virtualizer.scrollToEnd();
-  }, [anchorRow, keys, history.older, snapshot, prependAnchor, presented, totalSize, scroll, virtualizer]);
+    } else if (!query && followTail.current && !manualTailJump.current) virtualizer.scrollToEnd();
+  }, [anchorRow, keys, history.older, snapshot, prependAnchor, presented, query, totalSize, scroll, virtualizer]);
   useLayoutEffect(() => {
     const port = scroll.current;
     if (!presented || !port) return;
     const observer = new ResizeObserver(() => {
-      if (followTail.current && !manualTailJump.current && !prependAnchor) virtualizer.scrollToEnd();
+      if (!query && followTail.current && !manualTailJump.current && !prependAnchor) virtualizer.scrollToEnd();
     });
     observer.observe(port);
     return () => observer.disconnect();
-  }, [presented, prependAnchor, scroll, snapshot?.session_id, virtualizer]);
+  }, [presented, prependAnchor, query, scroll, snapshot?.session_id, virtualizer]);
 
   const recover = <button type="button" className="btn" onClick={history.retry}>Volver a intentar</button>;
   const loading = !snapshot && <ChatHistoryPlaceholder phase={history.phase} retry={history.retry} />;
@@ -364,8 +399,8 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
   } : undefined;
   const streaming = streamingGroup && <FramedMessageGroup streaming key={streamKey}
     openToolOutput={presented ? openToolOutput : undefined} toolsBySource={liveTools} visibility={visibility} showTools={transcript.tools} group={streamingGroup} />;
-  return <ChatThread scrollRef={scroll} empty={!hasRows && !custodyControls}
-    positionRail={<ChatPositionRail groups={groups} streaming={streamingGroup} viewport={scroll} presented={presented} mountedRows={mountedRows}
+  return <ChatThread scrollRef={scroll} empty={!hasRows && (!custodyControls || Boolean(query))} searchOpen={Boolean(query)}
+    positionRail={!query && <ChatPositionRail groups={groups} streaming={streamingGroup} viewport={scroll} presented={presented} mountedRows={mountedRows}
       revealMessage={key => {
         const index = entries.findIndex(row => row.key === key || 'group' in row && row.group.messages.some(message => message.key === key));
         if (index < 0) return;
@@ -385,6 +420,8 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
     }}
     onScroll={event => {
       const element = event.currentTarget;
+      if (query) return;
+      browseOffset.current = element.scrollTop;
       const atTail = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
       if (manualTailJump.current && !atTail) return;
       if (atTail) manualTailJump.current = false;
@@ -417,6 +454,7 @@ export function ChatPaneTranscript({ history, presented, conversationId, readOnl
             openToolOutput={presented ? openToolOutput : undefined}
             onReply={presented ? onReply : undefined}
             recoveryScope={recoveryScope} recoveryAuthority={recoveryAuthority}
+            onExpandedText={rememberExpandedText}
             readAloudContext={presented ? snapshot?.session_id : undefined} /> : pendingItem
             ? <ChatPendingInputNotice item={pendingItem} disabled={pendingBlocked} dismiss={presented && !readOnly &&
               !snapshot?.session_archived && snapshot?.access === 'owner' && pendingItem.state === 'cancelled' && !pendingItem.queued

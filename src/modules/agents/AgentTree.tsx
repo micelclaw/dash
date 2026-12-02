@@ -14,12 +14,14 @@ import { useMemo, useState, useCallback, useLayoutEffect, useRef } from 'react';
 import { ChevronLeft, ZoomIn, ZoomOut, Maximize2, RotateCcw, MousePointer2 } from 'lucide-react';
 import { AgentTreeNode } from './AgentTreeNode';
 import { AgentDetail } from './AgentDetail';
-import type { ManagedAgent } from './types';
+import type { AgentDetailTab, ManagedAgent } from './types';
 import { useI18n } from '@/i18n';
 
 interface AgentTreeProps {
   agents: ManagedAgent[];
   selectedId: string | null;
+  detailTab: AgentDetailTab;
+  onDetailTabChange: (tab: AgentDetailTab) => void;
   onSelect: (id: string) => void;
   isMobile?: boolean;
   onAgentChanged?: () => void;
@@ -261,7 +263,7 @@ function buildChildCountMap(agents: ManagedAgent[]): Map<string, number> {
 
 // ─── Main component ───────────────────────────────────────────────
 
-export function AgentTree({ agents, selectedId, onSelect, isMobile, onAgentChanged, onModelChanged, onBrowseFiles }: AgentTreeProps) {
+export function AgentTree({ agents, selectedId, detailTab, onDetailTabChange, onSelect, isMobile, onAgentChanged, onModelChanged, onBrowseFiles }: AgentTreeProps) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [zoom, setZoom] = useState(0.85);
@@ -466,6 +468,9 @@ export function AgentTree({ agents, selectedId, onSelect, isMobile, onAgentChang
         </button>
         <div style={{ flex: 1, overflow: 'hidden' }}>
           <AgentDetail
+            key={selectedId}
+            activeTab={detailTab}
+            onNavigateTab={onDetailTabChange}
             agentId={selectedId}
             agents={agents}
             onSelect={onSelect}
@@ -642,13 +647,11 @@ export function AgentTree({ agents, selectedId, onSelect, isMobile, onAgentChang
 
       {/* Detail panel (desktop only) */}
       {!isMobile && showDetail && (
-        <div style={{
-          width: 540,
-          minWidth: 540,
-          borderLeft: '1px solid var(--border)',
-          overflow: 'hidden',
-        }}>
+        <div className="agent-tree-detail">
           <AgentDetail
+            key={selectedId}
+            activeTab={detailTab}
+            onNavigateTab={onDetailTabChange}
             agentId={selectedId}
             agents={agents}
             onSelect={onSelect}

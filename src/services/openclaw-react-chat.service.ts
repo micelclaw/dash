@@ -222,13 +222,13 @@ export type ChatModelCatalog = {
   catalogStatus: 'confirmed' | 'unavailable';
   catalog?: ChatModelChoice[];
   models: ChatModelChoice[];
+  membershipStatus?: 'confirmed' | 'unavailable';
+  members?: { ref: string; row?: ChatModelChoice; status: string; reason?: string }[];
   agentDefaultModel?: string;
   currentModel?: string;
   currentModelStatus?: 'selectable' | 'not_selectable' | 'availability_unknown';
   sessionModelRevision?: string;
   accountSelection?: ChatModelAccountSelection;
-  membershipStatus?: 'confirmed' | 'unavailable';
-  members?: { ref: string; row?: ChatModelChoice; status: string; reason?: string }[];
 };
 
 export function chatConversationModelChoices(catalog: ChatModelCatalog): ChatModelChoice[] {

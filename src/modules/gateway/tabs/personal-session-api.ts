@@ -59,8 +59,9 @@ export const readSessionMarkdown = (target: SessionTarget, locale: 'es' | 'en', 
   post<{ markdown: string | null }>('/transcript-markdown', { ...target, locale }, { signal, timeout: 90000 });
 export const readSessionModels = (target: SessionTarget, signal: AbortSignal) =>
   post<{ models: SessionModel[] }>('/models', target, { signal, timeout: 32000 });
-async function readObservedToolPolicy<T extends { target: ObservedSession }>(path: string, target: SessionTarget, signal: AbortSignal) {
-  const policy = await post<T>(path, target, { signal, timeout: 40000 });
+async function readObservedToolPolicy<T extends { target: ObservedSession }>(path: string, target: SessionTarget,
+  signal: AbortSignal, filters?: { includeUnavailable?: true }) {
+  const policy = await post<T>(path, filters ? { ...target, ...filters } : target, { signal, timeout: 40000 });
   signal.throwIfAborted();
   const observed = policy?.target;
   if (!observed || observed.key !== target.key || observed.sessionId !== target.sessionId ||
@@ -85,11 +86,16 @@ export const setSessionWebSearchPolicy = (policy: SessionWebSearchPolicy, blocke
   }, { timeout: 40000 });
 export const resetSessionToolPolicy = (target: ObservedSession, expectedRevision: string) =>
   post<MutationReceipt>('/tool-policy/reset', { target, expectedRevision }, { timeout: 40000 });
-export type SessionSkillPolicy = { key: string; name: string; available: boolean; override: boolean | null };
+export type SessionSkillPolicy = { key: string; name: string; available: boolean; override: boolean | null;
+  unavailableReason?: 'disabled' | 'blocked' | 'requirements' | 'not-offered' };
 export type SessionSkillCatalog = { target: ObservedSession; skills: SessionSkillPolicy[] };
-export async function readSessionSkillCatalog(target: SessionTarget, signal: AbortSignal) {
-  const catalog = await readObservedToolPolicy<SessionSkillCatalog>('/tool-policy/skills', target, signal);
-  if (!Array.isArray(catalog.skills)) throw new Error('SESSION_SKILL_CATALOG_INVALID');
+export async function readSessionSkillCatalog(target: SessionTarget, signal: AbortSignal, filters?: { includeUnavailable: true }) {
+  const catalog = await readObservedToolPolicy<SessionSkillCatalog>('/tool-policy/skills', target, signal, filters);
+  if (!Array.isArray(catalog.skills) || !catalog.skills.every(row => row && typeof row.key === 'string' && row.key.trim() &&
+      typeof row.name === 'string' && typeof row.available === 'boolean' && (row.override === null || typeof row.override === 'boolean') &&
+      (row.unavailableReason === undefined || ['disabled','blocked','requirements','not-offered'].includes(row.unavailableReason)))) {
+    throw new Error('SESSION_SKILL_CATALOG_INVALID');
+  }
   return catalog;
 }
 export const setSessionSkillPolicy = (target: ObservedSession, skill: SessionSkillPolicy, blocked: boolean) =>
@@ -99,6 +105,7 @@ export type SessionMcpCatalog = {
   target: ObservedSession;
   servers: { server: string; configured: boolean; override: boolean | null;
     catalogIssue?: 'pending' | 'stale' | 'error';
+    toolsRevision?: string | null;
     tools: { tool: string; offered: boolean; blocked: boolean }[] }[];
 };
 export type SessionMcpChange =
@@ -109,6 +116,7 @@ function validMcpServer(row: SessionMcpCatalog['servers'][number]) {
   return row && typeof row.server === 'string' && row.server.trim() !== '' &&
     typeof row.configured === 'boolean' && (row.override === null || typeof row.override === 'boolean') &&
     (row.catalogIssue === undefined || ['pending', 'stale', 'error'].includes(row.catalogIssue)) &&
+    (row.toolsRevision == null || typeof row.toolsRevision === 'string' && /^[a-f0-9]{64}$/u.test(row.toolsRevision)) &&
     Array.isArray(row.tools) && row.tools.every(tool => tool && typeof tool.tool === 'string' && tool.tool.trim() !== '' &&
       typeof tool.offered === 'boolean' && typeof tool.blocked === 'boolean') &&
     new Set(row.tools.map(tool => tool.tool)).size === row.tools.length;
@@ -143,6 +151,8 @@ export async function rediscoverSessionMcpCatalog(target: SessionTarget, signal:
 }
 export const setSessionMcpPolicy = (target: ObservedSession, change: SessionMcpChange) =>
   post<MutationReceipt>('/tool-policy/mcp/set', { target, ...change }, { timeout: 55000 });
+export const toggleSessionServerTools = (target: ObservedSession, server: string, expectedRevision: string) =>
+  post<MutationReceipt>('/tool-policy/mcp/toggle-tools', { target, server, expectedRevision }, { timeout: 55000 });
 
 export const editSession = (target: ObservedSession, patch: SessionPatch) =>
   post<MutationReceipt>('/edit', { target, patch }, { timeout: 28000 });

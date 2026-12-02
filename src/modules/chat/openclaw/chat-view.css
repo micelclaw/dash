@@ -439,3 +439,17 @@
 .chat-position-rail__preview-copy :where(p, h1, h2, h3, h4, ul, ol, blockquote, pre) { margin: 0; font: inherit; }
 .chat-position-rail__preview-copy :where(ul, ol) { padding-inline-start: 1.25em; }
 .chat-position-rail__preview-copy :where(a) { color: inherit; text-decoration: none; }
+
+.agent-chat__search-bar {
+  display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  align-self: center; width: min(560px, calc(100% - 32px));
+  margin: 10px auto 0; padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface);
+}
+.agent-chat__search-bar:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -1px; }
+.agent-chat__search-bar svg { width: 16px; height: 16px; color: var(--text-muted); flex-shrink: 0; }
+.agent-chat__search-bar input {
+  flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 0.88rem;
+}
+.agent-chat__search-bar input:focus-visible { outline: none; }
+.agent-chat__search-bar input::placeholder { color: var(--text-muted); }

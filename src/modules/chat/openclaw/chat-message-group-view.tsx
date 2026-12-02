@@ -116,7 +116,7 @@ function FullAssistantMessage({ scope, ready, messageId, preview, onExpanded, op
 }
 
 export function FramedMessageGroup({ group, streaming = false, duration, onReply, readAloudContext, recoveryScope, recoveryAuthority, toolsBySource, attachmentsBySource,
-  visibility = DEFAULT_VISIBILITY, showTools, attachmentScope, openAttachment, openFileLink, openToolOutput, companion }: {
+  visibility = DEFAULT_VISIBILITY, showTools, attachmentScope, openAttachment, openFileLink, openToolOutput, companion, onExpandedText }: {
   group: ThreadGroup;
   streaming?: boolean;
   duration?: string;
@@ -124,6 +124,7 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
   readAloudContext?: string;
   recoveryScope?: RecoveryScope;
   recoveryAuthority?: RecoveryAuthority;
+  onExpandedText?: (key: string, text: string | undefined) => void;
   toolsBySource?: ReadonlyMap<string, ToolCallRecord[]>;
   attachmentsBySource?: ReadonlyMap<string, ChatAttachment[]>;
   visibility?: ToolVisibility;
@@ -180,6 +181,7 @@ export function FramedMessageGroup({ group, streaming = false, duration, onReply
           ? <FullAssistantMessage scope={recoveryScope} ready={recoveryAuthority.ready}
               key={JSON.stringify([recoveryAuthority.key, item.sourceMessageId])} messageId={item.sourceMessageId}
               preview={item.text} openFileLink={openFileLink} plainText={item.command === 'status'} onExpanded={text => {
+                onExpandedText?.(item.key, text);
                 if (item === finalMessage) setRecovered(text === undefined ? undefined : {
                   authorityKey: recoveryAuthority.key, messageKey: item.key, text,
                 });

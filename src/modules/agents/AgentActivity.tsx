@@ -12,12 +12,13 @@
 
 import {
   Activity, RefreshCw, ArrowUpRight, ArrowDownLeft, AlertTriangle,
-  MessageSquare, Coins, Receipt, Layers, ShieldCheck, Wrench, Clock,
+  MessageSquare, Coins, Receipt, Layers, Wrench, Clock,
 } from 'lucide-react';
+import { toolEmoji } from '@/config/tool-rendering';
 import { useI18n } from '@/i18n';
 import { useAgentLiveInfo } from './hooks/use-agent-live-info';
 import { formatRelativeTime } from './shared/format';
-import type { ManagedAgent } from './types';
+import type { AgentLiveInfo, ManagedAgent } from './types';
 
 const TYPE_LABELS: Record<string, string> = {
   webchat: 'agents.activity.typeChat',
@@ -29,14 +30,16 @@ const TYPE_LABELS: Record<string, string> = {
 
 interface AgentActivityProps {
   agent: ManagedAgent;
+  onOpenActivity: () => void;
 }
 
-export function AgentActivity({ agent }: AgentActivityProps) {
+export function AgentActivity({ agent, onOpenActivity }: AgentActivityProps) {
   const { locale, t } = useI18n();
   const { info, loading, error, refetch } = useAgentLiveInfo(agent.id);
+  const [latestDelegation, ...olderDelegations] = info?.recent_delegations ?? [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
       <style>{`@keyframes clawPulse{0%,100%{opacity:.45}50%{opacity:.9}}`}</style>
 
       {/* Header */}
@@ -78,7 +81,7 @@ export function AgentActivity({ agent }: AgentActivityProps) {
       )}
 
       {/* Stat tiles */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
         <StatTile icon={<MessageSquare size={13} />} label={t('agents.activity.messagesToday')}
           value={info ? String(info.today.messages) : null} loading={loading} />
         <StatTile icon={<Coins size={13} />} label={t('agents.activity.tokensToday')}
@@ -96,11 +99,8 @@ export function AgentActivity({ agent }: AgentActivityProps) {
         {loading && !info ? (
           <SkeletonLine />
         ) : info?.last_activity ? (
-          <div style={{
-            background: 'var(--surface)', border: '1px solid var(--border)',
-            borderRadius: 'var(--radius-sm)', padding: '8px 10px',
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
+          <details className="agent-activity-details">
+            <summary>
               <TypeBadge type={info.last_activity.type} />
               <span style={{ fontSize: '0.6875rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
                 {info.last_activity.from_agent} → {info.last_activity.to_agent ?? '—'}
@@ -108,14 +108,14 @@ export function AgentActivity({ agent }: AgentActivityProps) {
               <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginLeft: 'auto' }}>
                 {formatRelativeTime(info.last_activity.created_at, locale)}
               </span>
-            </div>
+            </summary>
             <div style={{
               fontSize: '0.75rem', color: 'var(--text-dim)', lineHeight: 1.4,
               display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
             }}>
               {info.last_activity.preview || <span style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>{t('agents.activity.noText')}</span>}
             </div>
-          </div>
+          </details>
         ) : (
           <EmptyHint>{t('agents.activity.noActivity')}</EmptyHint>
         )}
@@ -126,13 +126,16 @@ export function AgentActivity({ agent }: AgentActivityProps) {
         {loading && !info ? (
           <SkeletonChips n={4} />
         ) : info && info.tools_today.length > 0 ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {info.tools_today.map(t => (
-              <span key={t.tool} style={chipStyle}>
-                <span style={{ fontFamily: 'var(--font-mono)' }}>{t.tool}</span>
-                <span style={{ color: 'var(--amber)', fontWeight: 600 }}>×{t.count}</span>
-              </span>
-            ))}
+          <div className="grid gap-1">
+            <div className="flex flex-wrap gap-1">
+              {info.tools_today.slice(0, 3).map(item => <ToolCount key={item.tool} item={item} />)}
+            </div>
+            {info.tools_today.length > 3 && <details className="agent-activity-details">
+              <summary>+{info.tools_today.length - 3}</summary>
+              <div className="flex flex-wrap gap-1">
+                {info.tools_today.slice(3).map(item => <ToolCount key={item.tool} item={item} />)}
+              </div>
+            </details>}
           </div>
         ) : (
           <EmptyHint>{t('agents.activity.noTools')}</EmptyHint>
@@ -143,59 +146,21 @@ export function AgentActivity({ agent }: AgentActivityProps) {
       <Section title={t('agents.activity.recentDelegations')} icon={<ArrowUpRight size={12} />}>
         {loading && !info ? (
           <><SkeletonLine /><SkeletonLine /></>
-        ) : info && info.recent_delegations.length > 0 ? (
+        ) : latestDelegation ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {info.recent_delegations.map((d, i) => (
-              <div key={i} style={{
-                display: 'flex', alignItems: 'flex-start', gap: 8,
-                background: 'var(--surface)', border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-sm)', padding: '7px 9px',
-              }}>
-                <span style={{
-                  flexShrink: 0, marginTop: 1,
-                  color: d.direction === 'outgoing' ? 'var(--amber)' : 'var(--success)',
-                }} title={d.direction === 'outgoing' ? t('agents.activity.delegatedTo') : t('agents.activity.receivedFrom')}>
-                  {d.direction === 'outgoing' ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}
-                </span>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
-                      {d.from_agent} → {d.to_agent ?? '—'}
-                    </span>
-                    {d.briefing && (
-                      <span style={{ ...miniTag, color: 'var(--amber)', borderColor: 'var(--amber-dim)' }}>briefing</span>
-                    )}
-                    <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginLeft: 'auto' }}>
-                      {formatRelativeTime(d.created_at, locale)}
-                    </span>
-                  </div>
-                  <div style={{
-                    fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2,
-                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                  }}>
-                    {d.preview}
-                  </div>
-                </div>
+            <DelegationRow item={latestDelegation} />
+            {olderDelegations.length > 0 && <details>
+              <summary className="cursor-pointer text-xs text-[var(--text-dim)]">
+                +{olderDelegations.length}
+              </summary>
+              <div className="mt-1 grid gap-1">
+                {olderDelegations.map((d, i) => <DelegationRow key={i} item={d} />)}
               </div>
-            ))}
+            </details>}
+            <button type="button" onClick={onOpenActivity} className="self-start text-xs text-[var(--amber)]">{locale === 'es' ? 'Abrir actividad' : 'Open activity'}</button>
           </div>
         ) : (
           <EmptyHint>{t('agents.activity.noDelegations')}</EmptyHint>
-        )}
-      </Section>
-
-      {/* Scopes activos */}
-      <Section title={t('agents.activity.activeScopes')} icon={<ShieldCheck size={12} />}>
-        {loading && !info ? (
-          <SkeletonChips n={6} />
-        ) : info && info.active_scopes.length > 0 ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-            {info.active_scopes.map(s => (
-              <span key={s} style={{ ...chipStyle, fontFamily: 'var(--font-mono)', fontSize: '0.6875rem' }}>{s}</span>
-            ))}
-          </div>
-        ) : (
-          <EmptyHint>{t('agents.activity.noScopes')}</EmptyHint>
         )}
       </Section>
 
@@ -227,6 +192,53 @@ export function AgentActivity({ agent }: AgentActivityProps) {
           </div>
         </Section>
       )}
+    </div>
+  );
+}
+
+function ToolCount({ item }: { item: AgentLiveInfo['tools_today'][number] }) {
+  return (
+    <span style={chipStyle}>
+      <span aria-hidden>{toolEmoji(item.tool)}</span>
+      <span className="font-mono [overflow-wrap:anywhere]">{item.tool}</span>
+      <span className="font-semibold text-[var(--amber)]">×{item.count}</span>
+    </span>
+  );
+}
+
+function DelegationRow({ item: d }: { item: AgentLiveInfo['recent_delegations'][number] }) {
+  const { locale, t } = useI18n();
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'flex-start', gap: 8,
+      background: 'var(--surface)', border: '1px solid var(--border)',
+      borderRadius: 'var(--radius-sm)', padding: '7px 9px',
+    }}>
+      <span style={{
+        flexShrink: 0, marginTop: 1,
+        color: d.direction === 'outgoing' ? 'var(--amber)' : 'var(--success)',
+      }} title={d.direction === 'outgoing' ? t('agents.activity.delegatedTo') : t('agents.activity.receivedFrom')}>
+        {d.direction === 'outgoing' ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}
+      </span>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: '0.6875rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+            {d.from_agent} → {d.to_agent ?? '—'}
+          </span>
+          {d.briefing && (
+            <span style={{ ...miniTag, color: 'var(--amber)', borderColor: 'var(--amber-dim)' }}>briefing</span>
+          )}
+          <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', marginLeft: 'auto' }}>
+            {formatRelativeTime(d.created_at, locale)}
+          </span>
+        </div>
+        <div style={{
+          fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2,
+          overflowWrap: 'anywhere',
+        }}>
+          {d.preview}
+        </div>
+      </div>
     </div>
   );
 }

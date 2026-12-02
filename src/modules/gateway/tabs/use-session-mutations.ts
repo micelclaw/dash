@@ -3,7 +3,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { sessionIdentity, type MutationReceipt, type ObservedSession, type SessionPatch } from '../lib/personal-sessions';
 import { addSessionSection, archiveSessions, assignSessionOwner, deleteArchivedSession, editSession,
   failedSessionMutation, forkSession, inheritSessionSandbox, resetSessionToolPolicy, setSessionInvolvement, setSessionMcpPolicy, setSessionPin,
-  setSessionSkillPolicy, setSessionWebSearchPolicy, type SectionSelection, type SessionMcpChange,
+  setSessionSkillPolicy, setSessionWebSearchPolicy, toggleSessionServerTools, type SectionSelection, type SessionMcpChange,
   type SessionOwnerAssignment, type SessionSkillPolicy, type SessionWebSearchPolicy } from './personal-session-api';
 
 export type SelectedSession = { target: ObservedSession; label: string };
@@ -86,6 +86,8 @@ export function useSessionMutations(identity: string, refresh: () => void) {
       run([{ target, label }], async () => [await setSessionSkillPolicy(target, skill, blocked)]),
     setMcpPolicy: (target: ObservedSession, change: SessionMcpChange, label: string) =>
       run([{ target, label }], async () => [await setSessionMcpPolicy(target, change)]),
+    toggleServerTools: (target: ObservedSession, server: string, revision: string, label: string) =>
+      run([{ target, label }], async () => [await toggleSessionServerTools(target, server, revision)]),
     inheritSandbox: (target: ObservedSession, revision: string, label: string) =>
       run([{ target, label }], async () => [await inheritSessionSandbox(target, revision)]),
     archive: (rows: SelectedSession[], archived: boolean) =>

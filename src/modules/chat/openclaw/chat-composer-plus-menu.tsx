@@ -1,18 +1,15 @@
 /* Copyright (c) 2026 OpenClaw Foundation · MIT (LICENSES/OpenClaw-MIT.txt)
  * e31bbf0 · chat-composer-plus-menu.tsx and chat-composer-plus-menu-body.tsx.
  */
-import { ArrowLeft, BookOpen, Camera, ChevronRight, Globe, Image, Paperclip, Plug, Plus, Puzzle, RotateCcw, X } from 'lucide-react';
+import { BookOpen, Camera, ChevronRight, Globe, Image, Paperclip, Plug, Plus, RotateCcw, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useI18n } from '@/i18n';
-import { SessionMcpField } from '@/modules/gateway/tabs/SessionMcpField';
-import { SessionSkillsField } from '@/modules/gateway/tabs/SessionSkillsField';
 import { SessionWebSearchField } from '@/modules/gateway/tabs/SessionWebSearchField';
 import { useSessionMutations } from '@/modules/gateway/tabs/use-session-mutations';
-import { nativeManagementHref } from '@/services/native-shell-contract';
 import { useAuthStore } from '@/stores/auth.store';
 import { ChatCameraCapture, usesNativeAttachmentSourceMenu, type ChatCameraHandle } from './chat-camera-capture';
+import { ChatComposerCapabilityMenu, useChatComposerCapabilities, type ChatCapabilityMenuActions } from './chat-composer-capability-menu';
 import type { ChatSendScope } from './chat-send-contract';
 
 export type ChatPlusSection = 'skills' | 'connectors' | 'web';
@@ -49,6 +46,7 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
   const webSearch = useRef<HTMLButtonElement>(null);
   const openingCamera = useRef(false);
   const back = useRef<HTMLButtonElement>(null);
+  const capabilityActions = useRef<ChatCapabilityMenuActions>(null);
   const rootButtons = useRef<Partial<Record<Exclude<View, 'root'>, HTMLButtonElement>>>({});
   const restoreFocus = useRef<Exclude<View, 'root'> | undefined>(undefined);
   useLayoutEffect(() => {
@@ -59,6 +57,7 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
     }
   }, [view]);
   const target = scope && { key: scope.sessionKey, agentId: scope.sessionKey.split(':')[1], sessionId: scope.sessionId };
+  const catalogs = useChatComposerCapabilities(target, scope?.principal, version, open && available && view !== 'root' && view);
   const actions = useSessionMutations(scope?.principal ?? '', () => setVersion(value => value + 1));
   const result = actions.receipts[0];
   const chooseFiles = (field: HTMLInputElement | null) => {
@@ -104,12 +103,12 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
         style={{ width: 'min(330px, calc(100vw - 24px))', padding: 6, borderRadius: 14, background: 'var(--surface)',
           boxShadow: '0 3px 12px color-mix(in srgb, var(--text) 10%, transparent)' }}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing || !(event.target instanceof HTMLElement)) return;
+          if (event.defaultPrevented || event.nativeEvent.isComposing || !(event.target instanceof HTMLElement)) return;
           const row = event.target.closest<HTMLElement>('button.chat-composer-plus__row, a.chat-composer-plus__row[href]');
           if (!row) return;
           if (event.key === 'ArrowLeft' && view !== 'root') {
             event.preventDefault();
-            goBack();
+            if (!capabilityActions.current?.backFromTool(event.target) && !capabilityActions.current?.closeSearch()) goBack();
             return;
           }
           if (row.closest('.chat-composer-plus__sources') && ['ArrowRight', 'ArrowLeft'].includes(event.key)) {
@@ -136,7 +135,7 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
         }} onEscapeKeyDown={event => {
           if (view === 'root') return;
           event.preventDefault();
-          goBack();
+          if (!capabilityActions.current?.closeSearch()) goBack();
         }}>
         {view === 'root' ? <>
           <div className="chat-composer-plus__sources" role="group" aria-label="Adjuntar al mensaje">
@@ -207,31 +206,12 @@ function ScopedPlusMenu({ scope, available, uploading, onFiles, initiallyOpen = 
               <Globe size={15} aria-hidden="true" /><span>Búsqueda web</span><ChevronRight size={14} aria-hidden="true" />
             </button>}
           </>}
-        </> : target && scope && <>
-          <button type="button" ref={back} className="chat-composer-plus__row" onClick={goBack}>
-            <ArrowLeft size={15} aria-hidden="true" /> Volver a Añadir</button>
-          <section key={view}>
-            {view === 'skills' && <SessionSkillsField target={target} revision={version} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, skill, blocked) => {
-              void actions.setSkillPolicy(session, skill, blocked, views.skills.label);
-            }} />}
-            <Link className="chat-composer-plus__row"
-              to={nativeManagementHref({ kind: 'micelhub', tab: view === 'skills' ? 'apps' : 'plugins' })}
-              state={{ fromChat: scope.conversationId }} onClick={() => setOpen(false)}>
-              <Puzzle size={15} aria-hidden="true" /><span>Gestionar en Micelhub</span>
-            </Link>
-            {view === 'connectors' && <>
-              <Link className="chat-composer-plus__row" to={nativeManagementHref({ kind: 'mcp-settings' })}
-                state={{ fromChat: scope.conversationId }} onClick={() => setOpen(false)}>
-                <Plug size={15} aria-hidden="true" /><span>Conexiones MCP</span>
-              </Link>
-              <SessionMcpField target={target} revision={version} disabled={actions.busy} writeDisabled={writeDisabled} onChange={(session, change) => {
-                void actions.setMcpPolicy(session, change, views.connectors.label);
-              }} />
-            </>}
-            {writeDisabled &&
-              <p className="text-xs text-muted-foreground">Gateway requiere permisos de administración para cambiar esta política.</p>}
-          </section>
-        </>}
+        </> : target && scope && <ChatComposerCapabilityMenu key={view} view={view} catalogs={catalogs}
+          back={back} actionsRef={capabilityActions} conversationId={scope.conversationId}
+          busy={actions.busy} writeDisabled={writeDisabled} goBack={goBack} onNavigate={() => setOpen(false)}
+          setSkill={(session, skill, blocked) => { void actions.setSkillPolicy(session, skill, blocked, views.skills.label); }}
+          setMcp={(session, change) => { void actions.setMcpPolicy(session, change, views.connectors.label); }}
+          toggleServerTools={(session, server, revision) => { void actions.toggleServerTools(session, server, revision, views.connectors.label); }} />}
         {!imagesOnly && result && <p role="status">{result.status === 'confirmed' ? 'Gateway confirmó la política.'
           : result.status === 'rejected' ? 'La sesión rechazó el cambio.' : result.status === 'conflict'
             ? 'La política cambió. Vuelve a consultarla.' : 'El cambio no está confirmado. Consulta la política actual.'}</p>}

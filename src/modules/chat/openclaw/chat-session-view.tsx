@@ -18,6 +18,7 @@ import { ChatMobilePanelGrabber } from './chat-mobile-panel-grabber';
 import { ChatPaneTranscript } from './chat-pane-transcript';
 import { ChatReaderLinks } from './chat-link-reader-link';
 import { ChatView } from './chat-view';
+import { useChatTranscriptSearch } from './chat-transcript-search';
 import { ChatDetails, ChatDetailsContents, detailsMobileTitles, type ChatDetailsMobilePage } from './chat-details';
 import { ChatVersionsMenu, useChatSessionVersions } from './chat-session-versions';
 import { ChatProgressControls, ChatProgressPill, useChatSessionProgress } from './chat-session-progress';
@@ -271,6 +272,14 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
   };
   const expanded = frame.open && !narrow && frame.panelMode === 'expanded';
   const resourceMain = frame.open && !narrow && frame.panelMode === 'promoted';
+  const focusChatComposer = () => {
+    const editor = editorRef.current;
+    if (editor && !editor.disabled) editor.focus({ preventScroll: true });
+    else region.current?.querySelector<HTMLElement>('.chat-thread')?.focus({ preventScroll: true });
+  };
+  const searchScope = snapshot && history.phase !== 'denied' && !workspaceState?.revoked
+    ? JSON.stringify([principal, conversationId, snapshot.session_key, snapshot.session_id]) : undefined;
+  const search = useChatTranscriptSearch(searchScope, presented && !expanded, focusChatComposer);
   const canOpenSessionResource = () => {
     const { user, sessionGeneration } = useAuthStore.getState();
     return Boolean(scope && `${user?.id ?? ''}:${sessionGeneration}` === scope.principal &&
@@ -571,12 +580,14 @@ function SessionFrame({ conversationId, instance, title: fallbackTitle, presente
         <ChatSessionNotices session={snapshot?.session_attention} child={childAttention} />
         {scope && <CompanionResetNotice scope={scope} />}
       </>}
-      onFocusComposer={() => editorRef.current?.focus()}
-      showNewMessages={Boolean(snapshot && awayFromTail === snapshot.session_id && !expanded)}
+      onFocusComposer={focusChatComposer}
+      search={search.bar} onKeyDown={search.onKeyDown}
+      showNewMessages={Boolean(snapshot && awayFromTail === snapshot.session_id && !expanded && !search.query?.trim())}
       onScrollToBottom={snapshot ? ({ smooth }) => tailJumpRef.current?.(smooth) : undefined}
       transcript={<ChatReaderLinks scope={workspace ? scope : undefined}
         open={(url, trigger) => openResourceFromChat({ slot: 'link-reader', linkReaderUrl: url }, trigger)}>
         <ChatPaneTranscript key={key ?? conversationId} history={history} presented={presented && !expanded} conversationId={conversationId} readOnly={readOnly}
+        searchQuery={search.query}
         tailJumpRef={tailJumpRef} onTailVisibility={atTail => setAwayFromTail(atTail ? undefined : snapshot?.session_id)}
         openToolOutput={workspace && scope ? (toolOutput, trigger) => {
           openResourceFromChat({ slot: 'detail', toolOutput }, trigger);

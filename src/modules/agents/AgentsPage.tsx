@@ -25,7 +25,9 @@ import { FleetTab } from './fleet/FleetTab';
 import { CreateAgentWizard } from './CreateAgentWizard';
 import { ImportAgentModal } from './ImportAgentModal';
 import { useChatStore } from '@/stores/chat.store';
-import type { AgentTab } from './types';
+import { ExportAgentDialog } from './ClawsShareSection';
+import './agents-layout.css';
+import type { AgentDetailTab, AgentTab } from './types';
 
 type Section = { key: AgentTab; label: string; description?: string };
 const TABS: readonly [Section, ...Section[]] = [
@@ -38,11 +40,15 @@ const TABS: readonly [Section, ...Section[]] = [
   { key: 'fleet', label: 'Fleet' },
 ];
 
+const DETAIL_TABS: readonly AgentDetailTab[] = ['overview', 'activity', 'tools', 'memory', 'security', 'advanced', 'health'];
+
 export function Component() {
   const { agents, loading, error, addAgent, refetch, observeModel } = useAgents();
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
+  const detailParam = searchParams.get('detail') ?? (requestedTab === 'memory' ? null : requestedTab);
+  const detailTab = DETAIL_TABS.find(tab => tab === detailParam) ?? 'overview';
   const active = TABS.find(tab => tab.key === (requestedTab === 'dreams' ? 'memory' : requestedTab)) ?? TABS[0];
   const activeTab = active.key;
   const updateSearch = useCallback((values: Record<string, string>, replace: boolean) => {
@@ -57,8 +63,8 @@ export function Component() {
     if (next.toString() !== base) setSearchParams(next, { replace });
   }, [setSearchParams]);
   const setActiveTab = useCallback((requested: AgentTab | 'dreams', replace = false) => {
-    updateSearch(requested === 'dreams' ? { tab: 'memory', memory_tab: 'dreams' } : { tab: requested }, replace);
-  }, [updateSearch]);
+    updateSearch(requested === 'dreams' ? { tab: 'memory', detail: detailTab, memory_tab: 'dreams' } : { tab: requested, detail: detailTab }, replace);
+  }, [updateSearch, detailTab]);
   useEffect(() => {
     if (requestedTab === 'dreams') setActiveTab('dreams', true);
   }, [requestedTab, setActiveTab]);
@@ -71,16 +77,9 @@ export function Component() {
     window.addEventListener('claw:agents-tab', onJump);
     return () => window.removeEventListener('claw:agents-tab', onJump);
   }, [setActiveTab]);
-  // Read ?selected= so deep-links from elsewhere (e.g. Settings →
-  // Sandbox per-agent table) can land on a specific agent. The
-  // ?tab= param is consumed inside AgentDetail.
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    return new URLSearchParams(window.location.search).get('selected');
-  });
-  const initialWorkspaceFile = typeof window === 'undefined'
-    ? null
-    : new URLSearchParams(window.location.search).get('file');
+  const selectedAgentId = searchParams.get('selected');
+  const workspaceFile = searchParams.get('file');
+  const selectAgent = (selected: string) => updateSearch({ tab: 'tree', detail: detailTab, selected, file: '' }, false);
   const [showCreateWizard, setShowCreateWizard] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [newBtnHover, setNewBtnHover] = useState(false);
@@ -125,17 +124,8 @@ export function Component() {
       height: '100%',
       overflow: 'hidden',
     }}>
-      <header aria-label="Sección de agentes" style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
-        padding: isMobile ? '8px 12px' : '8px 16px',
-        borderBottom: '1px solid var(--border)',
-        flexShrink: 0,
-      }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+      <header aria-label="Sección de agentes" className="agents-page-header">
+        <div className="agents-page-title">
           <Bot size={20} aria-hidden="true" style={{ color: 'var(--mod-agents)', flexShrink: 0 }} />
           <div>
             <h1 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
@@ -147,10 +137,7 @@ export function Component() {
           </div>
         </div>
 
-        <nav aria-label="Pestañas de agentes" style={{
-          display: 'flex', gap: isMobile ? 2 : 4, minWidth: 0, maxWidth: '100%',
-          overflowX: 'auto', width: isMobile ? '100%' : undefined,
-        }}>
+        <nav aria-label="Pestañas de agentes" className="agents-page-nav">
           {TABS.map(tab => {
             const isActive = activeTab === tab.key;
             const isHovered = hoveredTab === tab.key;
@@ -173,14 +160,13 @@ export function Component() {
                     : 'var(--text-dim)',
                   border: 'none',
                   borderRadius: 'var(--radius-sm)',
-                  padding: isMobile ? '5px 10px' : '5px 12px',
+                  padding: '5px 8px',
                   fontSize: isMobile ? '0.75rem' : '0.8125rem',
                   fontWeight: isActive ? 600 : 400,
                   cursor: 'pointer',
                   transition: 'var(--transition-fast)',
                   fontFamily: 'var(--font-sans)',
                   whiteSpace: 'nowrap',
-                  flex: isMobile ? 1 : undefined,
                 }}
               >
                 {tab.label}
@@ -189,7 +175,7 @@ export function Component() {
           })}
         </nav>
 
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+        <div className="agents-page-actions">
           <div ref={setHeaderActions} className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden" />
           <button
             type="button"
@@ -213,6 +199,7 @@ export function Component() {
           >
             <Package size={13} /> Import
           </button>
+          <ExportAgentDialog agents={agents} initialAgentId={selectedAgentId} />
           <button
             type="button"
             onClick={() => setShowCreateWizard(true)}
@@ -243,13 +230,14 @@ export function Component() {
           <AgentTree
             agents={agents}
             selectedId={selectedAgentId}
-            onSelect={setSelectedAgentId}
+            onSelect={selectAgent}
+            detailTab={detailTab}
+            onDetailTabChange={detail => updateSearch({ tab: 'tree', detail }, false)}
             isMobile={isMobile}
             onAgentChanged={refetch}
             onModelChanged={observeModel}
             onBrowseFiles={(agentId) => {
-              setSelectedAgentId(agentId);
-              setActiveTab('workspaces');
+              updateSearch({ tab: 'workspaces', selected: agentId, detail: detailTab, file: '' }, false);
             }}
           />
         )}
@@ -271,13 +259,15 @@ export function Component() {
             agents={agents}
             isMobile={isMobile}
             initialAgentId={selectedAgentId}
-            initialFilePath={initialWorkspaceFile}
+            initialFilePath={workspaceFile}
+            key={JSON.stringify([selectedAgentId, workspaceFile])}
           />
         )}
         {activeTab === 'fleet' && (
           <FleetTab
             agents={agents}
-            onSelectAgent={(agentId) => { setSelectedAgentId(agentId); setActiveTab('tree'); }}
+            headerActions={headerActions}
+            onSelectAgent={selectAgent}
           />
         )}
       </div>

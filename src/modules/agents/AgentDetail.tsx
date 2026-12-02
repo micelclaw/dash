@@ -11,13 +11,13 @@
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
-import { ArrowRight, ChevronRight, Loader2, Trash2 } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { updateAgentModel } from '@/services/agents-admin.service';
 import { ModelSelect } from './ModelSelect';
-import { ClawsShareSection } from './ClawsShareSection';
 import { useAgentDetail } from './hooks/use-agent-detail';
 import { useContextBudget } from './hooks/use-context-budget';
 import { AgentIdentity } from './AgentIdentity';
@@ -40,6 +40,8 @@ import type { ManagedAgent, AgentDetailTab } from './types';
 
 interface AgentDetailProps {
   agentId: string;
+  activeTab: AgentDetailTab;
+  onNavigateTab: (tab: AgentDetailTab) => void;
   agents: ManagedAgent[];
   onSelect: (id: string) => void;
   onAgentChanged?: () => void;
@@ -54,10 +56,10 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 function formatRelativeTime(dateStr: string | null): string {
-  if (!dateStr) return 'Never';
+  if (!dateStr) return '—';
   const diff = Date.now() - new Date(dateStr).getTime();
   const seconds = Math.floor(diff / 1000);
-  if (seconds < 60) return 'Just now';
+  if (seconds < 60) return 'Ahora';
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
@@ -66,7 +68,7 @@ function formatRelativeTime(dateStr: string | null): string {
   return `${days}d ago`;
 }
 
-export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onModelChanged, onBrowseFiles }: AgentDetailProps) {
+export function AgentDetail({ agentId, agents, activeTab, onNavigateTab: setActiveTab, onSelect, onAgentChanged, onModelChanged, onBrowseFiles }: AgentDetailProps) {
   const navigate = useNavigate();
   const { agent, loading, refetch, observeModel } = useAgentDetail(agentId);
   // Context budget (Overview bar + per-app token badges). Refetches when the
@@ -76,16 +78,13 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onModel
     () => Object.fromEntries((contextBudget?.apps ?? []).map((a) => [a.skill_id, a.tokens])),
     [contextBudget],
   );
-  const [browseHover, setBrowseHover] = useState(false);
-  const [hoveredChildId, setHoveredChildId] = useState<string | null>(null);
-  // Read ?tab= from the URL on first render so deep-links from
-  // Deep links may open a specific agent detail area directly.
-  const [activeTab, setActiveTab] = useState<AgentDetailTab>(() => {
-    if (typeof window === 'undefined') return 'overview';
-    const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'tools' || t === 'memory' || t === 'security' || t === 'advanced' || t === 'activity' || t === 'health') return t;
-    return 'overview';
-  });
+  const [runtimeOpened, setRuntimeOpened] = useState(false);
+  const [visitedOverview, setVisitedOverview] = useState(activeTab === 'overview');
+  useEffect(() => {
+    if (activeTab === 'overview') setVisitedOverview(true);
+  }, [activeTab]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { scrollRef.current?.scrollTo(0, 0); }, [activeTab]);
 
   // Inline editing
   const [editingField, setEditingField] = useState<'display_name' | 'role' | null>(null);
@@ -170,30 +169,50 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onModel
     );
   }
 
-  const children = agents.filter(a => a.parent_agent_id === agentId);
-
   return (
-    <div style={{
-      overflowY: 'auto',
-      padding: 16,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 20,
-      height: '100%',
-      boxSizing: 'border-box',
-    }}>
-      {/* Header */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          gap: 10,
-        }}>
+    <div className="agent-detail">
+      <header className="agent-detail-header">
+        {/* Tabs */}
+        <nav aria-label="Pestañas del agente" style={{ display: 'flex', gap: 0, borderBottom: '1px solid var(--border)', overflowX: 'auto', flexShrink: 0 }}>
+          {([
+            { key: 'overview' as const, label: 'Overview' },
+            { key: 'activity' as const, label: 'Actividad' },
+            { key: 'tools' as const, label: 'Tools' },
+            { key: 'memory' as const, label: 'Memory' },
+            { key: 'security' as const, label: 'Security' },
+            { key: 'advanced' as const, label: 'Advanced' },
+            { key: 'health' as const, label: 'Salud' },
+          ]).map(tab => (
+            <button
+              key={tab.key}
+              type="button"
+              aria-current={activeTab === tab.key ? 'page' : undefined}
+              onClick={() => setActiveTab(tab.key)}
+              style={{
+                padding: '7px clamp(4px, 1.3cqw, 10px)',
+                fontSize: '0.69rem',
+                fontWeight: activeTab === tab.key ? 600 : 400,
+                color: activeTab === tab.key ? 'var(--amber)' : 'var(--text-dim)',
+                background: 'transparent',
+                border: 'none',
+                borderBottom: activeTab === tab.key ? '2px solid var(--amber)' : '2px solid transparent',
+                cursor: 'pointer',
+                fontFamily: 'var(--font-sans)',
+                transition: 'var(--transition-fast)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="agent-detail-identity">
           <div style={{ marginTop: 2 }}>
             <EmojiAvatarPicker
               value={agent.avatar}
               onChange={(emoji) => handleInlineEdit('avatar', emoji)}
-              size={32}
+              size={28}
               fallback="🤖"
               title="Change avatar"
             />
@@ -292,7 +311,7 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onModel
                 <span
                   onClick={() => { setEditingField('display_name'); setEditValue(agent.display_name); }}
                   style={{
-                    fontSize: '1rem',
+                    fontSize: '0.875rem',
                     fontWeight: 600,
                     color: 'var(--text)',
                     cursor: 'text',
@@ -306,276 +325,164 @@ export function AgentDetail({ agentId, agents, onSelect, onAgentChanged, onModel
                 </span>
               )}
             </div>
-            {/* Role — click to edit */}
-            {editingField === 'role' ? (
-              <input
-                autoFocus
-                value={editValue}
-                onChange={e => setEditValue(e.target.value)}
-                onBlur={commitEdit}
-                onKeyDown={e => { if (e.key === 'Enter') commitEdit(); if (e.key === 'Escape') setEditingField(null); }}
-                style={{
-                  background: 'var(--surface)',
-                  border: '1px solid var(--amber)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--text-dim)',
-                  fontSize: '0.8125rem',
-                  padding: '2px 6px',
-                  fontFamily: 'var(--font-sans)',
-                  outline: 'none',
-                  width: '100%',
-                  marginBottom: 4,
-                }}
-              />
-            ) : (
-              <div
-                onClick={() => { setEditingField('role'); setEditValue(agent.role); }}
-                style={{
-                  fontSize: '0.8125rem',
-                  color: 'var(--text-dim)',
-                  cursor: 'text',
-                  borderBottom: '1px dashed transparent',
-                  display: 'inline-block',
-                  marginBottom: 4,
-                }}
-                onMouseEnter={e => { e.currentTarget.style.borderBottomColor = 'var(--text-muted)'; }}
-                onMouseLeave={e => { e.currentTarget.style.borderBottomColor = 'transparent'; }}
-                title="Click to edit"
-              >
-                {agent.role || 'No role defined'}
-              </div>
-            )}
-            <ModelSelect key={agent.id} agentId={agent.id} value={agent.model} saving={modelSaving} onSelect={(m) => { void handleModelSelect(m); }} />
           </div>
+          {!agent.is_chief && <DangerZone agent={agent} onDeleted={() => {
+            onAgentChanged?.();
+            onSelect('');
+          }} />}
         </div>
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          fontSize: '0.75rem',
-        }}>
-          <div style={{
-            width: 8,
-            height: 8,
-            borderRadius: 'var(--radius-full)',
-            background: STATUS_COLORS[agent.status] || 'var(--text-muted)',
-          }} />
-          <span style={{ color: 'var(--text)' }}>{agent.status === 'active' ? 'Habilitado · disponibilidad sin comprobar' : agent.status}</span>
-          <span style={{ color: 'var(--text-muted)' }}>
-            {' '} — last active {formatRelativeTime(agent.last_active_at)}
-          </span>
-        </div>
-      </div>
+      </header>
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid var(--border)', overflowX: 'auto', flexShrink: 0 }}>
-        {([
-          { key: 'overview' as const, label: 'Overview' },
-          { key: 'activity' as const, label: 'Actividad' },
-          { key: 'tools' as const, label: 'Tools' },
-          { key: 'memory' as const, label: 'Memory' },
-          { key: 'security' as const, label: 'Security' },
-          { key: 'advanced' as const, label: 'Advanced' },
-          { key: 'health' as const, label: 'Salud' },
-        ]).map(tab => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            style={{
-              padding: '8px 16px',
-              fontSize: '0.75rem',
-              fontWeight: activeTab === tab.key ? 600 : 400,
-              color: activeTab === tab.key ? 'var(--amber)' : 'var(--text-dim)',
-              background: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === tab.key ? '2px solid var(--amber)' : '2px solid transparent',
-              cursor: 'pointer',
-              fontFamily: 'var(--font-sans)',
-              transition: 'var(--transition-fast)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Tab content */}
-      {activeTab === 'overview' && (
-        <>
-          {/* Identity */}
-          <AgentIdentity agentId={agentId} />
-
-          <AgentDecisionModel agentId={agent.id} />
-          <AgentHostedRuntime agentId={agent.id} onNewConversation={() => {
-            const chat = useChatStore.getState();
-            chat.startNewConversation();
-            chat.selectAgent(agent.name);
-            navigate('/chat');
-          }} />
-
-          {/* Context budget bar (sits between Identity and Apps, replacing the divider) */}
-          <ContextBudgetBars budget={contextBudget} loading={budgetLoading} />
-
-          {/* Skills (apps) */}
-          <AgentSkills skills={agent.skills} agentId={agent.id} agentName={agent.display_name} agentAvatar={agent.avatar ?? undefined} skillModes={agent.skill_modes} appTokens={appTokens} onSkillsChanged={refetch} />
-
-          <div style={{ height: 1, background: 'var(--border)' }} />
-
-          {/* Activity */}
-          <AgentActivity agent={agent} />
-
-          <div style={{ height: 1, background: 'var(--border)' }} />
-
-          {/* Sub-agents */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <h4 style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
-              Sub-agents ({children.length})
-            </h4>
-            {children.length === 0 ? (
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No sub-agents</span>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {children.map(child => (
-                  <div
-                    key={child.id}
-                    onClick={() => onSelect(child.id)}
-                    onMouseEnter={() => setHoveredChildId(child.id)}
-                    onMouseLeave={() => setHoveredChildId(null)}
-                    style={{
-                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                      padding: '8px 10px',
-                      background: hoveredChildId === child.id ? 'var(--surface-hover)' : 'var(--surface)',
-                      borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)',
-                      cursor: 'pointer', transition: 'var(--transition-fast)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: '1rem' }}>{child.avatar || '🤖'}</span>
-                      <div>
-                        <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text)' }}>{child.display_name}</div>
-                        <div style={{ fontSize: '0.6875rem', color: 'var(--text-dim)' }}>
-                          {child.skills.length} skill{child.skills.length !== 1 ? 's' : ''} — {child.role}
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight size={14} style={{ color: 'var(--text-muted)' }} />
-                  </div>
-                ))}
+      <div className="agent-detail-scroll" ref={scrollRef}>
+        {/* Tab content */}
+        {(activeTab === 'overview' || visitedOverview) && <div hidden={activeTab !== 'overview'} className="agent-overview">
+          {activeTab === 'overview' && (
+            <section className="agent-overview-summary">
+              {/* Role — click to edit */}
+              {editingField === 'role' ? (
+                <input
+                  autoFocus
+                  value={editValue}
+                  onChange={e => setEditValue(e.target.value)}
+                  onBlur={commitEdit}
+                  onKeyDown={e => { if (e.key === 'Enter') commitEdit(); if (e.key === 'Escape') setEditingField(null); }}
+                  style={{
+                    background: 'var(--surface)',
+                    border: '1px solid var(--amber)',
+                    borderRadius: 'var(--radius-sm)',
+                    color: 'var(--text-dim)',
+                    fontSize: '0.8125rem',
+                    padding: '2px 6px',
+                    fontFamily: 'var(--font-sans)',
+                    outline: 'none',
+                    width: '100%',
+                    marginBottom: 4,
+                  }}
+                />
+              ) : (
+                <div
+                  onClick={() => { setEditingField('role'); setEditValue(agent.role); }}
+                  style={{
+                    fontSize: '0.75rem',
+                    color: 'var(--text-dim)',
+                    cursor: 'text',
+                    borderBottom: '1px dashed transparent',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    marginBottom: 4,
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.borderBottomColor = 'var(--text-muted)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.borderBottomColor = 'transparent'; }}
+                  title={agent.role || "Click to edit"}
+                >
+                  {agent.role || 'No role defined'}
+                </div>
+              )}
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 6,
+                fontSize: '0.688rem',
+              }}>
+                <div style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 'var(--radius-full)',
+                  background: STATUS_COLORS[agent.status] || 'var(--text-muted)',
+                }} />
+                <span style={{ color: 'var(--text)' }}>{agent.status === 'active' ? 'Habilitado · disponibilidad sin comprobar' : agent.status}</span>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  {' '} · última actividad: {formatRelativeTime(agent.last_active_at)}
+                </span>
               </div>
-            )}
-          </div>
-
-          <div style={{ height: 1, background: 'var(--border)' }} />
-
-          {/* Browse Files */}
-          <button
-            onClick={() => onBrowseFiles?.(agent.id)}
-            onMouseEnter={() => setBrowseHover(true)}
-            onMouseLeave={() => setBrowseHover(false)}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-              background: browseHover ? 'var(--surface-hover)' : 'var(--surface)',
-              border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
-              color: 'var(--text)', fontSize: '0.8125rem', fontWeight: 500,
-              padding: '8px 16px', cursor: 'pointer', transition: 'var(--transition-fast)',
-              fontFamily: 'var(--font-sans)', width: '100%',
-            }}
-          >
-            Browse Files <ArrowRight size={14} />
-          </button>
-
-          <div style={{ height: 1, background: 'var(--border)' }} />
-
-          {/* Share & distribute (Agentar export) */}
-          <ShareSection agent={agent} />
-
-          {!agent.is_chief && (
-            <>
-              <div style={{ height: 1, background: 'var(--border)' }} />
-              <DangerZone
-                agent={agent}
-                onDeleted={() => {
-                  onAgentChanged?.();
-                  onSelect('');
-                }}
-              />
-            </>
+              <div className="agent-overview-model">
+                <ModelSelect key={agent.id} agentId={agent.id} value={agent.model} saving={modelSaving} onSelect={(m) => { void handleModelSelect(m); }} />
+              </div>
+            </section>
           )}
-        </>
-      )}
+          <AgentIdentity agentId={agentId} visible={activeTab === 'overview'} onBrowseFiles={onBrowseFiles} />
+          <AgentDecisionModel agentId={agent.id} />
+          <ContextBudgetBars budget={contextBudget} loading={budgetLoading} />
+          <AgentSkills skills={agent.skills} agentId={agent.id} agentName={agent.display_name} agentAvatar={agent.avatar ?? undefined} skillModes={agent.skill_modes} appTokens={appTokens} onSkillsChanged={refetch} />
+          <AgentActivity agent={agent} onOpenActivity={() => setActiveTab('activity')} />
+        </div>}
 
-      {activeTab === 'tools' && (
-        <AgentToolAccess agentId={agent.id} agentName={agent.display_name || agent.name} />
-      )}
+        {activeTab === 'tools' && (
+          <AgentToolAccess agentId={agent.id} agentName={agent.display_name || agent.name} />
+        )}
 
-      {activeTab === 'memory' && (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, padding: 16, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
-          <strong style={{ fontSize: '0.82rem', color: 'var(--text)' }}>Memory se gestiona desde la vista unificada</strong>
-          <span style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>Resumen, Recuerdos, Sueños y Configuración viven ahora en la sección Memory de Agents.</span>
-          <button
-            onClick={() => window.dispatchEvent(new CustomEvent('claw:agents-tab', { detail: 'memory' }))}
-            style={{ border: '1px solid var(--amber)', borderRadius: 7, padding: '7px 11px', background: 'var(--amber-dim)', color: 'var(--amber)', cursor: 'pointer', fontSize: '0.76rem', fontWeight: 600 }}
-          >Abrir Memory</button>
-        </div>
-      )}
+        {activeTab === 'memory' && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, padding: 16, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
+            <strong style={{ fontSize: '0.82rem', color: 'var(--text)' }}>Memory se gestiona desde la vista unificada</strong>
+            <span style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>Resumen, Recuerdos, Sueños y Configuración viven ahora en la sección Memory de Agents.</span>
+            <button
+              onClick={() => window.dispatchEvent(new CustomEvent('claw:agents-tab', { detail: 'memory' }))}
+              style={{ border: '1px solid var(--amber)', borderRadius: 7, padding: '7px 11px', background: 'var(--amber-dim)', color: 'var(--amber)', cursor: 'pointer', fontSize: '0.76rem', fontWeight: 600 }}
+            >Abrir Memory</button>
+          </div>
+        )}
 
-      {activeTab === 'security' && (
-        <AgentSecurity
-          agentId={agent.id}
-          agentName={agent.display_name || agent.name}
-          showSandbox
-          showDataScope
-          onChanged={onAgentChanged}
-        />
-      )}
+        {activeTab === 'security' && (
+          <AgentSecurity
+            agentId={agent.id}
+            agentName={agent.display_name || agent.name}
+            showSandbox
+            showDataScope
+            onChanged={onAgentChanged}
+          />
+        )}
 
-      {activeTab === 'advanced' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Non-security per-agent overrides. Execution policy and sandbox
-              now live together in the dedicated Security tab. */}
+        {activeTab === 'advanced' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <h3 style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-dim)', margin: '0 0 -8px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Per-agent overrides
-            </h3>
-            <AgentBootstrapConfig agentId={agent.id} agentName={agent.display_name || agent.name} />
-            <AgentSharedFolderAccess agentId={agent.id} agentName={agent.display_name || agent.name} />
+            {/* Non-security per-agent overrides. Execution policy and sandbox
+                now live together in the dedicated Security tab. */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <h3 style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-dim)', margin: '0 0 -8px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Per-agent overrides
+              </h3>
+              <AgentBootstrapConfig agentId={agent.id} agentName={agent.display_name || agent.name} />
+              <AgentSharedFolderAccess agentId={agent.id} agentName={agent.display_name || agent.name} />
+            </div>
+
+            <details className="agent-runtime" onToggle={event => setRuntimeOpened(event.currentTarget.open)}>
+              <summary>Motor de ejecución alojado · AgentsAPI</summary>
+              {runtimeOpened && <AgentHostedRuntime agentId={agent.id} onNewConversation={() => {
+                const chat = useChatStore.getState();
+                chat.startNewConversation();
+                chat.selectAgent(agent.name);
+                navigate('/chat');
+              }} />}
+            </details>
+
+            {/* Global defaults. Editing here affects every agent that
+                inherits — distinct from the per-agent block above. */}
+            <div>
+              <h3 style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-dim)', margin: '0 0 8px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Global defaults
+              </h3>
+              <AgentAdvancedConfig />
+            </div>
           </div>
+        )}
 
-          {/* Global defaults. Editing here affects every agent that
-              inherits — distinct from the per-agent block above. */}
-          <div>
-            <h3 style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-dim)', margin: '0 0 8px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Global defaults
-            </h3>
-            <AgentAdvancedConfig />
-          </div>
-        </div>
-      )}
+        {activeTab === 'activity' && (
+          <AgentActivityCenter agentId={agent.id} agents={agents} />
+        )}
 
-      {activeTab === 'activity' && (
-        <AgentActivityCenter agentId={agent.id} agents={agents} />
-      )}
-
-      {activeTab === 'health' && (
-        <AgentDoctor
-          agentId={agent.id}
-          agentName={agent.display_name || agent.name}
-          onAgentChanged={onAgentChanged}
-          onNavigateTab={setActiveTab}
-        />
-      )}
+        {activeTab === 'health' && (
+          <AgentDoctor
+            agentId={agent.id}
+            agentName={agent.display_name || agent.name}
+            onAgentChanged={onAgentChanged}
+            onNavigateTab={setActiveTab}
+          />
+        )}
+      </div>
     </div>
   );
 }
-
-// ─── Share & distribute (portable Claws) ──────────────────────────
-
-function ShareSection({ agent }: { agent: ManagedAgent }) {
-  return <ClawsShareSection key={agent.id} agent={agent} />;
-}
-
-// ─── Danger zone (delete agent) ───────────────────────────────────
 
 function DangerZone({ agent, onDeleted }: { agent: ManagedAgent; onDeleted: () => void }) {
   const [open, setOpen] = useState(false);
@@ -605,28 +512,13 @@ function DangerZone({ agent, onDeleted }: { agent: ManagedAgent; onDeleted: () =
   }, [agent.id, agent.name, agent.display_name, typed, onDeleted]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <h4 style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--error)', margin: 0 }}>
-        Danger zone
-      </h4>
-      <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
-        Soft-deletes the agent and revokes its tokens. Workspace files stay on disk.
-      </p>
-      <button
-        onClick={() => setOpen(true)}
-        style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-          background: 'transparent', border: '1px solid var(--error)',
-          borderRadius: 'var(--radius-md)', color: 'var(--error)',
-          fontSize: '0.8125rem', fontWeight: 500, padding: '8px 16px',
-          cursor: 'pointer', transition: 'var(--transition-fast)',
-          fontFamily: 'var(--font-sans)', width: '100%',
-        }}
-      >
-        <Trash2 size={14} /> Delete agent
+    <>
+      <button type="button" className="agent-delete-trigger" onClick={() => setOpen(true)}
+        title="Retirar agente" aria-label={`Retirar a ${agent.display_name}`}>
+        <Trash2 size={14} />
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
           onClick={() => !deleting && setOpen(false)}
           style={{
@@ -698,8 +590,9 @@ function DangerZone({ agent, onDeleted }: { agent: ManagedAgent; onDeleted: () =
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
-    </div>
+    </>
   );
 }

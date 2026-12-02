@@ -11,7 +11,8 @@
  */
 
 import { useState, useCallback } from 'react';
-import { X, Pencil, Eye, Save, Loader2, FileText } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { X, Pencil, Eye, Save, Loader2, FileText, FolderOpen, ArrowRight } from 'lucide-react';
 import MarkdownRenderer from '@/components/markdown/MarkdownRenderer';
 import { useAgentFile } from './hooks/use-agent-detail';
 import { getAgentFileMeta } from './agent-file-meta';
@@ -24,14 +25,17 @@ function fmtTok(n: number): string {
 
 interface AgentIdentityProps {
   agentId: string;
+  visible: boolean;
+  onBrowseFiles?: (agentId: string) => void;
 }
 
 interface FileRowProps {
   filename: string;
   agentId: string;
+  visible: boolean;
 }
 
-function FileCard({ filename, agentId }: FileRowProps) {
+function FileCard({ filename, agentId, visible }: FileRowProps) {
   const { content, loading, save } = useAgentFile(agentId, filename);
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -65,12 +69,19 @@ function FileCard({ filename, agentId }: FileRowProps) {
     <>
       <div
         onClick={() => handleOpen(false)}
+        onKeyDown={event => {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            handleOpen(false);
+          }
+        }}
+        tabIndex={loading || content === null ? -1 : 0}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
         title={loading ? 'Cargando…' : content === null ? 'No disponible' : `Ver ${filename}`}
         style={{
           display: 'flex', alignItems: 'center', gap: 8,
-          padding: '8px 10px', minWidth: 0,
+          padding: '5px 7px', minWidth: 0,
           background: hover ? 'var(--surface-hover)' : 'var(--surface)',
           border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)',
           cursor: loading || content === null ? 'default' : 'pointer',
@@ -79,7 +90,7 @@ function FileCard({ filename, agentId }: FileRowProps) {
       >
         <span style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          width: 24, height: 24, flexShrink: 0, borderRadius: 'var(--radius-sm)',
+          width: 23, height: 23, flexShrink: 0, borderRadius: 'var(--radius-sm)',
           background: `color-mix(in srgb, ${meta.color} 15%, transparent)`, color: meta.color,
         }}>
           {loading ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Icon size={13} />}
@@ -88,7 +99,7 @@ function FileCard({ filename, agentId }: FileRowProps) {
           <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {filename.replace(/\.md$/, '')}
           </div>
-          <div style={{ fontSize: '0.625rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <div style={{ fontSize: '0.58rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {meta.label}
           </div>
         </div>
@@ -109,6 +120,7 @@ function FileCard({ filename, agentId }: FileRowProps) {
           onClick={(e) => { e.stopPropagation(); handleOpen(true); }}
           disabled={loading || content === null}
           title="Editar"
+          aria-label={`Editar ${filename}`}
           style={{
             display: 'flex', alignItems: 'center', flexShrink: 0,
             background: 'transparent', border: 'none', color: 'var(--text-muted)',
@@ -120,7 +132,7 @@ function FileCard({ filename, agentId }: FileRowProps) {
         </button>
       </div>
 
-      {showModal && (
+      {visible && showModal && createPortal(
         <div
           onClick={() => setShowModal(false)}
           style={{
@@ -227,27 +239,31 @@ function FileCard({ filename, agentId }: FileRowProps) {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
 }
 
-const IDENTITY_FILES = ['IDENTITY.md', 'SOUL.md', 'USER.md', 'AGENTS.md', 'HEARTBEAT.md'];
+const IDENTITY_FILES = ['IDENTITY.md', 'SOUL.md', 'USER.md', 'AGENTS.md'];
 
-export function AgentIdentity({ agentId }: AgentIdentityProps) {
+export function AgentIdentity({ agentId, visible, onBrowseFiles }: AgentIdentityProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <h4 style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
-        Identidad
-      </h4>
+      <div className="agent-section-heading">
+        <h4 style={{ fontSize: '0.8125rem', fontWeight: 600, margin: 0 }}>Identidad</h4>
+        {onBrowseFiles && <button type="button" className="agents-header-button" onClick={() => onBrowseFiles(agentId)}>
+          <FolderOpen size={13} /> Workspace <ArrowRight size={12} />
+        </button>}
+      </div>
       <div style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
         gap: 6,
       }}>
         {IDENTITY_FILES.map(f => (
-          <FileCard key={f} filename={f} agentId={agentId} />
+          <FileCard key={f} filename={f} agentId={agentId} visible={visible} />
         ))}
       </div>
     </div>
